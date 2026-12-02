@@ -35,96 +35,66 @@ export type NavItem = {
    * row toggles; its href is where the collapsed rail sends a click.
    */
   children?: readonly NavItem[];
+  /**
+   * With `children`: starts folded, and opens on a click or when one of its
+   * pages is on screen. For the pages a person reaches for now and then.
+   */
+  defaultClosed?: boolean;
 };
 
 export const DASHBOARD_NAV: NavGroup[] = [
+  // The daily loop, flat: see what needs a yes, plan, read, pick keywords,
+  // connect the site. Until 2026-12-02 this was fourteen rows under four
+  // groups, nine of which a new account had no use for in its first week
+  // (empty until Search Console, a CMS or a few weeks of data existed).
+  // Everything else is one click further away under "More", not removed.
   {
-    group: "Overview",
+    group: "Main",
     items: [
       { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: "dashboard" },
+      // Exact, because /content/<id> is the article editor, which belongs to
+      // the list below rather than to the calendar.
+      { id: "calendar", label: "Content planner", href: "/content", icon: "calendar", exact: true },
+      // Its badge counts the drafts waiting for a yes, not every article
+      // (app/(dashboard)/layout.tsx).
+      { id: "articles", label: "Articles", href: "/articles", icon: "articles", also: ["/content/"] },
+      { id: "keywords", label: "Keywords", href: "/keywords", icon: "keywords" },
+      { id: "integrations", label: "Integrations", href: "/connect", icon: "integrations" },
     ],
   },
   {
-    group: "Content",
+    group: "More",
     items: [
-      // One expandable "Articles" entry with the pipeline under it, in the
-      // order the work happens: plan, improve, see what was written, then the
-      // inputs (keywords, voice, links, CMS) and the settings that shape it.
-      // Re-assessed against Outrank's sidebar on 2026-09-05: its Articles
-      // group nests Content Planner, Improvements, Content History, Articles
-      // Settings, Integrations and Linking Configuration; a flat list of eight
-      // siblings hid that these are one workflow.
       {
-        id: "articles-group",
-        label: "Articles",
-        href: "/content",
-        icon: "articles",
+        id: "more",
+        label: "More",
+        href: "/improvements",
+        icon: "sparkle",
+        defaultClosed: true,
         children: [
-          // Exact, because /content/<id> is the article editor, which belongs
-          // to the list below rather than to the calendar.
-          { id: "calendar", label: "Content planner", href: "/content", icon: "calendar", exact: true },
           // Rewrites of pages that already rank, each waiting for a yes.
           { id: "improvements", label: "Improvements", href: "/improvements", icon: "refresh" },
-          // Review is the first thing that wants attention, so it is a state of
-          // Articles rather than a section beside it (2026-09-02).
-          // "Content history" on a page titled "Articles", holding the drafts
-          // waiting for a yes: named for what is on it. Its badge counts those
-          // drafts, not every article (app/(dashboard)/layout.tsx).
-          { id: "articles", label: "All articles", href: "/articles", icon: "articles", also: ["/content/"] },
-          { id: "keywords", label: "Keywords", href: "/keywords", icon: "keywords" },
           { id: "voice", label: "Brand voice", href: "/voice", icon: "voice" },
           { id: "linking", label: "Linking", href: "/linking", icon: "link" },
-          // Under "Agency" until 2026-08-30, which is exactly backwards:
-          // connecting a CMS is onboarding step 4 for a solo founder, the least
-          // account-specific job in the product.
-          { id: "integrations", label: "Integrations", href: "/connect", icon: "integrations" },
-          // The wizard's step-4 screen, permanently: nothing is onboarding-only.
-          { id: "article-settings", label: "Article settings", href: "/settings/articles", icon: "settings" },
+          { id: "audits", label: "Site audits", href: "/audits", icon: "search" },
+          { id: "readiness", label: "Agent readiness", href: "/readiness", icon: "sparkle" },
+          { id: "geo", label: "AI visibility", href: "/geo", icon: "trend" },
+          { id: "reports", label: "Reports", href: "/reports", icon: "reports" },
+          // Hidden by the layout while there is nothing to show.
+          { id: "backlinks", label: "Backlinks", href: "/backlinks", icon: "backlinks" },
+          // The roster is account management, not a daily section: the
+          // sidebar switcher is where a workspace is chosen.
+          { id: "workspaces", label: "Workspaces", href: "/workspaces", icon: "clients" },
         ],
       },
     ],
   },
   {
-    group: "Growth",
-    items: [
-      { id: "backlinks", label: "Backlinks", href: "/backlinks", icon: "backlinks" },
-      { id: "audits", label: "Site audits", href: "/audits", icon: "search" },
-      { id: "readiness", label: "Agent readiness", href: "/readiness", icon: "sparkle" },
-      // /reports was marked `soon`, which renders it as unclickable grey text
-      // with a "being built" tooltip, while the page lists reports and
-      // generates one. Labelling a working page "soon" is the same failure as
-      // labelling an unknown zero, pointed the other way.
-      //
-      // /geo was `soon` until 2026-11-08 because nothing in the app could
-      // switch tracking on or add a question; its setup card does both now
-      // (components/dashboard/geo-setup.tsx).
-      { id: "geo", label: "AI visibility", href: "/geo", icon: "trend" },
-      { id: "reports", label: "Reports", href: "/reports", icon: "reports" },
-    ],
-  },
-  // Named "Agency" until 2026-08-30. Billing and Settings are account chrome
-  // that every tier needs, and the label made ordinary controls read as
-  // features of the top rung - the exact question it prompted was "is the
-  // account section displayed to everyone?". Team is genuinely multi-seat, but
-  // one mislabel does not earn a group of its own.
-  // Team and Billing are panes inside Settings now (settings-tabs.tsx), not
-  // nav entries: three sidebar items for one concept was the clutter, and
-  // "Account" as a group name never described anything the group did.
-  {
     group: "Account",
     items: [
-      // The roster is account management, not a daily section: the sidebar
-      // switcher is where a workspace is chosen (2026-09-02).
-      // "Workspaces", not "Your sites": POSITIONING.md settled this noun on
-      // 2026-08-30 after the nav said Clients and the page said Workspaces
-      // for the same getWorkspaces() rows. The page, its tab title, its
-      // count pill and the Add workspace button on three other surfaces all
-      // say workspace; this item was the last place that did not.
-      { id: "workspaces", label: "Workspaces", href: "/workspaces", icon: "clients" },
-      // General settings. The article-shaped tabs are reached from the
-      // Articles group above, so this entry stays exact: it must not light up
-      // while someone is on Article settings under Articles.
-      { id: "settings", label: "Settings", href: "/settings", icon: "settings", exact: true },
+      // One door to every settings tab, Article settings included
+      // (settings-tabs.tsx), so it is active on all of /settings.
+      { id: "settings", label: "Settings", href: "/settings", icon: "settings" },
     ],
   },
   // Its own group, so an operator can see at a glance that this is staff

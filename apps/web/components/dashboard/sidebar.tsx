@@ -114,9 +114,9 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
     };
   }, [mobileOpen]);
 
-  // Sub-item groups are open by default; only what a person closed is
-  // remembered, so a new group ships expanded. Restored after mount for the
-  // same hydration reason as `collapsed`.
+  // Only what a person toggled is remembered: a group they clicked is the
+  // opposite of its default (open, unless `defaultClosed`). Restored after
+  // mount for the same hydration reason as `collapsed`.
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
   useEffect(() => {
     try {
@@ -320,11 +320,35 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
                 // the rail, so every page stays one click away and the
                 // parent's icon does not pretend to be a page.
                 if (collapsed) {
+                  // A folded-by-default group would put nine icons on the
+                  // rail; its one icon expands the sidebar instead.
+                  if (item.defaultClosed) {
+                    const RailIcon = iconMap[item.icon];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-label={item.label}
+                        title={item.label}
+                        onClick={() => {
+                          if (!closedGroups.includes(item.id)) toggleGroup(item.id);
+                          toggleCollapsed();
+                        }}
+                        className={cn(
+                          "flex w-full items-center justify-center rounded-[6px] py-[7px] text-ink-2",
+                          "hover:bg-panel-2 hover:text-ink [&:hover_.ic-wrap]:text-ink-2",
+                          childActive && "bg-accent-soft [&_.ic-wrap]:text-accent-ink",
+                        )}
+                      >
+                        <span className="ic-wrap text-ink-3 shrink-0">{RailIcon ? RailIcon({ size: 16 }) : null}</span>
+                      </button>
+                    );
+                  }
                   return item.children.map((child) => (
                     <NavLeaf key={child.id} item={child} pathname={pathname} collapsed badge={badges?.[child.id] ?? child.badge} />
                   ));
                 }
-                const open = childActive || !closedGroups.includes(item.id);
+                const open = childActive || closedGroups.includes(item.id) === Boolean(item.defaultClosed);
                 const IconFn = iconMap[item.icon];
                 const childBadge = item.children.reduce((n, c) => n + (badges?.[c.id] ?? c.badge ?? 0), 0);
                 return (
