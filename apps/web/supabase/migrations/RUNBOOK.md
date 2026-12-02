@@ -172,7 +172,8 @@ m(file, applied) as (values
   ('118_shopify_billing',                   exists (select 1 from col where t='accounts' and c='billing_provider') and exists (select 1 from col where t='shopify_installations' and c='shop_gid')),
   ('121_gate_visits',                       to_regclass('public.gate_visits') is not null),
   ('122_geo_sampling',                      to_regclass('public.geo_runs') is not null and exists (select 1 from col where t='geo_results' and c='run_id') and exists (select 1 from col where t='workspaces' and c='geo_samples')),
-  ('123_first_look_replays',                to_regclass('public.first_look_replays') is not null)
+  ('123_first_look_replays',                to_regclass('public.first_look_replays') is not null),
+  ('124_retention_offers',                  to_regclass('public.retention_offers') is not null)
 )
 select file, applied from m order by file;
 ```
@@ -330,6 +331,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 118_shopify_billing.sql   # BEFORE
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 121_gate_visits.sql   # BEFORE its code is deployed; see its section
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 122_geo_sampling.sql   # BEFORE its code is deployed; see its section
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 123_first_look_replays.sql   # BEFORE its code is deployed; see its section
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 124_retention_offers.sql   # BEFORE its code is deployed; see its section
 ```
 
 Re-running a file that is already applied is safe from 048 on, with one
@@ -421,6 +423,7 @@ no code in the repo references either).
 | 121_gate_visits.sql | `fix/pretrial-gate-rework` | 001, 082, 085; **applied before its code is deployed** | yes | yes: `drop table gate_visits` (nobody is greeted as returning until visits are recorded again) |
 | 122_geo_sampling.sql | `fix/geo-tracker-sampling` | 020, 053; **applied before its code is deployed** | yes | yes, see its section (loses every sweep's plan and counts and every stored answer) |
 | 123_first_look_replays.sql | `feat/first-look-always-plans` | 001, 076; **applied before its code is deployed** | yes | yes: `drop table first_look_replays` (no run can be replayed until runs are kept again) |
+| 124_retention_offers.sql | `feat/cancel-winback` | 001, 085; **applied before its code is deployed** | yes | yes: `drop table retention_offers` (every account can be offered again) |
 
 Bold dependencies cross PRs: **053 and 055 cannot be applied before 049.**
 If #75 or #70 merges before #60, the merged tree still contains 049 (both
