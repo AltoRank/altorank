@@ -165,7 +165,10 @@ export function recommendedActions(state: DashboardState): RecommendedAction[] {
     out.push({
       id: "connect-gsc",
       title: "Search Console not connected",
-      consequence: "Real search data improves keyword research and powers article performance; without it both run on estimates.",
+      // The one Search Console card on a disconnected Dashboard: the four
+      // cards that need it are not rendered, so this says what they would show.
+      consequence:
+        "Connecting shows the clicks Google reports, your best articles, index coverage and pages competing for the same search; until then keyword research runs on estimates.",
       cta: "Connect",
       href: "/connect",
     });
