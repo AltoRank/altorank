@@ -29,6 +29,12 @@ test("five tabs, each saying whether it changes this site or the account", async
     await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
     await expect(tabs.filter({ hasText: label })).toHaveAttribute("aria-current", "page");
     if (expected[label]) await expect(page.getByTestId("settings-scope")).toHaveText(expected[label]);
+    // Sections folded, no tab runs past about two screens (Desktop Chrome is 1280x720).
+    const screens = await page
+      .locator("main .overflow-y-auto")
+      .first()
+      .evaluate((el) => el.scrollHeight / el.clientHeight);
+    expect(screens, `${label} is ${screens.toFixed(2)} screens`).toBeLessThanOrEqual(2.2);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/settings-${label.toLowerCase()}.png`, fullPage: true });
   }
 });
@@ -63,7 +69,11 @@ test("saves a field on Business and one on Content", async ({ page, signedIn }) 
     .toBe("comparison queries for small clinics");
 });
 
-test("the old tab URLs land on the section that holds them, unfolded", async ({ page }) => {
+test("the old tab URLs land on the section that holds them, unfolded", async ({ page, signedIn }) => {
+  expect(signedIn.workspaces.length).toBe(1);
+  // One ordinary page first, so the session is settled before the redirects.
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Business", exact: true })).toBeVisible();
   const cases: [string, RegExp, string | null][] = [
     ["/settings/audience", /\/settings\?open=audience$/, "audience"],
     ["/settings/articles", /\/settings\/content\?open=articles$/, "articles"],
@@ -88,7 +98,8 @@ test("the old tab URLs land on the section that holds them, unfolded", async ({ 
   await expect(page.getByRole("heading", { name: "Publishing schedule" })).toBeVisible();
 });
 
-test("Developers holds the keys and the MCP URL to connect AI tools", async ({ page }) => {
+test("Developers holds the keys and the MCP URL to connect AI tools", async ({ page, signedIn }) => {
+  expect(signedIn.workspaces.length).toBe(1);
   await page.goto("/settings/api-keys");
   await expect(page.getByRole("heading", { name: "Developers", exact: true })).toBeVisible();
   await expect(page.getByTestId("mcp-url")).toHaveText(/\/api\/mcp$/);
