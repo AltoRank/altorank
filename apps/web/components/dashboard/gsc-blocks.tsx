@@ -80,7 +80,9 @@ export function GscGate({ connected, hasData, needsReconnect = false, children, 
     if (restated) {
       return (
         <BriefGate
-          text={`Google refused the stored token, so ${needs ?? "nothing here"} stopped at the last successful sync.`}
+          // `needs` is a clause ("there are no clicks ..."), so it cannot be
+          // the subject here: the sync is what stopped.
+          text="Google refused the stored token, so syncing stopped at the last successful sync."
           href={restatedCta ? "/settings/search-console" : undefined}
           cta={restatedCta ? "Reconnect Google" : undefined}
         />
@@ -127,7 +129,7 @@ export function GscGate({ connected, hasData, needsReconnect = false, children, 
     if (restated) {
       return (
         <div className="h-full min-h-[72px] grid place-items-center px-[18px] py-6 text-center text-[13px] text-ink-3">
-          Connected, and Google has not returned {needs ?? "rows"} yet.
+          Connected; Google has not returned any rows yet, so {needs ?? "there is nothing measured to show here"}.
         </div>
       );
     }

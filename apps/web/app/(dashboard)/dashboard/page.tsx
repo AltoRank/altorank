@@ -39,6 +39,9 @@ import { buildShareCard } from "@/lib/share/card";
 import { WorkspaceGrid } from "@/components/dashboard/workspace-grid";
 import { RecommendedActionsStrip } from "@/components/dashboard/recommended-actions-strip";
 import { recommendedActions } from "@/lib/dashboard/recommended-actions";
+import { dashboardLayout, type DashboardSection } from "@/lib/dashboard/layout";
+import { HowItWorks } from "@/components/dashboard/how-it-works";
+import { keywordsExplainer } from "@/lib/explainers";
 import { unattributedCount, unknownSourceCount, yieldsForInputs, type KeywordSourceYields } from "@/lib/keywords/yields";
 import type { BusinessProfile } from "@/lib/onboarding/business-profile";
 import type { Workspace } from "@/lib/types";
@@ -217,11 +220,9 @@ export default async function DashboardPage() {
   const setupCard = actions.some((a) => a.id === "finish-setup");
   const nextUp = oldestReview && !setupCard ? oldestReview : null;
   const otherActions = nextUp ? actions.filter((a) => a.id !== "review-drafts") : actions;
-  // A trial's first days, before anything is approved: one draft, one
-  // button. The first Home after checkout asked for four things at once
-  // (the draft, publishing, the plan, Search Console) beside a keyword
-  // breakdown nobody had a use for yet. Those wait under "More tools" until
-  // the first article is approved, which is what the trial is for.
+  // A trial's first days, before anything is approved: Next up asks for the
+  // first article with one button. The analysis cards are folded for every
+  // account now (lib/dashboard/layout.ts), so this only changes Next up.
   const quota = scopedWorkspace ? await getRequestQuota(scopedWorkspace.account_id, auth.user?.email ?? null) : null;
   const firstDays = Boolean(quota?.trial) && approvedOrLive === 0 && nextUp !== null;
   const competitorYields = yields ? yieldsForInputs(profile?.competitors ?? [], "competitor", yields) : [];
@@ -239,6 +240,15 @@ export default async function DashboardPage() {
   const competitorUnsplit = yields ? unattributedCount(yields, "competitor") : 0;
   const competitorMeasured = competitorYields.some((c) => c.keywords > 0) || competitorUnsplit > 0;
   const unknownSources = yields ? unknownSourceCount(yields) : 0;
+
+  // What is open and what waits in the fold: lib/dashboard/layout.ts.
+  const layout = dashboardLayout({
+    gscConnected,
+    scoped: Boolean(scopeId),
+    hasCoverage: Boolean(coverage),
+    hasYields: Boolean(yields),
+  });
+  const show = (section: DashboardSection) => layout.open.includes(section) || layout.folded.includes(section);
 
   return (
     <>
@@ -334,13 +344,69 @@ export default async function DashboardPage() {
 
       <div className="flex-1 overflow-y-auto px-8 py-6 scroll">
         {nextUp && <NextUp draft={nextUp} waiting={pendingReviews} autoApprove={Boolean(scopedWorkspace?.auto_approve)} first={firstDays} />}
-        <MoreTools collapsed={firstDays}>
-        <RecommendedActionsStrip actions={otherActions} />
+        {show("recommended-actions") && <RecommendedActionsStrip actions={otherActions} />}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          {/* Recent articles: the third question of the daily loop, so it
+              sits above the fold. DataTable, not a hand-written <table>: this one repeated the
+              shared component's header and cell classes by hand, so a change
+              to column padding or the header rule reached every table in the
+              app except this one. */}
+          {show("recent-articles") && (
+          <Card title="Recent articles" meta={<Link href="/articles"><Button size="sm">View all</Button></Link>} className="md:col-span-12" flush>
+            {recent.length === 0 ? (
+              <div className="px-3.5 py-8 text-center text-ink-3 text-[13px]">No articles yet</div>
+            ) : (
+              <DataTable
+                data={recent}
+                columns={[
+                  {
+                    key: "article",
+                    header: "Article",
+                    // A share of the width as well as max-w-0: max-w-0 alone
+                    // let the Workspace column take the row and cut every
+                    // title to its first letter.
+                    className: "w-[45%] max-w-0",
+                    render: (a) => (
+                      <>
+                        <Link href={`/content/${a.id}`} className="block truncate font-medium hover:text-accent-ink">{a.title}</Link>
+                        <div className="font-mono text-[11px] text-ink-3 mt-0.5">{a.keyword}</div>
+                      </>
+                    ),
+                  },
+                  {
+                    key: "workspace",
+                    header: "Workspace",
+                    render: (a) => {
+                      const w = wsMap.get(a.workspace_id);
+                      return w ? (
+                        <span className="inline-flex items-center gap-2">
+                          <Avatar initials={w.initials} color={w.color} size="sm" />
+                          {w.name}
+                        </span>
+                      ) : null;
+                    },
+                  },
+                  { key: "status", header: "Status", render: (a) => <StatusPill status={a.status} /> },
+                  { key: "score", header: "Score", numeric: true, render: (a) => a.seo_score || "—" },
+                  {
+                    key: "updated",
+                    header: "Updated",
+                    numeric: true,
+                    render: (a) =>
+                      a.updated_at
+                        ? new Date(a.updated_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+                        : "—",
+                  },
+                ]}
+              />
+            )}
+          </Card>
+          )}
+
           {/* Traffic chart, full width: the review queue that sat beside it
               is NextUp now. Without Search Console there is nothing to draw,
               and the strip above carries the one Connect card. */}
-          {gscConnected && (
+          {show("search-performance") && (
           <Card title={`Search performance · last ${traffic.days} days`} meta={<Chip label={scopeId ? (workspaces.find((w) => w.id === scopeId)?.name ?? "This workspace") : "All workspaces"} soft />} className="md:col-span-12">
             {/* `restated`: with Search Console missing, the Recommended
                 actions strip directly above already gives the reason and the
@@ -393,9 +459,22 @@ export default async function DashboardPage() {
           </Card>
           )}
 
+          {/* The roster belongs to the all-workspaces view. Scoped to one
+              site, a grid of every other site is noise on the page that is
+              supposed to be about this one (2026-09-02). */}
+          {show("workspaces") && (
+            <Card title="Workspaces" className="md:col-span-12" flush>
+              <WorkspaceGrid workspaces={workspaces} counts={wsCountsObj} />
+            </Card>
+          )}
+
+        </div>
+        {layout.folded.length > 0 && (
+        <MoreTools label={layout.foldLabel}>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
           {/* The Search Console blocks. Per site only: each is about one
               property, and the page has no honest way to add two of them. */}
-          {scopeId && coverage && gscConnected && (
+          {show("best-articles") && coverage && (
             <>
               <Card title={`Best articles · last ${traffic.days} days`} meta="clicks per page, Google's count" className="md:col-span-7" flush>
                 {/* `restated`: the Search performance card above already
@@ -422,8 +501,17 @@ export default async function DashboardPage() {
               Counts only: a zero beside a competitor is a real finding (that
               rival shares no keywords with this site), and there is no metric
               here that could be mistaken for one. */}
-          {yields && (
-            <Card title="Keyword sources" meta={<Link href="/keywords"><Button size="sm">Keywords</Button></Link>} className="md:col-span-12" flush>
+          {show("keyword-sources") && yields && (
+            <Card
+              title="Keyword sources"
+              meta={
+                <span className="inline-flex items-center gap-2">
+                  {/* The longer story of where keywords come from lives in
+                      the Keywords explainer; each empty state here is one line. */}
+                  <HowItWorks explainer={keywordsExplainer} label="Where these come from" />
+                  <Link href="/keywords"><Button size="sm">Keywords</Button></Link>
+                </span>
+              } className="md:col-span-12" flush>
               <StatStrip
                 compact
                 stats={[
@@ -437,12 +525,9 @@ export default async function DashboardPage() {
                 <div>
                   <div className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-3 mb-2">Competitor effectiveness</div>
                   {competitorYields.length === 0 ? (
-                    <div className="text-ink-3">No competitors named in the business profile, and no keyword came from one.</div>
+                    <div className="text-ink-3">No competitors named yet.</div>
                   ) : !competitorMeasured ? (
-                    <div className="text-ink-3">
-                      Not measured yet: no keyword here has come from a competitor. Research keywords from a competitor on the
-                      Keywords page and this list fills in.
-                    </div>
+                    <div className="text-ink-3">Not measured yet: no keyword has come from a competitor.</div>
                   ) : (
                     <ul className="space-y-1">
                       {competitorYields.map((c) => (
@@ -459,12 +544,9 @@ export default async function DashboardPage() {
                 <div>
                   <div className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-3 mb-2">Audience effectiveness</div>
                   {audienceYields.length === 0 ? (
-                    <div className="text-ink-3">No audiences named in the business profile, and no keyword came from one.</div>
+                    <div className="text-ink-3">No audiences named yet.</div>
                   ) : !audienceMeasured ? (
-                    <div className="text-ink-3">
-                      Not measured yet: no keyword here has come from an audience. Research keywords for an audience on the
-                      Keywords page and this list fills in.
-                    </div>
+                    <div className="text-ink-3">Not measured yet: no keyword has come from an audience.</div>
                   ) : (
                     <ul className="space-y-1">
                       {audienceYields.map((a) => (
@@ -487,94 +569,31 @@ export default async function DashboardPage() {
               </div>
               {unknownSources > 0 && (
                 <div className="px-6 pb-4 text-[12px] text-ink-3">
-                  {plural(unknownSources, "keyword has", "keywords have")} no recorded source: added before sources were tracked, and not
-                  counted against any input above.
+                  {plural(unknownSources, "keyword has", "keywords have")} no recorded source (added before sources were tracked).
                 </div>
               )}
             </Card>
           )}
 
-          {/* The roster belongs to the all-workspaces view. Scoped to one
-              site, a grid of every other site is noise on the page that is
-              supposed to be about this one (2026-09-02). */}
-          {!scopeId && (
-            <Card title="Workspaces" className="md:col-span-12" flush>
-              <WorkspaceGrid workspaces={workspaces} counts={wsCountsObj} />
-            </Card>
-          )}
-
-          {/* Recent articles */}
-          {/* DataTable, not a hand-written <table>: this one repeated the
-              shared component's header and cell classes by hand, so a change
-              to column padding or the header rule reached every table in the
-              app except this one. */}
-          <Card title="Recent articles" meta={<Link href="/articles"><Button size="sm">View all</Button></Link>} className="md:col-span-12" flush>
-            {recent.length === 0 ? (
-              <div className="px-3.5 py-8 text-center text-ink-3 text-[13px]">No articles yet</div>
-            ) : (
-              <DataTable
-                data={recent}
-                columns={[
-                  {
-                    key: "article",
-                    header: "Article",
-                    className: "max-w-0",
-                    render: (a) => (
-                      <>
-                        <Link href={`/content/${a.id}`} className="block truncate font-medium hover:text-accent-ink">{a.title}</Link>
-                        <div className="font-mono text-[11px] text-ink-3 mt-0.5">{a.keyword}</div>
-                      </>
-                    ),
-                  },
-                  {
-                    key: "workspace",
-                    header: "Workspace",
-                    render: (a) => {
-                      const w = wsMap.get(a.workspace_id);
-                      return w ? (
-                        <span className="inline-flex items-center gap-2">
-                          <Avatar initials={w.initials} color={w.color} size="sm" />
-                          {w.name}
-                        </span>
-                      ) : null;
-                    },
-                  },
-                  { key: "status", header: "Status", render: (a) => <StatusPill status={a.status} /> },
-                  { key: "score", header: "Score", numeric: true, render: (a) => a.seo_score || "—" },
-                  {
-                    key: "updated",
-                    header: "Updated",
-                    numeric: true,
-                    render: (a) =>
-                      a.updated_at
-                        ? new Date(a.updated_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
-                        : "—",
-                  },
-                ]}
-              />
-            )}
-          </Card>
-
-        </div>
+          </div>
         </MoreTools>
+        )}
       </div>
     </>
   );
 }
 
 /**
- * Everything below Next up, folded away during the trial's first days and
- * left as it is after. `<details>`, so it opens without script and stays the
- * person's to open.
+ * The analysis cards, shut by default for every account and named by what
+ * is inside them. `<details>`, so it opens without script and stays the
+ * person's to open; the daily loop above it never needs it.
  */
-function MoreTools({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
-  if (!collapsed) return <>{children}</>;
+function MoreTools({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <details className="group mt-2">
+    <details className="group mt-4" data-testid="dashboard-fold">
       <summary className="mb-4 inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md text-[12.5px] text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 [&::-webkit-details-marker]:hidden">
         <span className="transition-transform group-open:rotate-90">›</span>
-        More tools
-        <span className="text-ink-3">publishing, Search Console, keyword sources, recent articles</span>
+        {label}
       </summary>
       {children}
     </details>
