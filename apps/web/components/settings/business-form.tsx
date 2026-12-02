@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button, Card } from "@/components/ui";
 import { saveProfile } from "@/app/actions/onboarding-wizard";
 import type { BusinessProfile } from "@/lib/onboarding/business-profile";
+import { withAudience } from "@/lib/onboarding/profile-shape";
 import { BusinessFields } from "./business-fields";
 import { AutocompleteButton } from "./autocomplete-button";
 
@@ -22,12 +23,15 @@ export function BusinessForm({
   const router = useRouter();
   const [profile, setProfile] = useState<BusinessProfile>(initial);
   const [pending, start] = useTransition();
-  const dirty = JSON.stringify(profile) !== JSON.stringify(initial);
+  // The audience lists belong to the form below this one on the same page;
+  // this one saves them as last saved, never its own stale copy.
+  const toSave = withAudience(profile, initial);
+  const dirty = JSON.stringify(toSave) !== JSON.stringify(initial);
 
   function save() {
     start(async () => {
       try {
-        await saveProfile(workspaceId, profile);
+        await saveProfile(workspaceId, toSave);
         toast.success("Saved. New drafts describe the business this way from now on.");
         router.refresh();
       } catch (e) {

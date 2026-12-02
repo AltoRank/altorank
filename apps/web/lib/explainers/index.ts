@@ -7,6 +7,7 @@ export { readinessExplainer } from "./readiness";
 export { geoExplainer } from "./geo";
 export { integrationsExplainer } from "./integrations";
 export { backlinksExplainer } from "./backlinks";
+export { contentSettingsExplainer } from "./content-settings";
 
 import type { Explainer } from "./types";
 import { contentPlanExplainer } from "./content-plan";
@@ -16,6 +17,7 @@ import { readinessExplainer } from "./readiness";
 import { geoExplainer } from "./geo";
 import { integrationsExplainer } from "./integrations";
 import { backlinksExplainer } from "./backlinks";
+import { contentSettingsExplainer } from "./content-settings";
 
 /** Every explainer, so the shape test cannot miss one added later. */
 export const EXPLAINERS: readonly Explainer[] = [
@@ -26,4 +28,5 @@ export const EXPLAINERS: readonly Explainer[] = [
   geoExplainer,
   integrationsExplainer,
   backlinksExplainer,
+  contentSettingsExplainer,
 ];

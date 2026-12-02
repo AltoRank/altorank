@@ -1,13 +1,10 @@
-import type { Metadata } from "next";
-import { getAccountMembers, getPendingInvites } from "@/lib/queries/team";
+import type { getAccountMembers, getPendingInvites } from "@/lib/queries/team";
 import { getWorkspaces } from "@/lib/queries/workspaces";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { Avatar, Chip, Card } from "@/components/ui";
 import { InviteMemberForm } from "@/components/dashboard/invite-member-form";
 import { CopyInviteLink } from "@/components/dashboard/copy-invite-link";
 import { MemberActions, RevokeInviteButton } from "@/components/settings/member-actions";
-import { SettingsShell } from "../settings-shell";
-import { plural } from "@/lib/utils";
 import {
   accessLabel,
   canEditMember,
@@ -20,20 +17,22 @@ import {
 } from "@/lib/team/access";
 import { memberDisplayName, memberInitials } from "@/lib/team/display";
 
-export const metadata: Metadata = { title: "Team" };
-
 const th = "font-medium text-[11px] text-ink-3 uppercase tracking-[0.06em] px-3.5 py-2.5 border-b border-line bg-panel text-left";
 const td = "px-3.5 py-3 border-b border-line-soft";
 
-export default async function TeamPage() {
-  const [{ user, role }, members, invites, workspaces] = await Promise.all([
-    requireAuth(),
-    getAccountMembers(),
-    getPendingInvites(),
-    // The roster is account-level on purpose: access is granted per site,
-    // and the picker has to list every site there is to grant.
-    getWorkspaces(),
-  ]);
+/**
+ * Members and invitations: the Team section of Settings > Account. Account
+ * level on purpose: access is granted per site, so the picker lists every
+ * site there is to grant.
+ */
+export async function TeamSection({
+  members,
+  invites,
+}: {
+  members: Awaited<ReturnType<typeof getAccountMembers>>;
+  invites: Awaited<ReturnType<typeof getPendingInvites>>;
+}) {
+  const [{ user, role }, workspaces] = await Promise.all([requireAuth(), getWorkspaces()]);
   const manager = canManageMembers(role);
   const namesById = new Map(workspaces.map((w) => [w.id, w.name]));
   const pickerWorkspaces = workspaces.map((w) => ({ id: w.id, name: w.name, domain: w.domain }));
@@ -43,23 +42,13 @@ export default async function TeamPage() {
   const limited = isSiteLimited(actorSites);
 
   return (
-    <SettingsShell
-      title="Team"
-      subtitle={
-        <span>
-          {plural(members.length, "member")}
-          {invites.length > 0 ? ` · ${invites.length} pending` : ""}
-          {" · "}
-          {EDITOR_LIMITS_COPY}
-        </span>
-      }
-      actions={manager ? <InviteMemberForm limited={limited} /> : undefined}
-    >
-      {!manager && (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-4">
         <p className="m-0 text-[12.5px] text-ink-3">
-          You are signed in as an editor. {EDITOR_LIMITS_COPY} Ask an owner or admin to change who is on this account.
+          {manager ? EDITOR_LIMITS_COPY : `You are signed in as an editor. ${EDITOR_LIMITS_COPY} Ask an owner or admin to change who is on this account.`}
         </p>
-      )}
+        {manager && <InviteMemberForm limited={limited} />}
+      </div>
 
       <Card flush>
         <table className="w-full border-collapse text-[13px]">
@@ -167,6 +156,6 @@ export default async function TeamPage() {
           </Card>
         </div>
       )}
-    </SettingsShell>
+    </div>
   );
 }

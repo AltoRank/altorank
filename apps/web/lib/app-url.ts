@@ -50,3 +50,17 @@ export function appUrl(): string {
 export function appLink(path: string): string {
   return new URL(path, appUrl()).toString();
 }
+
+/**
+ * appUrl() for help text: a placeholder instead of a throw when the address
+ * is unset, so a docs card shows `https://<your-app>` rather than failing the
+ * page. A key or connector works only against the deployment that issued it,
+ * so examples must name this install, not the hosted app.
+ */
+export function appUrlForDocs(): string {
+  try {
+    return appUrl();
+  } catch {
+    return "https://<your-app>";
+  }
+}

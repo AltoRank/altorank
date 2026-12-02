@@ -29,12 +29,15 @@ export function RefreshSettingsForm({
   enabled: initialEnabled,
   days: initialDays,
   planMessage = null,
+  bare = false,
 }: {
   workspaceId: string;
   domain: string | null;
   enabled: boolean;
   days: number[];
   planMessage?: string | null;
+  /** Inside a Settings fold, whose summary already names the section. */
+  bare?: boolean;
 }) {
   const [enabled, setEnabled] = useState(initialEnabled);
   const [days, setDays] = useState<number[]>(initialDays);
@@ -83,12 +86,10 @@ export function RefreshSettingsForm({
   const dirty = enabled !== initialEnabled || days.join() !== initialDays.join();
 
   return (
-    <Card className="p-5" flush>
-      <h3 className="text-[13px] font-medium mb-1">Scheduled rewrites{domain ? ` for ${domain}` : ""}</h3>
+    <Frame bare={bare} domain={domain}>
       <p className="mb-4 text-[12.5px] leading-relaxed text-ink-3">
-        One improvement per scheduled day, consuming one slot of your article pace. The rewrite is
-        produced on the morning of that day (about 07:30 UTC), or the next morning when that run is
-        full, and waits for your review; nothing reaches your site until you push it.
+        One rewrite per scheduled day, from a slot of your article pace; it waits for your review and nothing
+        reaches your site until you push it.
       </p>
 
       {planMessage ? (
@@ -128,6 +129,16 @@ export function RefreshSettingsForm({
           {pending ? "Saving…" : "Save"}
         </Button>
       </div>
+    </Frame>
+  );
+}
+
+function Frame({ bare, domain, children }: { bare: boolean; domain: string | null; children: React.ReactNode }) {
+  if (bare) return <div className="max-w-[560px]">{children}</div>;
+  return (
+    <Card className="p-5" flush>
+      <h3 className="text-[13px] font-medium mb-1">Scheduled rewrites{domain ? ` for ${domain}` : ""}</h3>
+      {children}
     </Card>
   );
 }

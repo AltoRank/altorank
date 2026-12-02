@@ -12,6 +12,7 @@
 // about what counts as local.
 
 import { assertLocalEnv, assertLoopback, loadLocalEnv } from "../../lib/__tests__/support/local-db";
+import { E2E_PORT } from "./server-env";
 
 // The Supabase URL and keys from the files `next dev` reads, in its order
 // (.env.development.local first), so the tests and the server agree on which
@@ -28,7 +29,7 @@ function local(label: string, url: string | undefined): string {
   return assertLoopback(label, url);
 }
 
-export const BASE_URL = local("E2E_BASE_URL", process.env.E2E_BASE_URL ?? "http://localhost:3110");
+export const BASE_URL = local("E2E_BASE_URL", process.env.E2E_BASE_URL ?? `http://localhost:${E2E_PORT}`);
 export const SUPABASE_URL = local("NEXT_PUBLIC_SUPABASE_URL", process.env.NEXT_PUBLIC_SUPABASE_URL);
 
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

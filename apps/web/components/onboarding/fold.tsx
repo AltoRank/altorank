@@ -1,13 +1,29 @@
 import { Icons } from "@/components/ui";
 
 /**
- * A section of the gate folded to one line of what is inside it: the setup
- * log, the calendar, the site report. Shut by default - the article and the
- * ask lead the page - and a `<details>`, so the browser owns the toggle.
+ * A section folded to one line of what is inside it: the setup log, the
+ * calendar, the site report on the gate; each group of controls on a Settings
+ * tab. Shut by default and a `<details>`, so the browser owns the toggle.
+ * `open` starts it unfolded (a Settings redirect from an old tab's URL); `id`
+ * is the anchor a link can point at.
  */
-export function Fold({ title, line, tone, children }: { title: string; line: string; tone?: "err"; children: React.ReactNode }) {
+export function Fold({
+  title,
+  line,
+  tone,
+  open,
+  id,
+  children,
+}: {
+  title: string;
+  line: string;
+  tone?: "err";
+  open?: boolean;
+  id?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <details className="group rounded-[10px] border border-line bg-panel">
+    <details id={id} open={open} className="group rounded-[10px] border border-line bg-panel scroll-mt-4">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-3.5 [&::-webkit-details-marker]:hidden">
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-ink">{title}</div>

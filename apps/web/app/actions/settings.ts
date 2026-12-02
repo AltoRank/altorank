@@ -28,7 +28,7 @@ export async function updateAccountProfile(formData: FormData) {
     .eq("id", accountId);
 
   if (error) throw new Error(error.message);
-  revalidatePath("/settings");
+  revalidatePath("/settings/account");
 }
 
 /** Change the signed-in account's password. See components/dashboard/password-form.tsx. */

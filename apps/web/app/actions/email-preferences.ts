@@ -42,7 +42,7 @@ export async function setEmailPreference(target: string, wanted: boolean): Promi
     const unsubscribed = wanted
       ? await resubscribeAddress(supabase, email, category)
       : await unsubscribeAddress(supabase, email, category);
-    revalidatePath("/settings/emails");
+    revalidatePath("/settings/account");
     return { ok: true, unsubscribed };
   } catch (e) {
     // `unsubscribeAddress` throws for a required category rather than storing

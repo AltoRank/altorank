@@ -68,20 +68,15 @@ export function SettingsForm({ account, quotaReason, canEdit }: SettingsFormProp
             <div className="w-12 h-12 bg-ink text-bg rounded-[10px] grid place-items-center font-mono font-semibold">
               {account.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
             </div>
-            <span className="text-[12px] text-ink-3">
-              Reports use these initials for now. Logo upload is on the way.
-            </span>
+            <span className="text-[12px] text-ink-3">Reports use these initials.</span>
           </div>
         </div>
 
         {/* White-label */}
         <div className="bg-bg border border-line rounded-lg p-5">
           <h3 className="text-sm font-semibold mb-1">White-label</h3>
-          {/* "Your logo and" removed: nothing writes accounts.logo_url - there
-              is no upload anywhere - so the report template's
-              `{logo_url && <Image/>}` never renders. The card said so itself
-              eight lines above ("Logo upload is on the way") while promising
-              it here. Only accent_color is real (2026-09-06). */}
+          {/* Accent colour only: nothing writes accounts.logo_url, so the
+              report template's logo never renders. */}
           <p className="text-[12.5px] text-ink-3 mb-4">Your accent colour on every report PDF, and the AltoRank line removed.</p>
           <label className={labelClass}>Accent color</label>
           <div className="flex gap-2 mb-3.5">
@@ -117,16 +112,6 @@ export function SettingsForm({ account, quotaReason, canEdit }: SettingsFormProp
             )}
           </div>
         </div>
-
-        {/* The legacy single account key and its Rotate button are gone:
-            Rotate was refused by the database for everyone (the key is a
-            server-written column), a new account had no key to show, and
-            scoped keys on the API keys tab replace it. */}
-        <p className="col-span-2 text-[12.5px] text-ink-3">
-          API access is on the{" "}
-          <a href="/settings/api-keys" className="underline underline-offset-2 hover:text-ink">API keys</a> tab:
-          scoped keys that can expire and be revoked one at a time.
-        </p>
 
         {/* Save */}
         <div className="col-span-2 flex justify-end">

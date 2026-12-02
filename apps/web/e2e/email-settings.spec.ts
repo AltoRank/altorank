@@ -2,8 +2,9 @@ import { test, expect } from "./fixtures/test";
 import { admin } from "./fixtures/account";
 
 /**
- * Settings > Emails: the opt-out that used to be reachable only from an email
- * footer.
+ * The Emails section of Settings > Account: the opt-out that used to be
+ * reachable only from an email footer. Reached here through the old
+ * /settings/emails URL, which redirects to the section unfolded.
  *
  * The assertions that matter are the two ends of it - the switch writes the
  * signed-in person's own `email_preferences` row, and the required categories
@@ -20,9 +21,8 @@ test("a member switches off one category, and it lands on their own row", async 
   const db = admin();
 
   await page.goto("/settings/emails");
-  // `exact` because the name option matches by substring: plain "Emails" also
-  // hits the "Optional emails" card title below it.
-  await expect(page.getByRole("heading", { name: "Emails", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await expect(page.locator("details#emails")).toHaveAttribute("open", "");
 
   // Nothing is off to begin with: no row, which reads as everything on.
   const drafts = page.getByRole("switch", { name: "Drafts and approvals" });

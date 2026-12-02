@@ -109,7 +109,7 @@ export default async function ClientDetailPage({ params }: Props) {
           <>
             {/* Pace, approval and schedule are settings of the site the
                 switcher is on; ScopeFollow below puts it on this one. */}
-            <Link href="/settings/publishing">
+            <Link href="/settings/content?open=publishing">
               <Button size="sm" variant="ghost">Site settings</Button>
             </Link>
             <PauseSiteControl workspaceId={workspace.id} name={workspace.name} status={workspace.status} pausedUntil={workspace.paused_until ?? null} asButton />
