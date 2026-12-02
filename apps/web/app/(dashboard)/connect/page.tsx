@@ -11,15 +11,14 @@ import { GoogleConnectButton } from "@/components/dashboard/google-connect-butto
 import { BingConnectButton } from "@/components/dashboard/bing-connect-button";
 import { CmsConnectionActions } from "./cms-connection-actions";
 import { RequestIntegrationButton } from "@/components/dashboard/request-integration-button";
-import { cmsTileAction } from "@/lib/cms/connectable";
+import { cmsTileAction, REQUESTABLE_PLATFORMS, UNIMPLEMENTED_INTEGRATIONS } from "@/lib/cms/connectable";
+import { OtherPlatformRequest } from "@/components/dashboard/other-platform-request";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { integrationsExplainer } from "@/lib/explainers";
 import type { PublishingCadence } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Integrations" };
-
-const groups = ["CMS", "Analytics", "Data", "Notify", "Automate"];
 
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -34,8 +33,9 @@ export default async function IntegrationsPage({
   // The OAuth callback and the initiate route both redirect back here with
   // ?error= or ?success=. Nothing rendered them, so a failed connection looked
   // identical to never having clicked: the user landed on an unchanged page.
-  // ?connect=<cms> opens the connection dialog on that platform; the editor's
-  // "Connect Webflow" and the tiles below use it.
+  // ?connect=<cms> opens the connection dialog on that platform: a form for a
+  // platform this site is connected to (Reconnect) or one in CONNECTABLE_CMS,
+  // the Request button for anything else.
   const { error: oauthError, success: oauthSuccess, connect } = await searchParams;
   const [integrations, workspaces] = await Promise.all([
     getIntegrations(),
@@ -81,11 +81,27 @@ export default async function IntegrationsPage({
       .map((r) => r.integration_id as string),
   );
 
+  // What the page shows. Rows with no implementation anywhere (Slack, Zapier,
+  // Ahrefs) are hidden, not deleted: the table is left alone.
+  const shown = integrations.filter((i) => !UNIMPLEMENTED_INTEGRATIONS.has(i.id));
+  const byId = new Map(shown.map((i) => [i.id, i]));
+  const isOwnFlow = (id: string) => GOOGLE_INTEGRATIONS.has(id) || id === "bing";
+  // Works today: the analytics connections with their own OAuth flow, and any
+  // publishing platform this site is connected to or that has a verified
+  // connector. Everything else is a request.
+  const ready = shown.filter(
+    (i) => isOwnFlow(i.id) || (i.tag === "CMS" && cmsTileAction(i.id, connectionRowIds.has(i.id)) !== "request"),
+  );
+  const readyIds = new Set(ready.map((i) => i.id));
+  const requestable = REQUESTABLE_PLATFORMS.filter((id) => byId.has(id) && !readyIds.has(id)).map(
+    (id) => byId.get(id)!,
+  );
+
   return (
     <>
       <PageHead
         title="Integrations"
-        subtitle={<><StatusPill status="on" label={`${integrations.length} available`} /><span>Connect the tools your sites already run on</span><DotSep /><Link href="/connect/google" className="text-accent-ink underline decoration-line underline-offset-[3px]">See every site this Google account can read</Link></>}
+        subtitle={<><span>Publishing connectors are set up on request for now.</span><DotSep /><Link href="/connect/google" className="text-accent-ink underline decoration-line underline-offset-[3px]">See every site this Google account can read</Link></>}
         actions={
           <>
             {/* integrationsExplainer shipped complete and mounted nowhere; its
@@ -93,7 +109,12 @@ export default async function IntegrationsPage({
                 place that states what each connection pattern can and cannot
                 do once an article reaches the site. */}
             <HowItWorks explainer={integrationsExplainer} />
-            <ConnectActions workspaces={workspaces} integrations={integrations} initialCmsType={connect} />
+            <ConnectActions
+              workspaces={workspaces}
+              integrations={integrations}
+              initialCmsType={connect}
+              connectedIds={[...connectionRowIds.keys()]}
+            />
           </>
         }
       />
@@ -113,108 +134,119 @@ export default async function IntegrationsPage({
             start flowing on the next scheduled sync.
           </div>
         )}
-        {groups.map((g) => {
-          const groupIntegrations = integrations.filter((i) => i.tag === g);
-          if (groupIntegrations.length === 0) return null;
-          return (
-            <div key={g} className="mb-7">
-              <h2 className="text-[13px] font-mono uppercase tracking-[0.08em] text-ink-3 mb-3">{g}</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {groupIntegrations.map((i) => (
-                  <div key={i.id} className="border border-line rounded-[10px] p-4 bg-bg">
-                    <div className="flex items-center gap-2.5">
-                      <IntegrationIcon id={i.id} name={i.name} />
-                      <div className="flex-1">
-                        <div className="font-semibold text-sm">{i.name}</div>
-                        <div className="font-mono text-[11px] text-ink-3">{i.tag}</div>
-                      </div>
-                      <StatusPill
-                        status={connectedIds.has(i.id) ? "on" : "setup"}
-                        label={
-                          connectedIds.has(i.id)
-                            ? draftIds.has(i.id) ? "Connected · drafts" : "Connected"
-                            : "Not connected"
-                        }
-                      />
-                    </div>
-                    {/*
-                      The code's description wins over the row's. The seeded
-                      copy advertised collections, metafields, feature images
-                      and template binding that no adapter sends; migration 065
-                      rewrites it, and this makes an install that has not run
-                      065 yet tell the truth too.
-                    */}
-                    <p className="text-[12.5px] text-ink-2 my-2.5 leading-[1.5]">
-                      {INTEGRATION_DESCRIPTIONS[i.id] ?? ANALYTICS_DESCRIPTIONS[i.id] ?? i.description}
-                    </p>
-                    {GOOGLE_INTEGRATIONS.has(i.id) ? (
-                      <GoogleConnectButton
-                        integrationId={i.id as "gsc" | "ga4"}
-                        connected={connectedIds.has(i.id)}
-                      />
-                    ) : i.id === "bing" ? (
-                      <BingConnectButton connected={connectedIds.has(i.id)} />
-                    ) : cmsTileAction(i.id, connectionRowIds.has(i.id)) === "manage" ? (
-                      <CmsConnectionActions
-                        integrationId={i.id}
-                        workspaceIntegrationId={connectionRowIds.get(i.id)!}
-                        name={i.name}
-                      />
-                    ) : cmsTileAction(i.id, false) === "connect" ? (
-                      <Link href={`/connect?connect=${i.id}`} className="block">
-                        <Button size="sm" className="w-full justify-center">
-                          Connect
-                        </Button>
-                      </Link>
-                    ) : (
-                      /* No adapter for this one. A disabled Connect told the
-                         person we do not support their stack and gave them
-                         nowhere to go; this asks them instead, and tells us
-                         which connector to build next. */
-                      <RequestIntegrationButton integrationId={i.id} integrationName={i.name} />
-                    )}
-                  </div>
-                ))}
-                {g === "CMS" && (
-                  <div className="border border-line rounded-[10px] p-4 bg-bg flex flex-col">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-[7px] bg-accent text-white grid place-items-center">
-                        <Icons.calendar size={15} />
-                      </div>
-                      <div className="flex-1">
-                        <div className="font-semibold text-sm">Auto-publish</div>
-                        <div className="font-mono text-[11px] text-ink-3">Schedule</div>
-                      </div>
-                      <StatusPill
-                        status={enabledCadences.length > 0 ? "on" : "setup"}
-                        label={enabledCadences.length > 0 ? `${enabledCadences.length} active` : "Not configured"}
-                      />
-                    </div>
-                    <p className="text-[12.5px] text-ink-2 my-2.5 leading-[1.5] flex-1">
-                      {enabledCadences.length > 0
-                        ? enabledCadences.map((c) => {
-                            const days = c.days_of_week.map((d) => DAY_SHORT[d]).join(", ");
-                            return `${days} at ${c.publish_time.slice(0, 5)}`;
-                          }).join(" · ")
-                        : "Set a recurring publishing cadence per workspace"}
-                    </p>
-                    {workspaces.length > 0 ? (
-                      <Link href={scopeId ? `/workspaces/${scopeId}` : "/workspaces"}>
-                        <Button size="sm" variant="ghost" className="w-full justify-center">
-                          Configure
-                        </Button>
-                      </Link>
-                    ) : (
-                      <Button size="sm" disabled className="w-full justify-center">
-                        Configure
-                      </Button>
-                    )}
-                  </div>
+
+        <section className="mb-7" data-testid="integrations-ready">
+          <h2 className="text-[13px] font-mono uppercase tracking-[0.08em] text-ink-3 mb-3">Works today</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {ready.map((i) => (
+              <div key={i.id} className="border border-line rounded-[10px] p-4 bg-bg flex flex-col" data-testid={`integration-tile-${i.id}`}>
+                <div className="flex items-center gap-2.5">
+                  <IntegrationIcon id={i.id} name={i.name} />
+                  <div className="flex-1 font-semibold text-sm">{i.name}</div>
+                  <StatusPill
+                    status={connectedIds.has(i.id) ? "on" : "setup"}
+                    label={
+                      connectedIds.has(i.id)
+                        ? draftIds.has(i.id) ? "Connected · drafts" : "Connected"
+                        : "Not connected"
+                    }
+                  />
+                </div>
+                {/*
+                  One sentence. The code's description wins over the row's:
+                  the seeded copy advertised features no adapter sends;
+                  migration 065 rewrites it, and this makes an install that
+                  has not run 065 yet tell the truth too.
+                */}
+                <p className="text-[12.5px] text-ink-2 my-2.5 leading-[1.5] flex-1">
+                  {INTEGRATION_DESCRIPTIONS[i.id] ?? ANALYTICS_DESCRIPTIONS[i.id] ?? i.description}
+                </p>
+                {GOOGLE_INTEGRATIONS.has(i.id) ? (
+                  <GoogleConnectButton
+                    integrationId={i.id as "gsc" | "ga4"}
+                    connected={connectedIds.has(i.id)}
+                  />
+                ) : i.id === "bing" ? (
+                  <BingConnectButton connected={connectedIds.has(i.id)} />
+                ) : connectionRowIds.has(i.id) ? (
+                  <CmsConnectionActions
+                    integrationId={i.id}
+                    workspaceIntegrationId={connectionRowIds.get(i.id)!}
+                    name={i.name}
+                  />
+                ) : (
+                  <Link href={`/connect?connect=${i.id}`} className="block">
+                    <Button size="sm" className="w-full justify-center">
+                      Connect
+                    </Button>
+                  </Link>
                 )}
               </div>
+            ))}
+            <div className="border border-line rounded-[10px] p-4 bg-bg flex flex-col">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-[7px] bg-accent text-white grid place-items-center">
+                  <Icons.calendar size={15} />
+                </div>
+                <div className="flex-1 font-semibold text-sm">Auto-publish</div>
+                <StatusPill
+                  status={enabledCadences.length > 0 ? "on" : "setup"}
+                  label={enabledCadences.length > 0 ? `${enabledCadences.length} active` : "Not configured"}
+                />
+              </div>
+              <p className="text-[12.5px] text-ink-2 my-2.5 leading-[1.5] flex-1">
+                {enabledCadences.length > 0
+                  ? enabledCadences.map((c) => {
+                      const days = c.days_of_week.map((d) => DAY_SHORT[d]).join(", ");
+                      return `${days} at ${c.publish_time.slice(0, 5)}`;
+                    }).join(" · ")
+                  : "A recurring publishing schedule for this site"}
+              </p>
+              {workspaces.length > 0 ? (
+                <Link href={scopeId ? `/workspaces/${scopeId}` : "/workspaces"}>
+                  <Button size="sm" variant="ghost" className="w-full justify-center">
+                    Configure
+                  </Button>
+                </Link>
+              ) : (
+                <Button size="sm" disabled className="w-full justify-center">
+                  Configure
+                </Button>
+              )}
             </div>
-          );
-        })}
+          </div>
+        </section>
+
+        {requestable.length > 0 && (
+          <section className="mb-7" data-onboarding="connect-cms" data-testid="integrations-requestable">
+            <h2 className="text-[13px] font-mono uppercase tracking-[0.08em] text-ink-3 mb-1">Publishing platforms</h2>
+            <p className="text-[12.5px] text-ink-3 mb-3">
+              We set these up with you. Request yours and we reply by email; until then every draft copies out as Markdown or HTML.
+            </p>
+            {/* No adapter has been checked on a live site yet, so each row
+                asks instead of offering a form, and tells us which connector
+                to finish first. lib/cms/connectable.ts is the switch. */}
+            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {requestable.map((i) => (
+                <li
+                  key={i.id}
+                  className="flex items-center gap-2.5 border border-line rounded-[10px] px-3 py-2 bg-bg"
+                  data-testid={`integration-request-${i.id}`}
+                >
+                  <IntegrationIcon id={i.id} name={i.name} />
+                  <span className="flex-1 font-semibold text-sm truncate">{i.name}</span>
+                  <RequestIntegrationButton integrationId={i.id} integrationName={i.name} label="Request" className="justify-center shrink-0" />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="border border-line rounded-[10px] p-4 bg-bg max-w-[640px]" data-testid="integrations-other">
+          <h2 className="font-semibold text-sm mb-1">Other platform? Tell us</h2>
+          <p className="text-[12.5px] text-ink-3 mb-3">A headless CMS, a site builder, something in-house: name it and we will get back to you.</p>
+          <OtherPlatformRequest />
+        </section>
       </div>
     </>
   );

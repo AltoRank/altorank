@@ -72,7 +72,7 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     title: "Connect your CMS",
     description:
       "There are publishing adapters for ten CMSs, plus a git commit for sites built from a repository. None has been verified on a live site yet, so we set up the first connection with you: request your platform from its tile. Until then every draft copies out as Markdown or HTML.",
-    actionLabel: 'Request your CMS from its tile, or click "New connection" if we have set one up with you.',
+    actionLabel: "Request your CMS from the publishing platforms list, or name it in the Other platform box.",
     completionMessage: "CMS connected. Approved drafts publish through it; the first one is worth checking on your live site.",
     route: "/connect",
     targetSelector: '[data-onboarding="connect-cms"]',

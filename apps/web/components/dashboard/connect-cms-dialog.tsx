@@ -23,6 +23,7 @@ import { WebflowPicker } from "./connect-cms-webflow";
 import { WixPicker } from "./connect-cms-wix";
 import { shopifyCredentialsFromForm } from "./connect-cms-shopify";
 import { RequestIntegrationButton } from "./request-integration-button";
+import { canOpenConnectForm } from "@/lib/cms/connectable";
 import posthog from "posthog-js";
 
 type CMSType =
@@ -56,6 +57,12 @@ export interface ConnectCmsDialogProps {
    * caller refreshes so the Publish button appears, and the user presses it.
    */
   onConnected?: () => void;
+  /**
+   * Integration ids this workspace already has a connection for. Those keep
+   * their credential form (Reconnect); every other platform gets the same
+   * Request button its tile shows, unless it is in CONNECTABLE_CMS.
+   */
+  connectedIds?: readonly string[];
 }
 
 /**
@@ -64,9 +71,9 @@ export interface ConnectCmsDialogProps {
  * This is not the same question as "which tile offers Connect" - that is
  * CONNECTABLE_CMS in lib/cms/connectable.ts, which is currently empty because
  * no connector has been watched working on a live site. This list stays full
- * so that an existing connection can still be tested and reconnected, and so
- * that a direct `/connect?connect=<id>` link works while onboarding is done by
- * hand.
+ * so that an existing connection can still be tested and reconnected; for a
+ * platform with no connection and no place in CONNECTABLE_CMS the tab shows a
+ * Request button instead of a form (see `requestOnly` below).
  *
  * CONNECTABLE_CMS must always be a subset of this; `connectable.test.ts`
  * enforces it, because a Connect button whose dialog refuses to open is worse
@@ -146,6 +153,7 @@ export function ConnectCmsDialog({
   integrations,
   initialCmsType,
   onConnected,
+  connectedIds = [],
 }: ConnectCmsDialogProps) {
   const initial = isCmsType(initialCmsType) ? initialCmsType : null;
   const [pending, setPending] = useState(false);
@@ -229,9 +237,11 @@ export function ConnectCmsDialog({
        * connection under the wrong platform and names that one back at you
        * forever. A missing row is a seeding bug, so say so instead.
        */
-      const match = cmsIntegrations.find((i) =>
-        i.id === cmsType || i.name.toLowerCase().includes(cmsType)
-      );
+      // Exact id first: "WordPress plugin" also contains "wordpress", and
+      // the server refuses a row filed under a platform the config is not.
+      const match =
+        cmsIntegrations.find((i) => i.id === cmsType) ??
+        cmsIntegrations.find((i) => i.name.toLowerCase().includes(cmsType));
       if (!match) {
         throw new Error(
           `No integration is registered for "${cmsType}". This is a setup problem, not something you did.`,
@@ -339,6 +349,13 @@ export function ConnectCmsDialog({
     { value: "git", label: "Git / static site" },
   ];
   const tabLabel = (t: CMSType) => tabs.find((tab) => tab.value === t)?.label ?? t;
+  // Every door into this dialog - "New connection", the editor's "Connect
+  // <Platform>", /connect?connect=<id>, a tile's Reconnect - lands here, so
+  // this is where a platform nobody has verified stops being a form. Shopify
+  // is set up with us even for an existing connection: there is no
+  // credential form for it at all.
+  const requestOnly =
+    cmsType === "shopify" || !canOpenConnectForm(cmsType, connectedIds.includes(cmsType));
   const draftCheck =
     publishMode === "draft"
       ? draftSupport({ type: cmsType, statusProperty: notionStatusProperty } as CMSConfig)
@@ -369,6 +386,22 @@ export function ConnectCmsDialog({
           ))}
         </div>
 
+        {requestOnly ? (
+          <div className="flex flex-col gap-3" data-testid="connect-request-only">
+            <p className="text-[13px] text-ink-2 leading-[1.5]">
+              {cmsType === "shopify"
+                ? "We connect Shopify stores with you: AltoRank installs as an app in your Shopify admin, and approved articles go to your store's blog."
+                : `${tabLabel(cmsType)} connections are set up with you for now, until each connector has been checked on a live site.`}{" "}
+              Send a request and we&apos;ll email you. Meanwhile every draft copies out as Markdown or HTML.
+            </p>
+            <RequestIntegrationButton integrationId={cmsType} integrationName={tabLabel(cmsType)} />
+            <div className="flex justify-end pt-2">
+              <Button type="button" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : (
         <form id="cms-connect-form" onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           {/* Shown, not chosen: the person still has to know which site they
               are handing credentials to, and switching sites is the sidebar's
@@ -490,23 +523,6 @@ export function ConnectCmsDialog({
               <Field name="username" label="Username" />
               <Field name="applicationPassword" label="Application password" type="password" />
             </>
-          )}
-
-          {/*
-            Shopify is set up with us, not self-serve: the AltoRank Shopify
-            app is not listed on the App Store, and the custom-app route
-            (ShopifyGuide in connect-cms-shopify.tsx) asks a merchant for five
-            admin screens and an API secret. A request emails us
-            (app/api/integration-request), the same as the /connect tile.
-          */}
-          {cmsType === "shopify" && (
-            <div className="flex flex-col gap-3">
-              <p className="text-[13px] text-ink-2 leading-[1.5]">
-                We connect Shopify stores with you. Send a request and we&apos;ll email you to set it up:
-                AltoRank installs as an app in your Shopify admin, and approved articles go to your store&apos;s blog.
-              </p>
-              <RequestIntegrationButton integrationId="shopify" integrationName="Shopify" />
-            </div>
           )}
 
           {cmsType === "magento" && (
@@ -757,9 +773,8 @@ export function ConnectCmsDialog({
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" onClick={() => onOpenChange(false)}>
-              {cmsType === "shopify" ? "Close" : "Cancel"}
+              Cancel
             </Button>
-            {cmsType !== "shopify" && (<>
             <Button
               type="button"
               disabled={testing || pending || !draftCheck.ok}
@@ -773,9 +788,9 @@ export function ConnectCmsDialog({
                 ? cmsType === "wordpress-plugin" ? "Testing..." : "Connecting..."
                 : cmsType === "wordpress-plugin" ? "Test connection & save" : "Connect"}
             </Button>
-            </>)}
           </div>
         </form>
+        )}
     </Dialog>
   );
 }
