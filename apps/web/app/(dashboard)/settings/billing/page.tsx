@@ -134,6 +134,11 @@ export default async function BillingPage(props: { searchParams?: Promise<{ retu
   // Owner only, like every other change to what the account pays, and only
   // when there is a subscription to pause or end.
   const showRetention = canManage && isActive && Boolean(account?.stripe_subscription_id);
+  // A failing renewal still has a subscription the owner may want to end, and
+  // the dunning card offers only the card update. Cancel is shown under it,
+  // with no pause and no offer; it ends the plan at once (cancelPlan).
+  const showPastDueCancel =
+    canManage && Boolean(dunning) && Boolean(account?.stripe_subscription_id) && account?.billing_provider !== "shopify";
   const euros = (n: number | string | null) =>
     new Intl.NumberFormat("en-IE", {
       style: "currency",
@@ -270,6 +275,15 @@ export default async function BillingPage(props: { searchParams?: Promise<{ retu
               // the current billing period" with no date on a trial cancel.
               periodEnd={quota.trial?.endsAt ?? account?.current_period_end ?? null}
               trialing={Boolean(quota.trial)}
+            />
+          )}
+
+          {showPastDueCancel && (
+            <RetentionCard
+              pausedUntil={null}
+              cancelsAt={account?.cancels_at ?? null}
+              periodEnd={account?.current_period_end ?? null}
+              pastDue
             />
           )}
 

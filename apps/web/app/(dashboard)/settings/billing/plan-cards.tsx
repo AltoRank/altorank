@@ -116,7 +116,7 @@ export function PlanCards({
     });
   }
 
-  function portal(flow: "manage" | "cancel" | "payment_method") {
+  function portal(flow: "manage" | "payment_method") {
     start(async () => {
       const result = await createBillingPortalSession(flow);
       if (!result.ok) {
@@ -221,19 +221,13 @@ export function PlanCards({
                     <Button onClick={() => portal("manage")} disabled={pending} className="w-full justify-center">
                       {pending ? "Opening…" : "Invoices and billing"}
                     </Button>
-                    <div className="flex gap-2">
-                      <Button onClick={() => portal("payment_method")} disabled={pending} className="flex-1 justify-center">
-                        Update card
-                      </Button>
-                      {/* Only with a subscription to end. The cancel flow
-                          refuses without its id, so the button would be a
-                          door onto an error message. */}
-                      {!cancelHandledBelow && hasSubscription && (
-                        <Button onClick={() => portal("cancel")} disabled={pending} className="flex-1 justify-center">
-                          Cancel
-                        </Button>
-                      )}
-                    </div>
+                    {/* No Cancel here. Cancelling is the in-app dialog below
+                        (retention-card.tsx), which asks the reason and makes
+                        the one offer; a button into Stripe's portal cancel
+                        flow skipped both. */}
+                    <Button onClick={() => portal("payment_method")} disabled={pending} className="w-full justify-center">
+                      Update card
+                    </Button>
                   </div>
                 ) : otherInterval && hasSubscription ? (
                   <Button

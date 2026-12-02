@@ -21,6 +21,10 @@ import {
   renderProviderBalanceOps,
   notifyOperatorsProviderBalance,
   isoWeek,
+  renderTrialEnding,
+  renderTrialExtended,
+  renderWinbackDiscount,
+  trialEndingSubjectId,
 } from "../lifecycle";
 import { graceEndsAt } from "@/lib/billing/dunning";
 
@@ -670,5 +674,41 @@ describe("setup-failed email timing", () => {
       expect(e.html).not.toContain("about a minute");
       expect(e.html).toContain("a few minutes");
     }
+  });
+});
+
+describe("win-back confirmations and the re-armed trial reminder", () => {
+  it("keys the trial reminder by the trial's end date, so an extended trial is reminded again", () => {
+    const first = trialEndingSubjectId("acc", "sub_1", "2026-12-05T10:00:00.000Z");
+    expect(first).toBe("acc:sub_1:2026-12-05");
+    // A redelivery of the same event carries the same date: still once.
+    expect(trialEndingSubjectId("acc", "sub_1", "2026-12-05T10:00:00.000Z")).toBe(first);
+    expect(trialEndingSubjectId("acc", "sub_1", "2026-12-12T10:00:00.000Z")).not.toBe(first);
+    expect(trialEndingSubjectId("acc", "sub_1", null)).toBe("acc:sub_1");
+  });
+
+  it("does not state a seven-day trial in the reminder, which may now be longer", () => {
+    const e = renderTrialEnding({ planLabel: "Managed", planPrice: "€69 a month", endsAt: "2026-12-12T10:00:00Z" });
+    expect(e.html).toContain("Your trial is nearly over");
+    expect(e.html).not.toMatch(/\d+-day trial/);
+  });
+
+  it("confirms the extension with the new date and the charge", () => {
+    const e = renderTrialExtended({ planLabel: "Managed", planPrice: "€69 a month", endsAt: "2026-12-12T10:00:00Z", days: 7 });
+    expect(e.subject).toContain("Your trial now ends on");
+    expect(e.html).toContain("7 more days on your trial");
+    expect(e.html).toContain("€69 a month");
+    expect(e.html).toContain("cancel from the Billing page");
+  });
+
+  it("confirms the discount in the coupon's words, with no figure of its own", () => {
+    const e = renderWinbackDiscount({ planLabel: "Managed", description: "30% off for the next 3 months" });
+    expect(e.html).toContain("30% off for the next 3 months");
+    expect(e.subject).toBe("Your Managed plan continues, with a discount");
+  });
+
+  it("makes no offer in the cancellation confirmation", () => {
+    const e = renderSubscriptionCancelled({ accountName: null, planLabel: "Managed", endsAt: "2026-12-10T00:00:00Z" });
+    expect(e.html).not.toMatch(/% off|discount|more days/i);
   });
 });

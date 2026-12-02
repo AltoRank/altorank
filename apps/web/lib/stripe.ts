@@ -53,6 +53,21 @@ export const billingEnabled = Boolean(process.env.STRIPE_SECRET_KEY);
  */
 export const stripeTaxEnabled = process.env.STRIPE_TAX_ENABLED === "true";
 
+/**
+ * The coupon a paid account is offered once, in the cancel dialog
+ * (lib/billing/winback.ts). Only its id lives here: what it is worth -
+ * percent or amount, once, for some months or forever - is read from the
+ * coupon Stripe returns, so the offer changes in Stripe, not in code. Unset,
+ * or a coupon Stripe cannot find or no longer accepts, and the paid offer is
+ * skipped: cancelling works as it did without it.
+ *
+ * Read at call time rather than at import, so a test can set it.
+ */
+export function winbackCouponId(): string | null {
+  const id = process.env.STRIPE_WINBACK_COUPON?.trim();
+  return id ? id : null;
+}
+
 export type PlanTier = "starter" | "growth" | "scale";
 export type SelfServePlan = "starter" | "growth";
 

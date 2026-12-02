@@ -2348,3 +2348,36 @@ Rollback (no run can be replayed until runs are kept again):
 ```sql
 drop table if exists public.first_look_replays;
 ```
+
+## 124 — the one win-back offer per account
+
+`124_retention_offers.sql`:
+
+- `retention_offers`, one row per account (primary key `account_id`): which
+  offer the cancel dialog made (`trial_extension` or `discount`), whether it
+  was `accepted` or `declined`, the coupon or the trial's before/after dates,
+  and who decided. The primary key is the "once per account, ever".
+- Server-only, like the billing columns on `accounts`: RLS on, no policy,
+  nothing granted to `anon` or `authenticated`. Written by
+  `apps/web/app/actions/retention.ts` through the service role after the owner
+  check. Rows go with their account (`on delete cascade`).
+
+**Apply BEFORE its code is deployed.** Without the table the eligibility read
+fails, the offer step is skipped and cancel works as before - so the order
+only decides whether the offer appears. Re-running is a no-op (`if not
+exists`).
+
+Post-flight (expect `t`):
+
+```sql
+select to_regclass('public.retention_offers') is not null
+   and (select relrowsecurity from pg_class where oid = 'public.retention_offers'::regclass)
+   and not has_table_privilege('authenticated', 'public.retention_offers', 'insert');
+```
+
+Rollback (every account can be offered again; deploy the code without the
+offer first, or it skips the step on its own):
+
+```sql
+drop table if exists public.retention_offers;
+```

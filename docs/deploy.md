@@ -147,6 +147,7 @@ build args, not runtime env.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Search Console connect returns `google_oauth_not_configured`. The redirect URI is `<origin>/api/auth/google/callback` and must be registered in Google Cloud |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_STARTER_YEARLY`, `STRIPE_PRICE_GROWTH`, `STRIPE_PRICE_GROWTH_YEARLY` | billing is off (`billingEnabled` is false) and every account is unmetered. `STRIPE_SECRET_KEY` alone turns billing on, so set all six or none. The webhook endpoint is `<origin>/api/webhooks/stripe` and has to be registered in Stripe by hand |
 | `STRIPE_TAX_ENABLED` | Checkout charges the listed price and adds no VAT: no `automatic_tax`, no `tax_id_collection`, so no reverse charge for EU businesses. Set it to `true` **only** once Stripe Tax is activated, registered and set to exclusive - see [VAT](#2-vat-off-by-default-behind-stripe_tax_enabled). Turning it on before that stops anyone paying |
+| `STRIPE_WINBACK_COUPON` | a paid account that cancels in the app is offered nothing; cancel goes reason → confirmation as before. Set it to the id of a Stripe coupon and the cancel dialog offers it once per account, described from the coupon itself (percent or amount, once / for some months / forever) - change the offer by changing the coupon in Stripe. A coupon Stripe cannot find or no longer accepts is treated as unset. Trialing accounts are offered seven more trial days whatever this is |
 | `PRETRIAL_FULL_ARTICLE` | **On by default.** Unset, empty or `1`: before the card trial, the account's owner reads their first article in full on the setup screen, read-only, as it is written (editing, approving, publishing and the rest of the drafts stay behind the trial; members who are not the owner see its outline). Any other value, `0` included, turns that off and the screen shows only the article's title, outline and length until the trial starts. Only matters with billing on |
 | `YOUTUBE_API_KEY` | no video embeds in articles; silently skipped |
 | `ADMIN_EMAILS` | nobody is an operator: `/admin/*` and "View as" are closed to everyone, and the daily operations digest sends nothing. Comma-separated; set it to yourself if you want them |
@@ -293,7 +294,7 @@ curl -fsS -H "x-cron-secret: $CRON_SECRET" https://<your-app>/api/cron/generate
 
 Billing is off until `STRIPE_SECRET_KEY` is set (`billingEnabled` in
 `apps/web/lib/stripe.ts`); a self-hosted install without it runs unmetered.
-When it is on, three things live in the Stripe dashboard and nothing in this
+When it is on, these things live in the Stripe dashboard and nothing in this
 repository can set them:
 
 ### 1. The webhook endpoint and its events
@@ -355,6 +356,19 @@ To start collecting VAT, in this order:
 
 `stripeTaxEnabled` in `apps/web/lib/stripe.ts` is the switch and repeats these
 preconditions.
+
+### 3. The customer portal must not cancel
+
+Cancelling is in the app (Billing → Cancel): a required reason, the one
+win-back offer, then the confirmation. The app no longer opens the portal on
+its cancel screen, but the portal's home screen still offers **Cancel plan**
+if its configuration allows it, which skips both. In the Stripe dashboard,
+Settings → Billing → Customer portal → Subscriptions: turn **Cancel
+subscriptions** off and save (in test mode and live mode separately). Invoices
+and payment-method updates stay on. A cancellation made from the portal before
+this, or from the Stripe dashboard, is still recorded by the webhook and still
+gets its confirmation email.
+
 
 ## The marketing site
 

@@ -249,25 +249,24 @@ async function switchSubscriptionPrice(
 }
 
 /**
- * Open the Stripe customer billing portal (manage/cancel subscription, invoices,
- * payment method). Owner only. Returns the portal URL.
+ * Open the Stripe customer billing portal (invoices, payment method). Owner
+ * only. Returns the portal URL.
  */
-export type PortalFlow = "manage" | "cancel" | "payment_method";
+export type PortalFlow = "manage" | "payment_method";
 
 /**
  * `flow` opens the portal on a specific screen instead of its home:
  *
- *   cancel          the cancellation confirmation, one click from our page
  *   payment_method  the card update / removal screen
  *
- * The category we compete in has "there is no cancel button in the app" as
- * its single most repeated one-star review (see altorank-notes,
- * 2026-09-02-what-the-reviews-say.md). A portal link that lands on a home
- * screen with a cancel option three clicks deep is not a cancel button. This
- * is: the button on our page says Cancel, and the next screen is the
- * confirmation. Nothing about the plan, the data or the articles changes when
- * they do it; the subscription ends at period end and the workspace stays
- * readable.
+ * Cancelling is not a portal flow any more. The cancel button is in the app
+ * (settings/billing/retention-card.tsx): a required reason, the one win-back
+ * offer an account gets (lib/billing/winback.ts), then the confirmation, and
+ * it is a cancel button on our own page, not a link into a portal. A portal
+ * flow straight to Stripe's cancel screen skipped the reason and the offer.
+ * Stripe's portal can still cancel from its home screen unless its
+ * configuration turns cancellation off; that is a dashboard setting
+ * (docs/deploy.md, "Stripe").
  */
 export async function createBillingPortalSession(flow: PortalFlow = "manage"): Promise<BillingRedirect> {
   const { accountId } = await requireAuth(["owner"]);
@@ -287,21 +286,6 @@ export async function createBillingPortalSession(flow: PortalFlow = "manage"): P
   const base = { customer: account.stripe_customer_id, return_url: returnUrl };
 
   try {
-    if (flow === "cancel") {
-      if (!account.stripe_subscription_id) {
-        return { ok: false, error: "There is no active subscription to cancel." };
-      }
-      const session = await getStripe().billingPortal.sessions.create({
-        ...base,
-        flow_data: {
-          type: "subscription_cancel",
-          subscription_cancel: { subscription: account.stripe_subscription_id },
-          after_completion: { type: "redirect", redirect: { return_url: `${returnUrl}?status=cancelled` } },
-        },
-      });
-      return { ok: true, url: session.url };
-    }
-
     if (flow === "payment_method") {
       const session = await getStripe().billingPortal.sessions.create({
         ...base,

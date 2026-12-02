@@ -2,10 +2,13 @@
 // Cancelling: the survey, and what the confirmation has to say
 // ---------------------------------------------------------------------------
 //
-// Two screens, in this order: why, then what happens. The survey is required
-// because the answer is the one thing a cancellation teaches us; the
-// confirmation names the consequence in plain terms rather than warning. No
-// downsell, no countdown, no "are you sure" with a sad face.
+// Three screens at most, in this order: why, one offer, then what happens.
+// The survey is required because the answer is the one thing a cancellation
+// teaches us. The offer (lib/billing/winback.ts) is made once per account,
+// ever - more trial days for a trial, the configured coupon for a paid plan -
+// in one sentence with one button each way, and declining goes straight on.
+// The confirmation names the consequence in plain terms rather than warning.
+// No countdown, no "are you sure" with a sad face.
 
 export const CANCEL_REASONS = [
   { id: "quality", label: "Article quality doesn't meet my standards" },
@@ -43,7 +46,15 @@ export function validateCancellation(a: CancellationAnswers): CancellationValida
  * period end is unknown it says "the end of the current billing period"
  * rather than inventing a day.
  */
-export function cancellationSummary(periodEnd: string | null | undefined, opts: { trial?: boolean } = {}): string {
+export function cancellationSummary(
+  periodEnd: string | null | undefined,
+  opts: { trial?: boolean; pastDue?: boolean } = {},
+): string {
+  // A failing renewal ends at once (app/actions/retention.ts, cancelPlan), so
+  // the failed invoice is not retried into a charge after a cancel.
+  if (opts.pastDue) {
+    return "The plan ends now and the failed payment is not retried. Your articles stay readable and exportable.";
+  }
   const when = periodEnd
     ? new Date(periodEnd).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
     : "the end of the current billing period";
@@ -57,7 +68,11 @@ export function cancellationSummary(periodEnd: string | null | undefined, opts: 
 }
 
 /** The cancel button's label: what the click does, and when. */
-export function cancelButtonLabel(periodEnd: string | null | undefined, opts: { trial?: boolean } = {}): string {
+export function cancelButtonLabel(
+  periodEnd: string | null | undefined,
+  opts: { trial?: boolean; pastDue?: boolean } = {},
+): string {
+  if (opts.pastDue) return "Cancel plan — ends now";
   if (opts.trial) return "Cancel trial — drafting stops now";
   return periodEnd
     ? `Cancel plan — writing stops ${new Date(periodEnd).toLocaleDateString("en-US", { month: "long", day: "numeric" })}`

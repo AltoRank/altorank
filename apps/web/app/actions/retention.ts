@@ -3,13 +3,23 @@
 import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { createClient } from "@/lib/supabase/server";
-import { billingEnabled, getStripe } from "@/lib/stripe";
+import type Stripe from "stripe";
+import {
+  billingEnabled,
+  getStripe,
+  winbackCouponId,
+  intervalForSubscription,
+  planChargeLabel,
+  PLAN_LABELS,
+  type PlanTier,
+} from "@/lib/stripe";
 import { isPauseMonths, pausedUntil, resumesAtUnix } from "@/lib/billing/pause";
 import { endStripePauseEarly, resumePausedWorkspaces } from "@/lib/billing/resume";
 import { validateCancellation } from "@/lib/billing/cancellation";
 import { billingFailure, type BillingOutcome } from "@/lib/billing/failure";
 import { createServiceClient } from "@/lib/supabase/server";
-import { notifyAccountPaused } from "@/lib/email/lifecycle";
+import { notifyAccountPaused, notifyTrialExtended, notifyWinbackDiscount } from "@/lib/email/lifecycle";
+import { describeCoupon, extendedTrialEnd, WINBACK_TRIAL_DAYS, type WinbackKind, type WinbackOffer } from "@/lib/billing/winback";
 import { invoicePendingCharges } from "@/lib/billing/invoice-pending";
 
 // `accounts.cancels_at` is a billing column. Migration 072 guards it with a
@@ -34,7 +44,7 @@ async function ownerAccount() {
   const supabase = await createClient();
   const { data: account } = await supabase
     .from("accounts")
-    .select("id, name, plan, plan_status, stripe_customer_id, stripe_subscription_id, current_period_end")
+    .select("id, name, plan, plan_status, stripe_customer_id, stripe_subscription_id, current_period_end, trial_ends_at")
     .eq("id", accountId)
     .single();
   if (!account) throw new Error("No account found.");
@@ -164,7 +174,8 @@ export async function resumeAccount(): Promise<BillingOutcome> {
 }
 
 /**
- * Cancel at period end, after the survey. The feedback row is written first
+ * Cancel at period end, after the survey - or at once for an account whose
+ * renewal is failing (see below). The feedback row is written first
  * and stays even if Stripe refuses; the subscription is then told to stop
  * renewing and `accounts.cancels_at` records the date the page has to state.
  * Nothing about the workspaces changes: access continues to that date, and
@@ -173,7 +184,7 @@ export async function resumeAccount(): Promise<BillingOutcome> {
 export async function cancelPlan(answers: {
   reason: string;
   detail?: string;
-}): Promise<BillingOutcome<{ cancelsAt: string | null }>> {
+}): Promise<BillingOutcome<{ cancelsAt: string | null; endedNow?: boolean }>> {
   const v = validateCancellation(answers);
   if (!v.ok) return { ok: false, error: v.error };
   const { supabase, account, user } = await ownerAccount();
@@ -198,6 +209,38 @@ export async function cancelPlan(answers: {
     .select("id")
     .single();
   if (fbError) return billingFailure(fbError, "The cancellation could not be recorded");
+
+  // A renewal that is failing (the Billing page shows the dunning card): the
+  // plan ends now rather than at the period end. Ending it at the period end
+  // would leave Stripe retrying the failed invoice meanwhile, so "cancel"
+  // could still end in a charge; cancelling the subscription stops automatic
+  // collection of its open invoices. No offer is made to an account in this
+  // state (winbackEligibility).
+  if (endsNow(account.plan_status)) {
+    if (billingEnabled) {
+      try {
+        await getStripe().subscriptions.cancel(account.stripe_subscription_id as string);
+      } catch (err) {
+        console.error(`[billing] cancel (past due): Stripe refused (feedback ${feedback?.id})`, err);
+        return {
+          ok: false,
+          error:
+            "Your plan has not been cancelled — the payment provider did not accept the change. Try again in a moment, or email hello@altorank.co.",
+        };
+      }
+    }
+    // What `customer.subscription.deleted` writes, written now so the page
+    // the person is looking at stops asking for a card. The webhook writes
+    // the same values when it arrives.
+    const { error } = await createServiceClient()
+      .from("accounts")
+      .update({ plan_status: "canceled", cancels_at: null, payment_failed_at: null })
+      .eq("id", account.id);
+    if (error) console.error(`[billing] cancel (past due): row not updated, the webhook will (${error.message})`);
+    revalidatePath("/settings/billing");
+    revalidatePath("/dashboard");
+    return { ok: true, cancelsAt: null, endedNow: true };
+  }
 
   let cancelsAt: string | null = account.current_period_end ?? null;
   if (billingEnabled) {
@@ -241,5 +284,226 @@ export async function keepPlan(): Promise<BillingOutcome> {
   const { error } = await createServiceClient().from("accounts").update({ cancels_at: null }).eq("id", account.id);
   if (error) return billingFailure(error, "The cancellation could not be undone");
   revalidatePath("/settings/billing");
+  return { ok: true };
+}
+
+/** A failing renewal: cancel ends the plan now, and no offer is made. */
+function endsNow(status: unknown): boolean {
+  return status === "past_due" || status === "unpaid";
+}
+
+// ---------------------------------------------------------------------------
+// The win-back offer (lib/billing/winback.ts)
+// ---------------------------------------------------------------------------
+//
+// Asked for when the dialog leaves the reason step, so Stripe is read only
+// when someone is actually cancelling, and decided again on accept from
+// Stripe's state, never from what the browser sends. The record
+// (`retention_offers`, migration 124) is server-only, written through the
+// service role after the owner check, like the billing columns.
+//
+// Every failure here is a skipped offer, never a blocked cancel: no table, no
+// coupon, Stripe down - the dialog goes straight to the confirmation.
+
+const UNIQUE_VIOLATION = "23505";
+
+type OwnerAccount = Awaited<ReturnType<typeof ownerAccount>>["account"];
+
+/** The offer this account may still be made, with the subscription it was read from. */
+async function winbackEligibility(
+  account: OwnerAccount,
+): Promise<{ offer: WinbackOffer; sub: Stripe.Subscription } | null> {
+  if (!billingEnabled || !account.stripe_subscription_id) return null;
+  if (account.plan_status !== "trialing" && account.plan_status !== "active") return null;
+
+  const { data: prior, error } = await createServiceClient()
+    .from("retention_offers")
+    .select("account_id")
+    .eq("account_id", account.id)
+    .maybeSingle();
+  // Unreadable is treated as used: an offer that may already have been taken
+  // is not made again on a guess.
+  if (error) {
+    console.error(`[winback] could not read the offer record: ${error.message}`);
+    return null;
+  }
+  if (prior) return null;
+
+  const stripe = getStripe();
+  const sub = await stripe.subscriptions.retrieve(account.stripe_subscription_id as string);
+
+  if (sub.status === "trialing") {
+    if (!sub.trial_end || sub.trial_end * 1000 <= Date.now()) return null;
+    const ends = new Date(sub.trial_end * 1000);
+    return {
+      sub,
+      offer: {
+        kind: "trial_extension",
+        days: WINBACK_TRIAL_DAYS,
+        trialEndsAt: ends.toISOString(),
+        newTrialEndsAt: extendedTrialEnd(ends).toISOString(),
+      },
+    };
+  }
+
+  if (sub.status !== "active") return null;
+  // A paused subscription has its own way back (Resume), and one that already
+  // carries a discount would lose it: `discounts` replaces, it does not add.
+  if (sub.pause_collection) return null;
+  const existing = (sub as unknown as { discounts?: unknown[]; discount?: unknown }).discounts ?? [];
+  if (existing.length > 0 || (sub as unknown as { discount?: unknown }).discount) return null;
+
+  const couponId = winbackCouponId();
+  if (!couponId) return null;
+  const coupon = await stripe.coupons.retrieve(couponId);
+  // An amount coupon in another currency would be refused on apply.
+  if (coupon.amount_off && coupon.currency && sub.currency && coupon.currency !== sub.currency) return null;
+  const description = describeCoupon(coupon);
+  if (!description) return null;
+  return { sub, offer: { kind: "discount", couponId: coupon.id, description } };
+}
+
+/**
+ * The offer for the cancel dialog's middle step, or null to go straight to
+ * the confirmation. Never fails: a failure is a skipped offer.
+ */
+export async function getWinbackOffer(): Promise<WinbackOffer | null> {
+  try {
+    const { account } = await ownerAccount();
+    return (await winbackEligibility(account))?.offer ?? null;
+  } catch (err) {
+    console.error(`[winback] offer skipped: ${err instanceof Error ? err.message : err}`);
+    return null;
+  }
+}
+
+function isWinbackKind(k: unknown): k is WinbackKind {
+  return k === "trial_extension" || k === "discount";
+}
+
+/** Clears a scheduled end, whichever way it was set. */
+function clearScheduledCancel(sub: Stripe.Subscription): Stripe.SubscriptionUpdateParams {
+  if (sub.cancel_at_period_end) return { cancel_at_period_end: false };
+  if (sub.cancel_at) return { cancel_at: "" };
+  return {};
+}
+
+/**
+ * Take the offer. The record is claimed first - its primary key is the
+ * "once" - then Stripe is told; if Stripe refuses, the claim is removed so
+ * the offer is still there to take, and nothing has changed.
+ */
+export async function acceptWinbackOffer(
+  kind: unknown,
+): Promise<BillingOutcome<{ kind: WinbackKind; trialEndsAt?: string; description?: string }>> {
+  if (!isWinbackKind(kind)) return { ok: false, error: "That offer does not exist." };
+  const { account, user } = await ownerAccount();
+
+  let eligible: Awaited<ReturnType<typeof winbackEligibility>>;
+  try {
+    eligible = await winbackEligibility(account);
+  } catch (err) {
+    return billingFailure(err, "The offer could not be applied");
+  }
+  if (!eligible || eligible.offer.kind !== kind) {
+    return { ok: false, error: "This offer is no longer available. Nothing has changed." };
+  }
+  const { offer, sub } = eligible;
+  const db = createServiceClient();
+
+  const { error: claimError } = await db.from("retention_offers").insert({
+    account_id: account.id,
+    kind: offer.kind,
+    outcome: "accepted",
+    coupon_id: offer.kind === "discount" ? offer.couponId : null,
+    subscription_id: sub.id,
+    trial_ends_before: offer.kind === "trial_extension" ? offer.trialEndsAt : null,
+    trial_ends_after: offer.kind === "trial_extension" ? offer.newTrialEndsAt : null,
+    decided_by: user.id,
+  });
+  if (claimError) {
+    if (claimError.code === UNIQUE_VIOLATION) {
+      return { ok: false, error: "This offer has already been used on this account. Nothing has changed." };
+    }
+    return billingFailure(claimError, "The offer could not be applied");
+  }
+
+  try {
+    if (offer.kind === "trial_extension") {
+      await getStripe().subscriptions.update(sub.id, {
+        trial_end: Math.floor(Date.parse(offer.newTrialEndsAt) / 1000),
+        proration_behavior: "none",
+        ...clearScheduledCancel(sub),
+      });
+    } else {
+      await getStripe().subscriptions.update(sub.id, {
+        discounts: [{ coupon: offer.couponId }],
+        ...clearScheduledCancel(sub),
+      });
+    }
+  } catch (err) {
+    const { error: undoError } = await db
+      .from("retention_offers")
+      .delete()
+      .eq("account_id", account.id)
+      .eq("outcome", "accepted");
+    if (undoError) console.error(`[winback] claim not released after a Stripe refusal: ${undoError.message}`);
+    return billingFailure(err, "The offer could not be applied");
+  }
+
+  // The webhook writes the same values from Stripe's event; written here too
+  // so the page that reloads now shows the new date and no scheduled end.
+  const { error: rowError } = await db
+    .from("accounts")
+    .update({
+      cancels_at: null,
+      ...(offer.kind === "trial_extension" ? { trial_ends_at: offer.newTrialEndsAt } : {}),
+    })
+    .eq("id", account.id);
+  if (rowError) console.error(`[winback] account row not updated, the webhook will: ${rowError.message}`);
+
+  const tier = ((account.plan as PlanTier | null) ?? "starter") as PlanTier;
+  const planLabel = PLAN_LABELS[tier] ?? tier;
+  try {
+    if (offer.kind === "trial_extension") {
+      await notifyTrialExtended(db, account.id, {
+        planLabel,
+        planPrice: planChargeLabel(tier, intervalForSubscription(sub)),
+        endsAt: offer.newTrialEndsAt,
+        days: offer.days,
+      });
+    } else {
+      await notifyWinbackDiscount(db, account.id, { planLabel, description: offer.description });
+    }
+  } catch (err) {
+    console.error(`[winback] confirmation email: ${err instanceof Error ? err.message : err}`);
+  }
+
+  revalidatePath("/settings/billing");
+  revalidatePath("/dashboard");
+  return offer.kind === "trial_extension"
+    ? { ok: true, kind: offer.kind, trialEndsAt: offer.newTrialEndsAt }
+    : { ok: true, kind: offer.kind, description: offer.description };
+}
+
+/**
+ * Turn the offer down. Recorded so it is not made again; the dialog goes on
+ * to the confirmation whatever happens here, so this never fails the cancel.
+ */
+export async function declineWinbackOffer(kind: unknown): Promise<BillingOutcome> {
+  if (!isWinbackKind(kind)) return { ok: true };
+  try {
+    const { account, user } = await ownerAccount();
+    const { error } = await createServiceClient().from("retention_offers").insert({
+      account_id: account.id,
+      kind,
+      outcome: "declined",
+      subscription_id: account.stripe_subscription_id ?? null,
+      decided_by: user.id,
+    });
+    if (error && error.code !== UNIQUE_VIOLATION) console.error(`[winback] decline not recorded: ${error.message}`);
+  } catch (err) {
+    console.error(`[winback] decline not recorded: ${err instanceof Error ? err.message : err}`);
+  }
   return { ok: true };
 }
