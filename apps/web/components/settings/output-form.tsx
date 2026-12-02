@@ -6,10 +6,10 @@ import { toast } from "sonner";
 import { Button, Card } from "@/components/ui";
 import { saveOutputSettings } from "@/app/actions/onboarding-wizard";
 import type { OutputSettings } from "@/lib/onboarding/output-settings";
-import { ApprovalGateCard, OutputFields } from "./output-fields";
+import { OutputFields } from "./output-fields";
 
-/** The wizard's Articles screen as a settings card, approval gate included. */
-export function OutputForm({ workspaceId, initial }: { workspaceId: string; initial: OutputSettings }) {
+/** The wizard's Articles screen as a settings card. `bare` inside a Settings fold. */
+export function OutputForm({ workspaceId, initial, bare = false }: { workspaceId: string; initial: OutputSettings; bare?: boolean }) {
   const router = useRouter();
   const [output, setOutput] = useState<OutputSettings>(initial);
   const [pending, start] = useTransition();
@@ -27,18 +27,16 @@ export function OutputForm({ workspaceId, initial }: { workspaceId: string; init
     });
   }
 
-  return (
-    <Card title="How your articles should read">
-      <div className="flex flex-col gap-4">
-        <ApprovalGateCard />
-        <OutputFields output={output} setOutput={setOutput} />
-      </div>
+  const body = (
+    <>
+      <OutputFields output={output} setOutput={setOutput} />
       <div className="mt-4 flex items-center justify-end gap-3">
         <span className="text-[12px] text-ink-3">Applies to new drafts. Existing articles are not rewritten.</span>
         <Button variant="accent" onClick={save} disabled={pending || !dirty}>
           {pending ? "Saving…" : "Save"}
         </Button>
       </div>
-    </Card>
+    </>
   );
+  return bare ? <div>{body}</div> : <Card title="How your articles should read">{body}</Card>;
 }

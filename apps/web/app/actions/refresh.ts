@@ -369,6 +369,6 @@ export async function setRefreshSettings(
     // Defence in depth over RLS: the id arrives from the browser.
     .eq("account_id", accountId);
   if (error) throw new Error(error.message);
-  revalidatePath("/settings/refresh");
+  revalidatePath("/settings/content");
   revalidatePath(IMPROVEMENTS);
 }

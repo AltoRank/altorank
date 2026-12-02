@@ -57,6 +57,19 @@ const nextConfig: NextConfig = {
       // still resolve.
       { source: '/clients', destination: '/workspaces', permanent: true },
       { source: '/clients/:path*', destination: '/workspaces/:path*', permanent: true },
+      // Settings went from twelve tabs to five. Each old tab's URL lands on
+      // the section that holds it now, unfolded (`?open=`). Not permanent:
+      // the sections may move again.
+      { source: '/settings/audience', destination: '/settings?open=audience', permanent: false },
+      { source: '/settings/articles', destination: '/settings/content?open=articles', permanent: false },
+      { source: '/settings/publishing', destination: '/settings/content?open=publishing', permanent: false },
+      { source: '/settings/keywords', destination: '/settings/content?open=keywords', permanent: false },
+      { source: '/settings/refresh', destination: '/settings/content?open=improvements', permanent: false },
+      { source: '/settings/blog', destination: '/settings/content?open=blog', permanent: false },
+      { source: '/settings/team', destination: '/settings/account?open=team', permanent: false },
+      { source: '/settings/emails', destination: '/settings/account?open=emails', permanent: false },
+      // Search Console is a connection, and /connect is where connections live.
+      { source: '/settings/search-console', destination: '/connect', permanent: false },
     ];
     if (!isHostedApp()) {
       // Any other install: the root goes to the dashboard (the middleware

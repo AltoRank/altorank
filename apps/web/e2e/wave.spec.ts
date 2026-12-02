@@ -250,7 +250,7 @@ test("an API key is shown once on creation and can be revoked", async ({ page, s
   const name = `Wave agent ${signedIn.email.split("@")[0].replace("e2e+", "")}`;
 
   await page.goto("/settings/api-keys");
-  await expect(page.getByRole("heading", { name: "API keys" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Developers", exact: true })).toBeVisible();
   await expect(page.getByText("No API keys yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Create API key" }).click();

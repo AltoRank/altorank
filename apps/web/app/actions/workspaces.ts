@@ -240,7 +240,7 @@ export async function setGenerationPace(workspaceId: string, requested: unknown)
   if (error) throw new Error(error.message);
 
   revalidatePath(`/workspaces/${workspaceId}`);
-  revalidatePath("/settings/publishing");
+  revalidatePath("/settings/content");
   revalidatePath("/dashboard");
   return pace;
 }
@@ -324,7 +324,7 @@ export async function setAutoApprove(
   }
 
   revalidatePath(`/workspaces/${workspaceId}`);
-  revalidatePath("/settings/publishing");
+  revalidatePath("/settings/content");
   revalidatePath("/review");
   return { cadenceCreated };
 }
