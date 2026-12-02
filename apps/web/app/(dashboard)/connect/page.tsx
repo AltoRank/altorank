@@ -199,7 +199,7 @@ export default async function IntegrationsPage({
                         : "Set a recurring publishing cadence per workspace"}
                     </p>
                     {workspaces.length > 0 ? (
-                      <Link href={scopeId ? `/workspaces/${scopeId}` : "/workspaces"}>
+                      <Link href="/settings/publishing">
                         <Button size="sm" variant="ghost" className="w-full justify-center">
                           Configure
                         </Button>

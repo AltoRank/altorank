@@ -34,7 +34,7 @@ describe("workspace limits", () => {
       { limit: 3, used: 3, remaining: 0, reason: "plan" as const, plan: "starter" as const },
       { limit: 3, used: 5, remaining: 0, reason: "plan" as const, plan: "starter" as const },
     ]) {
-      expect(workspaceLimitMessage(a)).toContain("Deleting a workspace from its Settings tab frees a slot");
+      expect(workspaceLimitMessage(a)).toContain("Deleting a workspace under Settings frees a slot");
     }
   });
 });

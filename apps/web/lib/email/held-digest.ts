@@ -65,7 +65,7 @@ export function renderHeldDigest(domain: string | null, held: readonly HeldDraft
   return {
     subject: `${n} draft${n === 1 ? "" : "s"} for ${site} ${n === 1 ? "was" : "were"} not published automatically`,
     preheader: `Held for a reason you can fix. Nothing is lost; each waits in review.`,
-    footerNote: `Sent because ${esc(site)} publishes automatically and the rule held something. Turn automatic publishing off in that workspace's settings and these stop.`,
+    footerNote: `Sent because ${esc(site)} publishes automatically and the rule held something. Turn automatic publishing off under Settings, Publishing for that site and these stop.`,
     html:
       `<p style="margin:0 0 4px;font-size:12px;color:${EMAIL_INK_3};">${esc(site)}</p>` +
       `<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:${EMAIL_INK};">Not published automatically</h1>` +

@@ -37,8 +37,8 @@ export function ApprovalGateCard({
         <div>
           <div className="text-[13px] font-medium">Who decides a draft ships</div>
           <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-3">
-            Review each draft, or publish automatically after a hold unless you hold it. Set per workspace under
-            Workspaces &rarr; Settings &rarr; Publishing decision; the same checks (sources, audit, plan) run either way.
+            Review each draft, or publish automatically after a hold unless you hold it. Set per site on the
+            Publishing tab; the same checks (sources, audit, plan) run either way.
           </div>
         </div>
       </div>

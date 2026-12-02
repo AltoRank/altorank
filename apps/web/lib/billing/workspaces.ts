@@ -62,7 +62,7 @@ export async function getWorkspaceAllowance(
  * Deleting a workspace frees its slot (lib/workspaces/delete.ts); pausing one
  * does not, because the count above is every row whatever its status.
  */
-export const FREE_A_SLOT = "Deleting a workspace from its Settings tab frees a slot; pausing one does not.";
+export const FREE_A_SLOT = "Deleting a workspace under Settings frees a slot; pausing one does not.";
 
 export function workspaceLimitMessage(a: WorkspaceAllowance): string {
   if (a.reason === "no-plan") {
