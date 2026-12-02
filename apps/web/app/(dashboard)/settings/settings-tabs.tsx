@@ -14,9 +14,8 @@ import { cn } from "@/lib/utils";
  * words), and Team / Billing / API keys are visibly about the account rather
  * than the site the sidebar switcher is on.
  *
- * Every one of these is a real link. "Article settings" is also reachable
- * from the Articles group in the sidebar, which is why the sidebar's General
- * settings entry is exact-match only.
+ * Every one of these is a real link, and the sidebar's one Settings entry is
+ * the way to all of them.
  */
 export const SETTINGS_GROUPS = [
   {
