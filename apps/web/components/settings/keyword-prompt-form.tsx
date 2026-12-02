@@ -16,10 +16,10 @@ import { Field, inputClass } from "./fields";
  * was true of one door out of three.
  */
 export const KEYWORD_PROMPT_HINT =
-  "Describe the topics, angles, or audiences that matter most to you. Research keywords and Playbooks on the Keywords page start every search from this. The research that runs on its own, at setup and when the queue runs low, does not read it yet; the audiences and competitors you confirmed steer that.";
+  "Research keywords and Playbooks on the Keywords page start every search from this. The research that runs on its own, at setup and when the queue runs low, does not read it yet.";
 
 /** `workspace_output_settings.global_keyword_prompt`, the research brief. */
-export function KeywordPromptForm({ workspaceId, initial }: { workspaceId: string; initial: string }) {
+export function KeywordPromptForm({ workspaceId, initial, bare = false }: { workspaceId: string; initial: string; bare?: boolean }) {
   const router = useRouter();
   const [prompt, setPrompt] = useState(initial);
   const [pending, start] = useTransition();
@@ -37,14 +37,11 @@ export function KeywordPromptForm({ workspaceId, initial }: { workspaceId: strin
     });
   }
 
-  return (
-    <Card title="What research should look for">
-      <Field
-        label="Topics, angles and audiences"
-        hint={KEYWORD_PROMPT_HINT}
-      >
+  const body = (
+    <>
+      <Field label="Topics, angles and audiences" hint={KEYWORD_PROMPT_HINT}>
         <textarea
-          rows={5}
+          rows={4}
           className={`${inputClass} resize-none leading-[1.6]`}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
@@ -56,6 +53,7 @@ export function KeywordPromptForm({ workspaceId, initial }: { workspaceId: strin
           {pending ? "Saving…" : "Save"}
         </Button>
       </div>
-    </Card>
+    </>
   );
+  return bare ? <div>{body}</div> : <Card title="What research should look for">{body}</Card>;
 }

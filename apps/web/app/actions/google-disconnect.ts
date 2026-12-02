@@ -23,6 +23,5 @@ export async function disconnectGoogle(): Promise<{ revoked: boolean }> {
 
   revalidatePath("/connect");
   revalidatePath("/connect/google");
-  revalidatePath("/settings/search-console");
   return { revoked: result.revokeFailed === 0 };
 }

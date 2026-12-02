@@ -203,7 +203,7 @@ export default async function IntegrationsPage({
                   : "A recurring publishing schedule for this site"}
               </p>
               {workspaces.length > 0 ? (
-                <Link href={scopeId ? `/workspaces/${scopeId}` : "/workspaces"}>
+                <Link href="/settings/publishing">
                   <Button size="sm" variant="ghost" className="w-full justify-center">
                     Configure
                   </Button>

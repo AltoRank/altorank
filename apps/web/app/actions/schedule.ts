@@ -29,6 +29,7 @@ export async function upsertCadence(data: z.infer<typeof cadenceSchema>) {
   if (error) throw new Error(error.message);
 
   revalidatePath(`/workspaces/${parsed.workspace_id}`);
+  revalidatePath("/settings/content");
 }
 
 /**

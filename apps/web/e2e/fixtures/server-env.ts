@@ -13,7 +13,8 @@
  * No imports: scripts/dev-e2e.ts runs this under tsx without Next.
  */
 
-export const E2E_PORT = 3110;
+/** 3110 unless E2E_PORT says otherwise: two worktrees running the suite at once must not share a server. */
+export const E2E_PORT = Number(process.env.E2E_PORT) || 3110;
 
 export const E2E_SERVER_ENV: Record<string, string> = {
   E2E_STUBS: "1",

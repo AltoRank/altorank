@@ -156,3 +156,16 @@ export function fillEmptyProfile(
   }
   return { profile: next, filled };
 }
+
+/**
+ * The lists Settings > Business edits in its Audience & Competitors section.
+ * The profile form and the audience form sit on one page and both save the
+ * whole profile, so each takes the other's fields from the last saved copy:
+ * otherwise saving one would write back the other's stale copy.
+ */
+export const AUDIENCE_FIELDS = ["offerings", "audiences", "competitors"] as const;
+
+/** `base` with the audience lists taken from `from`. */
+export function withAudience(base: BusinessProfile, from: BusinessProfile): BusinessProfile {
+  return { ...base, offerings: from.offerings, audiences: from.audiences, competitors: from.competitors };
+}

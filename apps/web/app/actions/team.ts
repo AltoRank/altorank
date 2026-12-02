@@ -151,7 +151,7 @@ export async function inviteMember(formData: FormData): Promise<InviteResult> {
     console.error(`[invite] email to ${parsed.email} was refused: ${emailError}`);
   }
 
-  revalidatePath("/settings/team");
+  revalidatePath("/settings/account");
   return { email: parsed.email, emailed, emailError };
 }
 
@@ -179,7 +179,7 @@ export async function revokeInvite(inviteId: string) {
     .eq("account_id", accountId)
     .is("accepted_at", null);
   if (error) throw new Error(error.message);
-  revalidatePath("/settings/team");
+  revalidatePath("/settings/account");
 }
 
 /** Load a member of the caller's account, or throw. */
@@ -239,7 +239,7 @@ export async function updateMemberAccess(
     .eq("id", memberId);
 
   if (error) throw new Error(error.message);
-  revalidatePath("/settings/team");
+  revalidatePath("/settings/account");
 }
 
 /** Kept for callers that only change the role. */
@@ -268,5 +268,5 @@ export async function removeMember(memberId: string) {
   }
   const { error } = await supabase.from("account_members").delete().eq("id", memberId);
   if (error) throw new Error(error.message);
-  revalidatePath("/settings/team");
+  revalidatePath("/settings/account");
 }

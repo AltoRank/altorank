@@ -11,11 +11,11 @@ import { ProposalTable } from "./proposal-table";
 
 /**
  * Empty states for the two pickers. They sent people to "onboarding"; both
- * lists are edited in Settings > Audience & Competitors
- * (app/(dashboard)/settings/audience).
+ * lists are edited in Settings > Business
+ * (app/(dashboard)/settings/page.tsx).
  */
-export const NO_COMPETITORS = "No competitors in the business profile yet. Add them in Settings > Audience & Competitors, or use Audiences only.";
-export const NO_AUDIENCES = "No audiences in the business profile yet. Add them in Settings > Audience & Competitors, or use Competitors only.";
+export const NO_COMPETITORS = "No competitors in the business profile yet. Add them in Settings > Business, or use Audiences only.";
+export const NO_AUDIENCES = "No audiences in the business profile yet. Add them in Settings > Business, or use Competitors only.";
 
 interface GenerateTabProps {
   workspaceId: string;

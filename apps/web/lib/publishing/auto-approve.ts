@@ -107,7 +107,7 @@ export function decideAutoApproval(
 ): AutoApproveDecision {
   if (!rule.auto_approve) return { approve: false, reason: "auto-approve is off for this workspace" };
   if (!rule.auto_approve_set_by) return { approve: false, reason: "no one is recorded as having turned auto-approve on" };
-  if (!a.ruleOwnerIsMember) return { approve: false, reason: "the person who set the rule is no longer a member; re-confirm it in workspace settings" };
+  if (!a.ruleOwnerIsMember) return { approve: false, reason: "the person who set the rule is no longer a member; re-confirm it under Settings, Publishing" };
   if (a.status !== "review") return { approve: false, reason: `status is ${a.status}, not review` };
   if (a.held_by) return { approve: false, reason: "held by a person" };
 

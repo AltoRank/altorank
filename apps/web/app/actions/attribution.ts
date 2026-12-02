@@ -33,6 +33,6 @@ export async function saveAttribution(source: string, note: string | null = null
     .eq("id", accountId);
   if (error) throw new Error(error.message);
 
-  revalidatePath("/settings");
+  revalidatePath("/settings/account");
   return answer;
 }

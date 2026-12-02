@@ -15,7 +15,7 @@ import { PLAYBOOKS_DESCRIPTION } from "../playbooks-dialog";
 describe("keyword research copy", () => {
   it("points the empty pickers at Settings, not onboarding", () => {
     for (const line of [NO_AUDIENCES, NO_COMPETITORS]) {
-      expect(line).toContain("Settings > Audience & Competitors");
+      expect(line).toContain("Settings > Business");
       expect(line).not.toMatch(/onboarding/i);
     }
   });

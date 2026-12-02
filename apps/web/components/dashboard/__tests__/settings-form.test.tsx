@@ -16,7 +16,6 @@ describe("SettingsForm", () => {
     expect(html).not.toContain("Legacy API key");
     expect(html).not.toContain("Rotate");
     expect(html).not.toContain("fr_live_sk_old");
-    expect(html).toContain('href="/settings/api-keys"');
   });
 
   it("gives an owner or admin a Save", () => {

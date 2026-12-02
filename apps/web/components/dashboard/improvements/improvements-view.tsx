@@ -212,7 +212,7 @@ export function ImprovementsView({ workspaceId, gscConnected, cms, refresh, cand
               <Blocker
                 title="Scheduled rewrites are off for this workspace"
                 body="Analyze now still finds candidates. Scheduling a rewrite, and the weekly re-check of candidates, wait until the schedule is switched on."
-                href="/settings/refresh"
+                href="/settings/content?open=improvements"
                 cta="Open settings"
               />
             )}
