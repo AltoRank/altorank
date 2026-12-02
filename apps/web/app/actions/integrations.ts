@@ -12,6 +12,7 @@ import { listWebflowSites, listWebflowCollections, listWebflowFields } from "@/l
 import { listWixSites } from "@/lib/cms/wix";
 import { listShopifyBlogs, shopifyCredential, shopifyCredentialsOf } from "@/lib/cms/shopify";
 import { assertSiteUrl } from "@/lib/cms/site-fetch";
+import { CONNECTABLE_CMS, canOpenConnectForm, notConnectableMessage } from "@/lib/cms/connectable";
 import type { ShopifyCredentials } from "@/lib/types";
 import { z } from "zod";
 
@@ -350,6 +351,34 @@ export async function connectIntegration(
   assertPublishMode(parsed, mode);
   assertConfigAddresses(parsed);
 
+  // The row is filed under integrationId and published through config.type,
+  // so the two must name the same platform - otherwise an existing WordPress
+  // connection could be "reconnected" with a webhook config and smuggle in a
+  // type nobody offered.
+  if (parsed.type !== integrationId) {
+    throw new Error(`That ${parsed.type} configuration does not belong to ${integrationId}.`);
+  }
+
+  const supabase = await createClient();
+
+  // The same gate every door in the UI asks (lib/cms/connectable.ts), so a
+  // direct call to this action cannot do what the page no longer offers. An
+  // existing connection may be re-entered; a new one needs the platform to be
+  // in CONNECTABLE_CMS. Checked before the live test, so a refused platform
+  // costs no request to its vendor.
+  if (!CONNECTABLE_CMS.has(integrationId)) {
+    const { data: existing, error: lookupError } = await supabase
+      .from("workspace_integrations")
+      .select("id")
+      .eq("workspace_id", workspaceId)
+      .eq("integration_id", integrationId)
+      .maybeSingle();
+    if (lookupError) throw new Error(lookupError.message);
+    if (!canOpenConnectForm(integrationId, Boolean(existing))) {
+      throw new Error(notConnectableMessage(integrationId));
+    }
+  }
+
   // Test connection before saving (uses plaintext credentials)
   const adapter = resolveCMSAdapter(parsed);
   const test = await adapter.testConnection();
@@ -360,8 +389,6 @@ export async function connectIntegration(
 
   // Encrypt sensitive fields before storage
   const encryptedConfig = encryptConfig(parsed as unknown as Record<string, unknown>);
-
-  const supabase = await createClient();
 
   const { error } = await supabase
     .from("workspace_integrations")

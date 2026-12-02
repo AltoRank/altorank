@@ -77,3 +77,46 @@ export function cmsTileAction(integrationId: string, hasConnection: boolean): Cm
 export function isRequestable(integrationId: string, hasOwnFlow: boolean): boolean {
   return !hasOwnFlow && !CONNECTABLE_CMS.has(integrationId);
 }
+
+// ---------------------------------------------------------------------------
+// The one gate every connect door goes through
+// ---------------------------------------------------------------------------
+//
+// The tile was never the only way in. "New connection" on /connect, the
+// editor's "Connect <Platform>" prompt and a hand-typed /connect?connect=<id>
+// all opened the full credential form, so emptying CONNECTABLE_CMS withdrew a
+// button and left three doors open. They now all ask this function, and so
+// does the server action that saves a connection.
+
+/**
+ * Whether a credential form may be shown, and saved, for this platform.
+ *
+ * A connection that already exists may always be re-entered: those tiles
+ * offer Reconnect, and a workspace publishing through a platform must be able
+ * to rotate its credentials. Anything else needs a place in CONNECTABLE_CMS.
+ */
+export function canOpenConnectForm(integrationId: string, hasConnection: boolean): boolean {
+  return hasConnection || CONNECTABLE_CMS.has(integrationId);
+}
+
+/** What the server says when someone reaches the save without the form. */
+export function notConnectableMessage(integrationId: string): string {
+  return `New ${integrationId} connections are set up on request for now. Use "Request integration" on the Integrations page and we will set it up with you.`;
+}
+
+/**
+ * Rows in the `integrations` table with no implementation anywhere in this
+ * repository. They were seeded as tiles and never built, so the page hides
+ * them rather than advertising them; the rows stay, so nothing that reads the
+ * table has to change. Remove an id from here in the commit that builds it.
+ */
+export const UNIMPLEMENTED_INTEGRATIONS: ReadonlySet<string> = new Set(["slack", "zapier", "ahrefs"]);
+
+/**
+ * The publishing platforms /connect lists by name with a Request button, in
+ * the order people ask for them. Everything else that is not connected goes
+ * to the "Other platform" box, which keeps the page short.
+ */
+export const REQUESTABLE_PLATFORMS: readonly string[] = [
+  "wordpress", "shopify", "webflow", "wix", "woocommerce", "ghost", "framer", "hubspot",
+];

@@ -1,44 +1,71 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui";
+import { markRequested, subscribeRequested, wasRequested } from "@/lib/integrations/requested-store";
 
 /**
- * The second state of an integration tile: we have no adapter for this
- * platform, so instead of a disabled "Connect" the tile asks whether you want
- * one.
+ * POST one request to /api/integration-request. Shared by the per-platform
+ * button and the "Other platform" box, so both reach us the same way.
+ */
+export async function sendIntegrationRequest(body: {
+  integrationId: string;
+  integrationName: string;
+  note?: string;
+}): Promise<void> {
+  const res = await fetch("/api/integration-request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(data?.error ?? "Could not send that.");
+  }
+}
+
+/**
+ * The state of a platform with no verified connector: instead of a disabled
+ * "Connect", ask whether you want one.
  *
  * One click, no form. A note field would collect better information and would
  * be pressed by far fewer people; what we need first is the count and the
  * platform, and the reply-to on the email opens the conversation for the rest.
+ * (The "Other platform" box on /connect is the one place with a note.)
  *
- * "Requested" persists for the page's life only. It is deliberately not stored:
- * the server writes nothing (see app/api/integration-request/route.ts), so
- * claiming a durable "you asked for this on the 3rd" would be a lie the next
- * reload exposes.
+ * "Requested" is remembered in this browser (lib/integrations/requested-store),
+ * not on the server: the route writes nothing, so the label says only that
+ * this person pressed it here.
  */
 export function RequestIntegrationButton({
   integrationId,
   integrationName,
+  size = "sm",
+  className = "w-full justify-center",
+  label = "Request integration",
 }: {
   integrationId: string;
   integrationName: string;
+  /** Shorter in a compact row, where the name has to fit beside it. */
+  label?: string;
+  size?: "sm" | "md";
+  className?: string;
 }) {
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  // Server snapshot is false, so the first paint matches the HTML and the
+  // stored answer arrives on hydration.
+  const remembered = useSyncExternalStore(
+    subscribeRequested,
+    () => wasRequested(integrationId),
+    () => false,
+  );
 
   async function request() {
     setState("sending");
     try {
-      const res = await fetch("/api/integration-request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ integrationId, integrationName }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? "Could not send that.");
-      }
+      await sendIntegrationRequest({ integrationId, integrationName });
+      markRequested(integrationId);
       setState("sent");
       toast.success(`Request for ${integrationName} sent. Replies come by email.`);
     } catch (err) {
@@ -47,9 +74,9 @@ export function RequestIntegrationButton({
     }
   }
 
-  if (state === "sent") {
+  if (state === "sent" || remembered) {
     return (
-      <Button size="sm" variant="ghost" disabled className="w-full justify-center">
+      <Button size={size} variant="ghost" disabled className={className}>
         Requested
       </Button>
     );
@@ -57,13 +84,14 @@ export function RequestIntegrationButton({
 
   return (
     <Button
-      size="sm"
+      size={size}
       variant="ghost"
-      className="w-full justify-center"
+      className={className}
       disabled={state === "sending"}
       onClick={request}
+      title={`Ask us to set up ${integrationName}`}
     >
-      {state === "sending" ? "Sending…" : "Request integration"}
+      {state === "sending" ? "Sending…" : label}
     </Button>
   );
 }
