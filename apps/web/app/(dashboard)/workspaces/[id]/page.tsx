@@ -2,23 +2,17 @@ import { notFound } from "next/navigation";
 import { getWorkspace } from "@/lib/queries/workspaces";
 import { getArticles } from "@/lib/queries/articles";
 import { getKeywords } from "@/lib/queries/keywords";
-import { getCalendarEntries } from "@/lib/queries/calendar";
 import { getBacklinks } from "@/lib/queries/backlinks";
 import { getVoiceProfile } from "@/lib/queries/voice";
-import { getPublishingCadence } from "@/lib/queries/schedule";
-import { PageHead, DotSep, StatusPill, Avatar, StatStrip } from "@/components/ui";
+import Link from "next/link";
+import { PageHead, DotSep, StatusPill, Avatar, StatStrip, Button } from "@/components/ui";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ClientTabs } from "@/components/dashboard/client-tabs";
+import { SiteOverview } from "@/components/dashboard/site-overview";
+import { ScopeFollow } from "@/components/dashboard/scope-follow";
 import { PausedBanner, PauseSiteControl } from "@/components/dashboard/paused-banner";
 import { MetricHistory } from "@/components/dashboard/metric-history";
 import { getWorkspaceMetrics } from "@/lib/queries/metrics";
-import { getQuota } from "@/lib/billing/quota";
-import { maxAllowedPace } from "@/lib/plan/pace-options";
-import { createClient } from "@/lib/supabase/server";
-import { getDestinations } from "@/lib/publishing/destinations";
 import { plural } from "@/lib/utils";
-import { requireAuth } from "@/lib/auth/require-auth";
-import { canAddWorkspace } from "@/lib/team/access";
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -35,29 +29,13 @@ export default async function ClientDetailPage({ params }: Props) {
   const workspace = await getWorkspace(id);
   if (!workspace) notFound();
 
-  const supabase = await createClient();
-  const [articles, keywords, calendar, backlinks, voice, cadence, metrics, quota, destinations] =
-    await Promise.all([
-      getArticles(id),
-      getKeywords(id),
-      getCalendarEntries(id),
-      getBacklinks(id),
-      getVoiceProfile(id),
-      getPublishingCadence(id),
-      getWorkspaceMetrics(id),
-      // Only for the writing-pace control, which says whether a setting
-      // reaches the volume the plan includes. Null when unmetered.
-      getQuota(supabase, workspace.account_id),
-      // Whether the publishing-decision card may offer automatic publishing:
-      // the rule holds every draft in a workspace with nowhere to publish.
-      getDestinations(supabase, id),
-    ]);
-
-  // Deleting a site is an owner's or an admin's (migration 072), the same
-  // people who may add one; nobody else is shown the control.
-  const canDelete = await requireAuth(undefined, { workspaceId: id })
-    .then(({ role }) => canAddWorkspace(role))
-    .catch(() => false);
+  const [articles, keywords, backlinks, voice, metrics] = await Promise.all([
+    getArticles(id),
+    getKeywords(id),
+    getBacklinks(id),
+    getVoiceProfile(id),
+    getWorkspaceMetrics(id),
+  ]);
 
   // The clock FirstDraftLive measures a stalled draft against. It has to be
   // the server's: a client timer restarts whenever the tab is reopened, so a
@@ -85,6 +63,9 @@ export default async function ClientDetailPage({ params }: Props) {
 
   return (
     <>
+      {/* This page is addressed by id, the settings it links to by the
+          switcher: opening a site here makes it the one in scope. */}
+      <ScopeFollow workspaceId={workspace.id} />
       <PageHead
         title={
           <span className="flex items-center gap-3">
@@ -124,7 +105,16 @@ export default async function ClientDetailPage({ params }: Props) {
 
           </>
         }
-        actions={<PauseSiteControl workspaceId={workspace.id} name={workspace.name} status={workspace.status} pausedUntil={workspace.paused_until ?? null} asButton />}
+        actions={
+          <>
+            {/* Pace, approval and schedule are settings of the site the
+                switcher is on; ScopeFollow below puts it on this one. */}
+            <Link href="/settings/publishing">
+              <Button size="sm" variant="ghost">Site settings</Button>
+            </Link>
+            <PauseSiteControl workspaceId={workspace.id} name={workspace.name} status={workspace.status} pausedUntil={workspace.paused_until ?? null} asButton />
+          </>
+        }
       />
 
       {workspace.status === "paused" && (
@@ -147,20 +137,9 @@ export default async function ClientDetailPage({ params }: Props) {
           <MetricHistory points={metrics} />
         </div>
       )}
-      <ClientTabs
-        workspace={workspace}
-        now={now}
-        articles={articles}
-        keywords={keywords}
-        calendar={calendar}
-        backlinks={backlinks}
-        voice={voice}
-        cadence={cadence}
-        planIncluded={quota.limit}
-        maxPace={maxAllowedPace(quota)}
-        hasDestination={destinations.length > 0}
-        canDelete={canDelete}
-      />
+      <div className="flex-1 overflow-y-auto px-8 py-6 scroll">
+        <SiteOverview workspace={workspace} now={now} articles={articles} keywords={keywords} backlinks={backlinks} voice={voice} />
+      </div>
     </>
   );
 }

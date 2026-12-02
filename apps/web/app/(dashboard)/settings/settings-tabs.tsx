@@ -32,6 +32,7 @@ export const SETTINGS_GROUPS = [
     label: "Articles",
     tabs: [
       { label: "Articles", href: "/settings/articles" },
+      { label: "Publishing", href: "/settings/publishing" },
       { label: "Keywords", href: "/settings/keywords" },
       { label: "Blog", href: "/settings/blog" },
       { label: "Improvements", href: "/settings/refresh" },

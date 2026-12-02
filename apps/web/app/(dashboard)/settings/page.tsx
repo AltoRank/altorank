@@ -10,6 +10,9 @@ import { createClient } from "@/lib/supabase/server";
 import { getQuota } from "@/lib/billing/quota";
 import { getWorkspaceSettings } from "@/lib/settings/workspace-settings";
 import { requireAuth } from "@/lib/auth/require-auth";
+import { canAddWorkspace } from "@/lib/team/access";
+import { DeleteWorkspaceCard } from "@/components/dashboard/delete-workspace-card";
+import { deleteConfirmationText } from "@/lib/workspaces/delete";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -25,6 +28,7 @@ export default async function SettingsPage() {
   // has to read the real answer (2026-09-02).
   const supabase = await createClient();
   const [quota, ws, auth] = await Promise.all([getQuota(supabase, account.id), getWorkspaceSettings(), requireAuth()]);
+  const canDeleteSite = canAddWorkspace(auth.role);
   const canEditAccount = auth.accountId === account.id && (auth.role === "owner" || auth.role === "admin");
 
   return (
@@ -46,6 +50,15 @@ export default async function SettingsPage() {
       <Card title="Password">
         <PasswordForm />
       </Card>
+
+      {/* Last, and about the site the switcher is on, not the account.
+          Owners and admins only (migration 072); the action refuses anyone
+          else whatever this page renders. */}
+      {ws && canDeleteSite && (
+        <div className="max-w-lg">
+          <DeleteWorkspaceCard workspaceId={ws.id} confirmText={deleteConfirmationText({ domain: ws.domain, name: ws.name })} />
+        </div>
+      )}
     </SettingsShell>
   );
 }
