@@ -36,4 +36,38 @@ describe("DASHBOARD_NAV group names", () => {
     }
     expect(new Set(ids).size).toBe(ids.length);
   });
+
+  /**
+   * The sidebar grew to fourteen always-visible rows, most of them empty for
+   * a new account. What is always on screen is capped here; anything further
+   * goes under a folded group rather than beside the daily loop.
+   */
+  it("keeps the always-visible rows to the daily loop", () => {
+    const alwaysVisible = DASHBOARD_NAV.filter((g) => g.group !== "Admin only")
+      .flatMap((g) => g.items)
+      .filter((item) => !item.defaultClosed);
+    expect(alwaysVisible.map((i) => i.id)).toEqual([
+      "dashboard",
+      "calendar",
+      "articles",
+      "keywords",
+      "integrations",
+      "settings",
+    ]);
+  });
+
+  it("only folds a group that has pages to fold", () => {
+    for (const item of DASHBOARD_NAV.flatMap((g) => g.items)) {
+      if (item.defaultClosed) expect(item.children?.length ?? 0).toBeGreaterThan(0);
+    }
+  });
+
+  it("still leads to every page it led to before", () => {
+    const hrefs = DASHBOARD_NAV.flatMap((g) => g.items).flatMap((i) => [i.href, ...(i.children ?? []).map((c) => c.href)]);
+    for (const href of [
+      "/improvements", "/voice", "/linking", "/audits", "/readiness", "/geo", "/reports", "/backlinks", "/workspaces",
+    ]) {
+      expect(hrefs).toContain(href);
+    }
+  });
 });
