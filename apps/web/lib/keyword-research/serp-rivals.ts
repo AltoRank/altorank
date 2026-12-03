@@ -142,9 +142,9 @@ export async function findSerpRivals(
 ): Promise<SerpRivals> {
   const search = deps.search ?? (async (term: string) => {
     const serp = await fetchAdvancedSerp(term, locale);
-    return serp.organic.slice(0, 10).flatMap((r) => {
-      try { return [{ host: new URL(r.url).hostname, title: r.title }]; } catch { return []; }
-    });
+    // `domain`, not the url's host: the url is Google's goto redirect on a
+    // live SERP, and every host read from it was google.com (since 2026-11-06).
+    return serp.organic.slice(0, 10).flatMap((r) => (r.domain ? [{ host: r.domain, title: r.title }] : []));
   });
   // The caller orders the seeds (measured first); the order is the point.
   const searched = [...new Set(seeds)].slice(0, MAX_RIVAL_SERPS);

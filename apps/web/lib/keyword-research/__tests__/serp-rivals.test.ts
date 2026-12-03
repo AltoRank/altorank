@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Only the default search reaches it; every other test passes `search`.
+const { fetchAdvancedSerp } = vi.hoisted(() => ({ fetchAdvancedSerp: vi.fn() }));
+vi.mock("@/lib/seo/brief-data", () => ({ fetchAdvancedSerp }));
+
 import { findSerpRivals, pickSerpRivals, rivalCandidates, vetRivals } from "../serp-rivals";
 
 describe("pickSerpRivals", () => {
@@ -62,5 +67,20 @@ describe("findSerpRivals", () => {
     const seeds = ["a", "b", "c", "d", "e", "f", "g", "h"];
     await findSerpRivals(seeds, { languageCode: "it", locationCode: 2380 }, new Set(), { business: BUSINESS, ask, search: async (t) => { seen.push(t); return []; } });
     expect(seen.sort()).toEqual(["a", "b", "c", "d", "e", "f"]);
+  });
+  it("reads each result's site, not the host of Google's goto redirect", async () => {
+    // Since 2026-11-06 every live url is https://google.com/goto?url=…, and a
+    // host read from it was google.com on every row, which NOT_A_RIVAL drops:
+    // no rival was found from results pages at all.
+    const goto = "https://google.com/goto?url=CAESZwHEIkXX&gsessionid=YoDO8VY";
+    const row = (rank: number, domain: string) => ({ rank, title: `${domain} title`, url: goto, description: "", domain, wordCount: null });
+    fetchAdvancedSerp.mockResolvedValue({ organic: [row(1, "www.qomodo.me"), row(2, ""), row(3, "blog.revoo-app.com")], peopleAlsoAsk: [], aiOverview: null });
+    const out = await findSerpRivals(["crm palestra", "software palestra"], { languageCode: "it", locationCode: 2380 }, new Set(), {
+      business: BUSINESS,
+      ask: async () => '{"rivals":["qomodo.me","blog.revoo-app.com"]}',
+    });
+    expect(fetchAdvancedSerp).toHaveBeenCalledTimes(2);
+    expect(out.candidates).toEqual(["qomodo.me", "blog.revoo-app.com"]);
+    expect(out.rivals).toEqual(["qomodo.me", "blog.revoo-app.com"]);
   });
 });

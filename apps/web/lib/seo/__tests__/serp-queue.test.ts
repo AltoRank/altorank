@@ -50,6 +50,31 @@ describe("positionFor", () => {
     expect(positionFor(items, "nowhere.example")).toEqual({ position: null, url: null });
     expect(positionFor(null, "cal.com")).toEqual({ position: null, url: null });
   });
+
+  describe("behind Google's goto redirect", () => {
+    // live/regular rows for "backlink checker" on 2026-12-03: domain
+    // google.com on every row, the site only in the breadcrumb.
+    const goto = (n: number) => `https://google.com/goto?url=CAES${n}HEIkXX&gsessionid=YoDO8VY`;
+    const wrapped = [
+      { type: "organic", rank_group: 1, rank_absolute: 2, domain: "google.com", url: goto(1), title: "", breadcrumb: "https://blog.linkforce.io › Tools & Pricing" },
+      { type: "organic", rank_group: 2, rank_absolute: 3, domain: "google.com", url: goto(2), title: "", breadcrumb: "4K+ views  ·  6 years ago" },
+      { type: "organic", rank_group: 3, rank_absolute: 4, domain: "google.com", url: goto(3), title: "", breadcrumb: "https://www.moz.com › link-explorer" },
+    ];
+
+    it("finds the site through the breadcrumb and records no url for the hidden page", () => {
+      expect(positionFor(wrapped, "moz.com")).toEqual({ position: 3, url: null });
+      expect(positionFor(wrapped, "https://blog.linkforce.io/")).toEqual({ position: 1, url: null });
+    });
+
+    it("never credits the redirect's own host", () => {
+      expect(positionFor(wrapped, "google.com")).toEqual({ position: null, url: null });
+    });
+
+    it("matches nothing for a workspace with no domain", () => {
+      // The video row names no site; an empty domain must not match it.
+      expect(positionFor(wrapped, "")).toEqual({ position: null, url: null });
+    });
+  });
 });
 
 describe("postRankingTasks", () => {

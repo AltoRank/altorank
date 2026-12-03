@@ -15,4 +15,13 @@ describe("results page estimate", () => {
     expect(rich).toBeCloseTo(0.00615, 6);
     expect(rich).toBeGreaterThanOrEqual(0.002 + 0.002 + 0.00015);
   });
+
+  it("adds the reference page resolve_poisoned_results is billed for", () => {
+    // The rank checker's call: billed $0.022 on 2026-12-03 (ten pages and the
+    // reference page). The estimate stays above it.
+    const checked = estimateDataForSEOUsd(SERP, [{ keyword: "x", depth: 100, resolve_poisoned_results: true }]);
+    expect(checked).toBeCloseTo(0.044, 6);
+    expect(checked).toBeGreaterThanOrEqual(0.022);
+    expect(estimateDataForSEOUsd("/serp/google/organic/task_post", [{ keyword: "x", resolve_poisoned_results: true }])).toBeCloseTo(0.0024, 6);
+  });
 });

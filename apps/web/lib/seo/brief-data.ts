@@ -4,6 +4,7 @@
 
 import { post } from "./client";
 import { dedupePermutations } from "./keywords";
+import { organicSite } from "./organic-site";
 
 // ── SERP Advanced ──────────────────────────────────────────────────────────
 
@@ -62,8 +63,14 @@ export type SerpData = {
      *  DataForSEO's page-layout column ("left"/"right") and not a rank at all. */
     rank: number | null;
     title: string;
+    /**
+     * As DataForSEO returned it. Since 2026-11-06 that is Google's goto
+     * redirect on every live row, opaque and different on every request: it
+     * names neither the page nor the site. See `domain`.
+     */
     url: string;
     description: string;
+    /** The result's site, read through the redirect (lib/seo/organic-site.ts); "" when the row names none. */
     domain: string;
     wordCount: number | null;
   }>;
@@ -113,7 +120,7 @@ export async function fetchAdvancedSerp(
             title: item.title,
             url: item.url,
             description: item.description ?? "",
-            domain: item.domain,
+            domain: organicSite(item).domain ?? "",
             wordCount: item.extra?.word_count ?? null,
           });
         }
