@@ -8,7 +8,7 @@ import { publicUrl } from "../url";
 import { code, kv, list, table, type Block } from "../blocks";
 import { ToolError } from "../errors";
 import { UnsafeUrlError } from "../safe-fetch";
-import { describeRule, loadRobotsTxt, productToken, robotsTarget, robotsVerdictFor, ROBOTS_MAX_BYTES } from "../robots";
+import { describeRule, describeUnreachable, loadRobotsTxt, productToken, robotsTarget, robotsVerdictFor, ROBOTS_MAX_BYTES } from "../robots";
 
 export const DEFAULT_AGENTS = [
   "Googlebot",
@@ -70,7 +70,7 @@ export const robotsTxtTester = defineTool({
         ? `found at ${load.finalUrl} (HTTP ${load.status})`
         : load.state === "missing"
           ? `not found (${load.status ? `HTTP ${load.status}` : load.error ?? "no file"}${load.error && load.status ? `, ${load.error}` : ""}): every URL is allowed`
-          : `could not be read (${load.status ? `HTTP ${load.status}` : load.error ?? "no answer"}): well-behaved crawlers treat the whole site as off limits until it can be`;
+          : describeUnreachable(load);
 
     const blocks: Block[] = [
       kv(
@@ -95,11 +95,11 @@ export const robotsTxtTester = defineTool({
 
     if (load.state === "fetched") {
       if (load.parsed.sitemaps.length) blocks.push(list(load.parsed.sitemaps.slice(0, 50), "Sitemap lines"));
-      if (load.parsed.unknownLines.length) {
+      if (load.parsed.notes.length) {
         blocks.push(
           list(
-            load.parsed.unknownLines.slice(0, 20).map((l) => `Line ${l.line}: ${l.text}`),
-            "Lines crawlers will ignore",
+            load.parsed.notes.slice(0, 20).map((n) => `Line ${n.line}: ${n.text} (${n.note})`),
+            "Lines crawlers read differently or skip",
           ),
         );
       }

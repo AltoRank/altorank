@@ -59,6 +59,15 @@ describe("ai-crawler-simulator", () => {
     expect(googleRow[6]).toBeGreaterThan(250);
   });
 
+  it("says what an unreachable robots.txt means without overstating it", async () => {
+    const fetch = fakeFetch((url) => (url === "https://x.com/robots.txt" ? { status: 503 } : { body: ARTICLE }));
+    const blocks = await aiCrawlerSimulator.run({ url: "https://x.com/" }, ctxWith(fetch));
+    const robots = item(kvOf(blocks, "Summary"), "robots.txt")!;
+    expect(robots.status).toBe("fail");
+    expect(robots.value).toMatch(/^could not be read \(HTTP 503\)\. Crawlers treat that as a full disallow at first\. Google stops crawling for 12 hours/);
+    expect(JSON.stringify(blocks)).not.toMatch(/stay out|well-behaved/);
+  });
+
   it("is an upstream error when even a browser cannot fetch the page", async () => {
     const fetch = fakeFetch({ "https://x.com/robots.txt": { status: 404 } });
     await expect(aiCrawlerSimulator.run({ url: "https://x.com/" }, ctxWith(fetch))).rejects.toMatchObject({ code: "upstream" });
@@ -160,8 +169,46 @@ describe("robots-txt-tester", () => {
     const missing = await robotsTxtTester.run({ url: "https://x.com/", userAgent: undefined }, ctxWith(fakeFetch({ "https://x.com/robots.txt": { status: 404 } })));
     expect(JSON.stringify(missing)).toMatch(/every URL is allowed/);
     const down = await robotsTxtTester.run({ url: "https://x.com/", userAgent: undefined }, ctxWith(fakeFetch({ "https://x.com/robots.txt": { status: 503 } })));
-    expect(kvOf(down, "robots.txt").items[0].status).toBe("fail");
-    expect(down.find((b): b is TableBlock => b.type === "table")!.rows.every((r) => r[1] === "blocked")).toBe(true);
+    const state = kvOf(down, "robots.txt").items[0];
+    expect(state.status).toBe("fail");
+    expect(state.value).toMatch(/^could not be read \(HTTP 503\)\. Crawlers treat that as a full disallow at first\. Google stops crawling for 12 hours, then follows its last good copy/);
+    expect(JSON.stringify(down)).not.toMatch(/until it can be|stay out|off limits/);
+    const rows = down.find((b): b is TableBlock => b.type === "table")!.rows;
+    expect(rows.every((r) => r[1] === "blocked" && r[2] === "robots.txt could not be read, which crawlers treat as a full disallow at first")).toBe(true);
+  });
+
+  it("applies a misspelled Disallow and a missing colon to Google's crawlers only, and says so", async () => {
+    const body = "User-agent: *\nDissallow: /private/\nDisallow /drafts/\n";
+    const run = (url: string) => robotsTxtTester.run({ url, userAgent: undefined }, ctxWith(fakeFetch({ "https://x.com/robots.txt": { body } })));
+    const rowsOf = (blocks: Block[]) => blocks.find((b): b is TableBlock => b.type === "table")!.rows;
+
+    const typo = await run("https://x.com/private/x");
+    const row = (name: string) => rowsOf(typo).find((r) => r[0] === name)!;
+    expect(row("Googlebot").slice(1)).toEqual(["blocked", "Disallow: /private/ (line 2, as Google reads it)", "*"]);
+    expect(row("Google-Extended")[1]).toBe("blocked");
+    expect(row("GPTBot").slice(1)).toEqual(["allowed", "no rule matches", "*"]);
+    expect(row("* (any other crawler)")[1]).toBe("allowed");
+
+    const notes = typo.find((b) => b.type === "list" && b.title === "Lines crawlers read differently or skip");
+    expect(notes).toMatchObject({
+      items: [
+        "Line 2: Dissallow: /private/ (Google reads this as Disallow: /private/; other crawlers may skip it, so the tester applies it to Google's crawlers only)",
+        "Line 3: Disallow /drafts/ (Google reads this as Disallow: /drafts/; other crawlers may skip it, so the tester applies it to Google's crawlers only)",
+      ],
+    });
+    expect(JSON.stringify(typo)).not.toMatch(/will ignore/);
+
+    const colon = await run("https://x.com/drafts/a");
+    expect(rowsOf(colon).find((r) => r[0] === "Googlebot")!.slice(1)).toEqual(["blocked", "Disallow: /drafts/ (line 3, as Google reads it)", "*"]);
+    expect(rowsOf(colon).find((r) => r[0] === "Bingbot")![1]).toBe("allowed");
+  });
+
+  it("reads User-agent: Googlebot* as Googlebot's group", async () => {
+    const blocks = await robotsTxtTester.run(
+      { url: "https://x.com/", userAgent: "Googlebot" },
+      ctxWith(fakeFetch({ "https://x.com/robots.txt": { body: "User-agent: Googlebot*\nDisallow: /\n" } })),
+    );
+    expect(blocks.find((b): b is TableBlock => b.type === "table")!.rows).toEqual([["Googlebot", "blocked", "Disallow: / (line 2)", "Googlebot"]]);
   });
 });
 

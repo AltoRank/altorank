@@ -22,7 +22,7 @@ import { publicUrl } from "../url";
 import { kv, table, text, list, type Block, type KvItem } from "../blocks";
 import { ToolError } from "../errors";
 import { FetchFailedError, UnsafeUrlError, type SafeFetchResult } from "../safe-fetch";
-import { loadRobotsTxt, robotsVerdictFor } from "../robots";
+import { describeUnreachable, loadRobotsTxt, robotsVerdictFor } from "../robots";
 import { findElements, findTags, mapLimit, stripComments, titleOf, visibleText, wordCount, clip } from "../html";
 
 export interface CrawlerSpec {
@@ -271,7 +271,7 @@ export const aiCrawlerSimulator = defineTool({
                 ? `found (${robots.parsed.groups.length} groups)`
                 : robots.state === "missing"
                   ? "not found, so every crawler is allowed"
-                  : `could not be read (${robots.status ?? robots.error ?? "no answer"}), so well-behaved crawlers stay out`,
+                  : describeUnreachable(robots),
             status: robots.state === "unreachable" ? "fail" : "info",
           },
           {
