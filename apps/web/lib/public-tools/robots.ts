@@ -1,31 +1,38 @@
 // ---------------------------------------------------------------------------
-// robots.txt for the public tools: RFC 9309, with the matching rule shown
+// robots.txt for the public tools: RFC 9309, and Google's reading of it
 // ---------------------------------------------------------------------------
 //
-// The app has two robots parsers already and neither fits here:
+// lib/robots/rfc9309.ts began as a copy of this parser (PR #243) and serves
+// /check and the site crawl. This one is the tester's: it reports the line
+// that decided, and where Google reads a file differently from the RFC.
 //
-//   - lib/audit/agent-readiness.ts keeps only rules for "/", because it
-//     answers one question about the homepage.
-//   - lib/seo/robots.ts matches paths correctly but selects groups by
-//     substring in both directions, so a `User-agent: Googlebot-Image` group
-//     is applied to Googlebot, and it does not say WHICH rule decided. A
-//     tester that cannot show the deciding line is not a tester.
-//
-// So this one follows RFC 9309 and reports its reasoning:
-//
-//   - Groups: consecutive `User-agent` lines share the rules that follow.
-//     A group applies when one of its agents equals the crawler's product
-//     token, case-insensitively. Every matching group is merged (§2.2.1);
-//     with none, the `*` groups apply; with no `*` either, everything is
-//     allowed.
+//   - Two readings of one file. Google's parser (github.com/google/robotstxt,
+//     robots.cc) accepts what RFC 9309 does not: a field name by its prefix
+//     ("Disallowed:"), five misspellings of Disallow, "useragent" and "user
+//     agent", "site-map", and a space for a missing colon when the line is
+//     exactly two words. Google's crawlers are judged on that reading. Every
+//     other crawler is judged on the RFC's field names: we cannot see their
+//     parsers, and telling a reader a misspelled rule protects a page when
+//     it may not is the costlier mistake. Each line the readings disagree on
+//     is listed with what Google makes of it.
+//   - Groups: consecutive `User-agent` lines share the rules that follow,
+//     and only a rule ends the run: a Sitemap or Crawl-delay line between
+//     two User-agent lines does not split them (§2.2.4, and Google's docs).
+//     A User-agent value names its leading run of letters, "_" and "-", so
+//     "googlebot/1.2" and "googlebot*" both name googlebot; `*` alone is the
+//     wildcard. A group applies when one of its agents equals the crawler's
+//     product token, case-insensitively. Every matching group is merged
+//     (§2.2.1); with none, the `*` groups apply; with no `*` either,
+//     everything is allowed.
 //   - Rules: the longest matching pattern wins; on a tie `Allow` wins.
 //     `*` matches any run of characters, a trailing `$` anchors the end.
 //     An empty `Disallow:` allows everything. /robots.txt itself is always
 //     allowed (§2.2.2).
 //   - Fetching (§2.3.1): up to five redirects; 4xx other than 429 means no
-//     file, so everything is allowed; 5xx, 429 or no answer means the site
-//     is unreachable, and a well-behaved crawler fetches nothing. Parsing
-//     stops at 500 KiB, the minimum the RFC requires crawlers to read.
+//     file, so everything is allowed; 5xx, 429 or no answer means the file
+//     is unreachable, which crawlers first treat as a full disallow
+//     (`describeUnreachable` says for how long). Parsing stops at 500 KiB,
+//     the minimum the RFC requires crawlers to read.
 
 import type { SafeFetch } from "./safe-fetch";
 import { FetchFailedError, UnsafeUrlError } from "./safe-fetch";
@@ -37,6 +44,8 @@ export interface RobotsRule {
   pattern: string;
   /** 1-based line in the file, for "decided by line N". */
   line: number;
+  /** Only Google reads this line as a rule: a misspelling, a prefix or a missing colon. */
+  googleOnly?: boolean;
 }
 
 export interface RobotsGroup {
@@ -45,64 +54,163 @@ export interface RobotsGroup {
   line: number;
 }
 
-export interface ParsedRobots {
-  groups: RobotsGroup[];
-  sitemaps: string[];
-  /** Lines that are not a recognised `field: value`. Shown as warnings. */
-  unknownLines: Array<{ line: number; text: string }>;
+/** A line crawlers read differently or skip, with what they make of it. */
+export interface RobotsLineNote {
+  line: number;
+  text: string;
+  note: string;
 }
 
-const KNOWN_OTHER_FIELDS = new Set(["crawl-delay", "host", "clean-param", "request-rate", "visit-time", "noindex", "content-signal"]);
+export interface ParsedRobots {
+  /** Groups by RFC 9309's field names: how every crawler but Google's is judged. */
+  groups: RobotsGroup[];
+  /** Groups as Google's parser builds them. The same as `groups` unless a line is spelled in a way only Google reads. */
+  googleGroups: RobotsGroup[];
+  /** Sitemap URLs as Google reads them, "site-map" included. */
+  sitemaps: string[];
+  notes: RobotsLineNote[];
+}
 
-export function parseRobotsTxt(body: string): ParsedRobots {
+type Field = "user-agent" | "allow" | "disallow" | "sitemap";
+
+const FIELD_NAMES: Record<Field, string> = { "user-agent": "User-agent", allow: "Allow", disallow: "Disallow", sitemap: "Sitemap" };
+
+// Google matches a field name by prefix, case-insensitively, and accepts
+// these misspellings (robots.cc, kAllowFrequentTypos). Allow has none.
+const GOOGLE_FIELD_PREFIXES: ReadonlyArray<readonly [Field, readonly string[]]> = [
+  ["user-agent", ["user-agent", "useragent", "user agent"]],
+  ["allow", ["allow"]],
+  ["disallow", ["disallow", "dissallow", "dissalow", "disalow", "diasllow", "disallaw"]],
+  ["sitemap", ["sitemap", "site-map"]],
+];
+
+// Fields people expect Google to obey and it does not.
+const GOOGLE_IGNORES = new Map([
+  ["crawl-delay", "Google ignores Crawl-delay"],
+  ["noindex", "Google ignores noindex in robots.txt; it reads noindex only in a robots meta tag or an X-Robots-Tag header"],
+]);
+
+// Other crawlers' extensions, not worth a note.
+const KNOWN_OTHER_FIELDS = new Set(["host", "clean-param", "request-rate", "visit-time", "content-signal"]);
+
+interface Directive {
+  key: string;
+  value: string;
+  colon: boolean;
+}
+
+/** A line's field and value, split the way Google's parser splits them. */
+function splitLine(content: string): Directive | null {
+  const at = content.indexOf(":");
+  if (at >= 0) {
+    const key = content.slice(0, at).trim();
+    return key ? { key, value: content.slice(at + 1).trim(), colon: true } : null;
+  }
+  // Google takes a space or tab for a forgotten colon, but only between
+  // exactly two words: "Disallow /private/".
+  const m = content.match(/^([^ \t]+)[ \t]+([^ \t]+)$/);
+  return m ? { key: m[1], value: m[2], colon: false } : null;
+}
+
+function googleField(key: string): Field | null {
+  const k = key.toLowerCase();
+  return GOOGLE_FIELD_PREFIXES.find(([, prefixes]) => prefixes.some((p) => k.startsWith(p)))?.[0] ?? null;
+}
+
+/** RFC 9309: the field name exactly, then a colon. */
+function standardField(d: Directive): Field | null {
+  const k = d.key.toLowerCase();
+  return d.colon && Object.hasOwn(FIELD_NAMES, k) ? (k as Field) : null;
+}
+
+/** The crawler a User-agent value names: `*`, or its leading run of letters, "_" and "-". */
+function agentName(value: string): string {
+  if (/^\*(\s|$)/.test(value)) return "*";
+  return (value.match(/^[A-Za-z_-]+/)?.[0] ?? "").toLowerCase();
+}
+
+interface ReadLine {
+  line: number;
+  text: string;
+  directive: Directive | null;
+  google: Field | null;
+  standard: Field | null;
+}
+
+/** Groups for one reading, and the rules that come before any User-agent line in it. */
+function buildGroups(lines: ReadLine[], reading: "google" | "standard"): { groups: RobotsGroup[]; orphans: Set<number> } {
   const groups: RobotsGroup[] = [];
-  const sitemaps: string[] = [];
-  const unknownLines: ParsedRobots["unknownLines"] = [];
+  const orphans = new Set<number>();
   let current: RobotsGroup | null = null;
-  let lastWasAgent = false;
-
-  const lines = body.replace(/^﻿/, "").split(/\r\n|\r|\n/);
-  lines.forEach((raw, i) => {
-    const line = i + 1;
-    const content = raw.replace(/#.*$/, "").trim();
-    if (!content) return;
-    const m = content.match(/^([A-Za-z][A-Za-z_-]*)\s*:\s*(.*)$/);
-    if (!m) {
-      unknownLines.push({ line, text: raw.trim().slice(0, 200) });
-      return;
-    }
-    const field = m[1].toLowerCase().replace(/_/g, "-");
-    const value = m[2].trim();
-
+  let inAgents = false;
+  for (const l of lines) {
+    const field = l[reading];
+    const value = l.directive?.value ?? "";
     if (field === "user-agent") {
-      if (!lastWasAgent || !current) {
-        current = { agents: [], rules: [], line };
+      if (!inAgents || !current) {
+        current = { agents: [], rules: [], line: l.line };
         groups.push(current);
       }
-      // "GPTBot/1.0" and "GPTBot" name the same crawler.
-      const agent = value.split(/[\s/]/)[0].toLowerCase();
+      const agent = agentName(value);
       if (agent) current.agents.push(agent);
-      lastWasAgent = true;
-      return;
-    }
-    lastWasAgent = false;
-
-    if (field === "sitemap") {
-      if (value) sitemaps.push(value);
-      return;
-    }
-    if (field === "allow" || field === "disallow") {
+      inAgents = true;
+    } else if (field === "allow" || field === "disallow") {
       if (!current) {
-        unknownLines.push({ line, text: `${raw.trim().slice(0, 200)} (a rule before any User-agent line is ignored)` });
-        return;
+        orphans.add(l.line);
+        continue;
       }
-      if (value) current.rules.push({ allow: field === "allow", pattern: value, line });
-      return;
+      inAgents = false;
+      if (!value) continue;
+      const rule: RobotsRule = { allow: field === "allow", pattern: value, line: l.line };
+      if (l.standard !== field) rule.googleOnly = true;
+      current.rules.push(rule);
     }
-    if (!KNOWN_OTHER_FIELDS.has(field)) unknownLines.push({ line, text: raw.trim().slice(0, 200) });
-  });
+  }
+  return { groups, orphans };
+}
 
-  return { groups, sitemaps, unknownLines };
+/** What crawlers make of a line, or null when it is an ordinary one. */
+function noteFor(l: ReadLine, google: Set<number>, standard: Set<number>): string | null {
+  if (!l.directive) return "not a field: value line, so crawlers skip it";
+  if (!l.google) {
+    const key = l.directive.key.toLowerCase();
+    return GOOGLE_IGNORES.get(key) ?? (KNOWN_OTHER_FIELDS.has(key) ? null : "not a field crawlers read, so they skip it");
+  }
+  if (google.has(l.line)) return "a rule before any User-agent line, so crawlers skip it";
+  if (l.standard !== l.google) {
+    const reads = `Google reads this as ${FIELD_NAMES[l.google]}: ${l.directive.value}; other crawlers may skip it`;
+    return l.google === "sitemap" ? reads : `${reads}, so the tester applies it to Google's crawlers only`;
+  }
+  if (standard.has(l.line)) return "only Google's crawlers get this rule: the User-agent line above it is written in a way only Google reads";
+  return null;
+}
+
+export function parseRobotsTxt(body: string): ParsedRobots {
+  const lines: ReadLine[] = [];
+  body
+    .replace(/^﻿/, "")
+    .split(/\r\n|\r|\n/)
+    .forEach((raw, i) => {
+      const content = raw.replace(/#.*$/, "").trim();
+      if (!content) return;
+      const directive = splitLine(content);
+      lines.push({
+        line: i + 1,
+        text: raw.trim().slice(0, 200),
+        directive,
+        google: directive && googleField(directive.key),
+        standard: directive && standardField(directive),
+      });
+    });
+
+  const google = buildGroups(lines, "google");
+  const standard = buildGroups(lines, "standard");
+  const sitemaps = lines.filter((l) => l.google === "sitemap" && l.directive?.value).map((l) => l.directive!.value);
+  const notes = lines.flatMap((l) => {
+    const note = noteFor(l, google.orphans, standard.orphans);
+    return note ? [{ line: l.line, text: l.text, note }] : [];
+  });
+  return { groups: standard.groups, googleGroups: google.groups, sitemaps, notes };
 }
 
 /**
@@ -160,12 +268,18 @@ export function robotsTarget(url: string): string {
   }
 }
 
+/** Google's crawlers all carry "Google" in their token: Googlebot, Google-Extended, AdsBot-Google, Storebot-Google. */
+export function isGoogleCrawler(token: string): boolean {
+  return /google/i.test(token);
+}
+
 export function evaluateRobots(parsed: ParsedRobots, token: string, pathAndQuery: string): RobotsVerdict {
   const t = token.toLowerCase();
-  let applicable = parsed.groups.filter((g) => g.agents.includes(t));
+  const groups = isGoogleCrawler(token) ? parsed.googleGroups : parsed.groups;
+  let applicable = groups.filter((g) => g.agents.includes(t));
   let group: string | null = applicable.length ? token : null;
   if (!applicable.length) {
-    applicable = parsed.groups.filter((g) => g.agents.includes("*"));
+    applicable = groups.filter((g) => g.agents.includes("*"));
     group = applicable.length ? "*" : null;
   }
   if (pathAndQuery === "/robots.txt") return { allowed: true, rule: null, group };
@@ -183,7 +297,8 @@ export function evaluateRobots(parsed: ParsedRobots, token: string, pathAndQuery
 }
 
 export function describeRule(rule: RobotsRule | null): string {
-  return rule ? `${rule.allow ? "Allow" : "Disallow"}: ${rule.pattern} (line ${rule.line})` : "no rule matches";
+  if (!rule) return "no rule matches";
+  return `${rule.allow ? "Allow" : "Disallow"}: ${rule.pattern} (line ${rule.line}${rule.googleOnly ? ", as Google reads it" : ""})`;
 }
 
 // ── fetching ──────────────────────────────────────────────────────────────────
@@ -193,7 +308,7 @@ export type RobotsState =
   | "fetched"
   /** 4xx (not 429): no file, everything is allowed. */
   | "missing"
-  /** 5xx, 429 or no answer: a well-behaved crawler fetches nothing. */
+  /** 5xx, 429 or no answer: crawlers start by fetching nothing (`describeUnreachable`). */
   | "unreachable";
 
 export interface RobotsLoad {
@@ -208,7 +323,7 @@ export interface RobotsLoad {
   error?: string;
 }
 
-const EMPTY: ParsedRobots = { groups: [], sitemaps: [], unknownLines: [] };
+const EMPTY: ParsedRobots = { groups: [], googleGroups: [], sitemaps: [], notes: [] };
 
 export async function loadRobotsTxt(
   pageUrl: string,
@@ -248,10 +363,27 @@ export async function loadRobotsTxt(
   }
 }
 
+/**
+ * What an unreachable robots.txt means, for as long as it lasts. RFC 9309
+ * §2.3.1.4: assume a complete disallow, and after a long outage (its example
+ * is 30 days) either treat the file as missing or keep a cached copy. Google
+ * documents which it does, and it depends on the error: an HTTP status gets
+ * the cached copy, a DNS or network failure does not
+ * (developers.google.com/search/docs/crawling-indexing/robots/robots_txt).
+ */
+export function describeUnreachable(load: Pick<RobotsLoad, "status" | "error">): string {
+  const why = load.status ? `HTTP ${load.status}` : (load.error ?? "no answer");
+  const google = load.status
+    ? "Google stops crawling for 12 hours, then follows its last good copy of the file for up to 30 days (or stays out if it has none). " +
+      "After about 30 days it crawls as if there were no robots.txt, if the rest of the site answers."
+    : "Google generally stops crawling the site until it can fetch the file.";
+  return `could not be read (${why}). Crawlers treat that as a full disallow at first. ${google}`;
+}
+
 /** The verdict for one crawler, with the unreachable/missing states folded in. */
 export function robotsVerdictFor(load: RobotsLoad, token: string, pageUrl: string): RobotsVerdict & { summary: string } {
   if (load.state === "unreachable") {
-    return { allowed: false, rule: null, group: null, summary: "blocked: robots.txt could not be read, so crawlers stay out" };
+    return { allowed: false, rule: null, group: null, summary: "blocked: robots.txt could not be read, which crawlers treat as a full disallow at first" };
   }
   if (load.state === "missing") {
     return { allowed: true, rule: null, group: null, summary: "allowed: no robots.txt" };
