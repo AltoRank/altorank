@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { post, get } from "./client";
+import { organicSite } from "./organic-site";
 
 /** Single organic SERP item from DataForSEO. */
 type DFSSerpItem = {
@@ -12,6 +13,8 @@ type DFSSerpItem = {
   domain: string;
   url: string;
   title: string;
+  /** Names the site when Google's goto redirect hides it: see organicSite(). */
+  breadcrumb?: string | null;
 };
 
 /** Result wrapper for a single SERP task. */
@@ -105,16 +108,28 @@ export function decodeRankTag(tag: string | null | undefined): { workspaceId: st
   return { workspaceId, keywordId };
 }
 
-/** Where `domain` sits in a list of SERP items, or null when it does not. */
+/**
+ * Where `domain` sits in a list of SERP items, or null when it does not.
+ *
+ * The site comes from organicSite(), not from `item.domain`: a live SERP now
+ * says google.com there on every row, so "check now", which reads one, would
+ * record every keyword as not ranking. `url` is null when Google's redirect
+ * hides the page; the
+ * position is still the position. The nightly path reads the standard queue,
+ * where DataForSEO resolves the redirect itself: the 2,001 nightly tasks it
+ * still held on 2026-12-03 (25 nights) carried 11 wrapped rows in 17,000.
+ */
 export function positionFor(
   items: DFSSerpItem[] | null | undefined,
   domain: string,
 ): { position: number | null; url: string | null } {
   const normalised = domain.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "").toLowerCase();
+  if (!normalised) return { position: null, url: null };
   for (const item of items ?? []) {
     if (item.type !== "organic") continue;
-    const itemDomain = (item.domain ?? "").replace(/^www\./, "").toLowerCase();
-    if (itemDomain === normalised) return { position: item.rank_group, url: item.url };
+    const site = organicSite(item);
+    const itemDomain = (site.domain ?? "").replace(/^www\./, "");
+    if (itemDomain === normalised) return { position: item.rank_group, url: site.url };
   }
   return { position: null, url: null };
 }

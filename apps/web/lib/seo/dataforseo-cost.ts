@@ -35,9 +35,12 @@ function perTask(endpoint: string, task: Task): number {
   }
   if (endpoint.startsWith("/keywords_data/")) return endpoint.endsWith("/live") ? 0.09 : 0.06;
   if (endpoint.startsWith("/serp/")) {
-    if (endpoint.includes("/task_post")) return 0.0012;
+    // resolve_poisoned_results is charged as one more results page, on every
+    // task, whether or not Google poisoned it (dataforseo.com, 2026-11-16).
+    const reference = task.resolve_poisoned_results === true ? 1 : 0;
+    if (endpoint.includes("/task_post")) return 0.0012 * (1 + reference);
     const depth = Number(task.depth);
-    const pages = Number.isFinite(depth) && depth > 0 ? Math.ceil(depth / 10) : 1;
+    const pages = (Number.isFinite(depth) && depth > 0 ? Math.ceil(depth / 10) : 1) + reference;
     // An asynchronous AI Overview is $0.002 more (refunded when absent), each
     // People Also Ask click $0.00015.
     const aio = task.load_async_ai_overview === true ? 0.002 : 0;

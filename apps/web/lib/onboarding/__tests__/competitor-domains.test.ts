@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Only the default search reaches it; the other tests pass `searchHosts`.
+const { fetchAdvancedSerp } = vi.hoisted(() => ({ fetchAdvancedSerp: vi.fn() }));
+vi.mock("@/lib/seo/brief-data", () => ({ fetchAdvancedSerp }));
+
 import { pickCompetitorDomain, resolveCompetitorDomains } from "../competitor-domains";
 
 describe("pickCompetitorDomain", () => {
@@ -38,5 +43,20 @@ describe("resolveCompetitorDomains", () => {
       reachable: async () => true,
     });
     expect(out.domains).toEqual(["trainerize.com"]);
+  });
+  it("searches by the result's site, not the host of Google's goto redirect", async () => {
+    // A host read from a live url is google.com since 2026-11-06, which
+    // NOT_A_RIVAL drops, so every name fell through to the .com guess.
+    const goto = "https://google.com/goto?url=CAESZwHEIkXX&gsessionid=YoDO8VY";
+    fetchAdvancedSerp.mockResolvedValue({
+      organic: [
+        { rank: 1, title: "Capterra", url: goto, description: "", domain: "www.capterra.com", wordCount: null },
+        { rank: 2, title: "Trainerize", url: goto, description: "", domain: "www.trainerize.me", wordCount: null },
+      ],
+      peopleAlsoAsk: [],
+      aiOverview: null,
+    });
+    const out = await resolveCompetitorDomains(["trainerize"], { reachable: async () => false });
+    expect(out.domains).toEqual(["trainerize.me"]);
   });
 });
