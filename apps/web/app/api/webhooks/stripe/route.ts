@@ -535,11 +535,11 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
       /**
        * A cancellation was scheduled.
        *
-       * Sent from here rather than from `cancelPlan` because the Billing page
-       * links straight into the Stripe portal's cancel flow, which never calls
-       * our action - so an email wired to the action would miss whichever half
-       * of the customers used the other button. Stripe's event is the fact,
-       * and it arrives the same way from both.
+       * Sent from here rather than from `cancelPlan` because the Stripe
+       * portal can still cancel (unless its configuration turns that off),
+       * and it never calls our action - so an email wired to the action would
+       * miss whoever used it. Stripe's event is the fact, and it arrives the
+       * same way from both.
        *
        * `customer.subscription.deleted` deliberately sends nothing. It is the
        * period end finally arriving on a cancellation this already announced,
@@ -598,8 +598,10 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
     // everywhere, that the card needs updating. Both handlers are safe to
     // replay: the first failure's timestamp is kept, and a paid invoice
     // clears it however many times it arrives.
-    // Three days before a trial's first charge. Stripe sends this once per
-    // trial; the email is deduped on the subscription anyway.
+    // Three days before a trial's first charge. Stripe sends it again when
+    // the trial's end moves (the cancel dialog's extra days,
+    // lib/billing/winback.ts), so the email is deduped on the subscription
+    // AND the end date: once per date, and again for a new one.
     case "customer.subscription.trial_will_end": {
       const sub = event.data.object as Stripe.Subscription;
       // Pre-085 subscriptions carry `agency_id`; see `accountForInvoice`.

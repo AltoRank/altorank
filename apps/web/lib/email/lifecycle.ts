@@ -487,9 +487,10 @@ export type SubscriptionCancelledEmail = {
  * our own Cancel dialog and the Stripe portal, which the Billing page links
  * straight into.
  *
- * No win-back offer. The retention screen already asked once, and asking again
- * in the confirmation of a decision is the behaviour the one-star reviews in
- * this category are about.
+ * No win-back offer here. The cancel dialog makes its one offer before the
+ * confirmation (lib/billing/winback.ts), once per account; asking again in
+ * the email that confirms the decision is the behaviour the one-star reviews
+ * in this category are about.
  */
 export function renderSubscriptionCancelled(a: SubscriptionCancelledEmail): RenderedEmail {
   if (a.trial && a.endsAt) {
@@ -716,11 +717,64 @@ export function renderTrialEnding(a: TrialEndingEmail): RenderedEmail {
     html:
       heading(`${a.planLabel} starts billing ${a.endsAt ? `on ${ends}` : ends}`) +
       emailParagraph(
-        `Your ${TRIAL_DAYS}-day trial is nearly over. On ${esc(ends)} the card on file is charged <strong>${esc(a.planPrice)}</strong> and the plan continues as it is now.`,
+        `Your trial is nearly over. On ${esc(ends)} the card on file is charged <strong>${esc(a.planPrice)}</strong> and the plan continues as it is now.`,
       ) +
       emailParagraph(
         `To keep going there is nothing to do. To stop, cancel from the Billing page before then: one confirmation, no charge, and everything already written stays readable.`,
       ) +
+      emailButton(appLink("/settings/billing"), "Open billing"),
+  };
+}
+
+export type TrialExtendedEmail = {
+  planLabel: string;
+  planPrice: string;
+  /** ISO, the trial's new end. */
+  endsAt: string;
+  days: number;
+};
+
+/**
+ * Confirms the extra trial days taken in the cancel dialog: the new date,
+ * what is charged then, and that cancelling is still one click away. The
+ * reminder three days before still comes (Stripe's `trial_will_end`).
+ */
+export function renderTrialExtended(a: TrialExtendedEmail): RenderedEmail {
+  const ends = formatTrialDate(a.endsAt);
+  return {
+    subject: `Your trial now ends on ${ends}`,
+    preheader: `${a.days} more days, nothing charged before ${ends}.`,
+    footerNote: `Sent because you manage billing for this AltoRank account.`,
+    html:
+      heading(`${a.days} more days on your trial`) +
+      emailParagraph(
+        `Your ${esc(a.planLabel)} trial now ends on ${esc(ends)}. Nothing is charged before then, and drafting carries on as it was.`,
+      ) +
+      emailParagraph(
+        `On ${esc(ends)} the card on file is charged <strong>${esc(a.planPrice)}</strong>. To stop before that, cancel from the Billing page; nothing is charged.`,
+      ) +
+      emailButton(appLink("/settings/billing"), "Open billing"),
+  };
+}
+
+export type WinbackDiscountEmail = {
+  planLabel: string;
+  /** From the Stripe coupon (lib/billing/winback.ts, describeCoupon). */
+  description: string;
+};
+
+/** Confirms the discount taken in the cancel dialog, in the coupon's own terms. */
+export function renderWinbackDiscount(a: WinbackDiscountEmail): RenderedEmail {
+  return {
+    subject: `Your ${a.planLabel} plan continues, with a discount`,
+    preheader: `${a.description}. The plan renews as before.`,
+    footerNote: `Sent because you manage billing for this AltoRank account.`,
+    html:
+      heading("Your plan continues") +
+      emailParagraph(
+        `The ${esc(a.planLabel)} plan is no longer set to end, and you get ${esc(a.description)}. The invoices show the discount as it applies.`,
+      ) +
+      emailParagraph(`Nothing else changes. You can still pause or cancel from the Billing page at any time.`) +
       emailButton(appLink("/settings/billing"), "Open billing"),
   };
 }
@@ -1576,8 +1630,49 @@ export async function notifyTrialEnding(
   return sendOnce(
     supabase,
     to,
-    { type: "trial_ending", subjectId: `${accountId}:${subscriptionId}`, category: "billing", accountId },
+    { type: "trial_ending", subjectId: trialEndingSubjectId(accountId, subscriptionId, data.endsAt), category: "billing", accountId },
     () => renderTrialEnding(data),
+  );
+}
+
+/**
+ * Keyed by the trial's end date as well as the subscription. A trial the
+ * cancel dialog extended (lib/billing/winback.ts) keeps its subscription, and
+ * Stripe raises `trial_will_end` again for the new date; keyed by the
+ * subscription alone, that second reminder - the one before the real charge -
+ * was swallowed as a duplicate. A redelivery of the same event still carries
+ * the same date, so it still sends once.
+ */
+export function trialEndingSubjectId(accountId: string, subscriptionId: string, endsAt: string | null): string {
+  return endsAt ? `${accountId}:${subscriptionId}:${endsAt.slice(0, 10)}` : `${accountId}:${subscriptionId}`;
+}
+
+export async function notifyTrialExtended(
+  supabase: SupabaseClient,
+  accountId: string,
+  data: TrialExtendedEmail,
+): Promise<SendOnceOutcome> {
+  const to = await accountBillingRecipients(supabase, accountId);
+  // One offer per account, so one confirmation per account.
+  return sendOnce(
+    supabase,
+    to,
+    { type: "winback_trial_extended", subjectId: accountId, category: "billing", accountId },
+    () => renderTrialExtended(data),
+  );
+}
+
+export async function notifyWinbackDiscount(
+  supabase: SupabaseClient,
+  accountId: string,
+  data: WinbackDiscountEmail,
+): Promise<SendOnceOutcome> {
+  const to = await accountBillingRecipients(supabase, accountId);
+  return sendOnce(
+    supabase,
+    to,
+    { type: "winback_discount", subjectId: accountId, category: "billing", accountId },
+    () => renderWinbackDiscount(data),
   );
 }
 

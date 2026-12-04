@@ -5,24 +5,40 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button, Card, Dialog } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { pauseAccount, resumeAccount, cancelPlan, keepPlan } from "@/app/actions/retention";
+import {
+  pauseAccount,
+  resumeAccount,
+  cancelPlan,
+  keepPlan,
+  getWinbackOffer,
+  acceptWinbackOffer,
+  declineWinbackOffer,
+} from "@/app/actions/retention";
 import { PAUSE_MONTHS, PAUSE_COPY, formatPauseDate, pauseIsOver, type PauseMonths } from "@/lib/billing/pause";
 import { CANCEL_REASONS, cancelButtonLabel, cancellationSummary, validateCancellation } from "@/lib/billing/cancellation";
 import { inputClass } from "@/components/settings/fields";
+import { acceptLabel, DECLINE_LABEL, offerSentence, type WinbackOffer } from "@/lib/billing/winback";
 
 /**
  * Leaving, without a maze.
  *
  * Pause is offered first and plainly: one, two or three months, everything
- * kept. Cancel is one button, a required question, and a confirmation that
- * says what happens next in a sentence. Neither path offers a discount or a
- * countdown; the one honest lever a product has here is being worth keeping.
+ * kept. Cancel is one button, a required question, at most one offer, and a
+ * confirmation that says what happens next in a sentence. The offer
+ * (lib/billing/winback.ts) is made once per account, ever - more trial days
+ * or the configured coupon - stated in one sentence, and declining it goes
+ * straight to the confirmation. No countdown, nothing that makes leaving
+ * harder than one extra click.
+ *
+ * `pastDue`: the renewal is failing and the dunning card stands in for the
+ * plan. Only Cancel is shown (no pause, no offer), and it ends the plan now.
  */
 export function RetentionCard({
   pausedUntil,
   cancelsAt,
   periodEnd,
   trialing = false,
+  pastDue = false,
 }: {
   /** Set when the account pause is active on the workspaces; null otherwise. */
   pausedUntil: string | null;
@@ -35,6 +51,8 @@ export function RetentionCard({
    * card says so.
    */
   trialing?: boolean;
+  /** A failing renewal: cancel only, at once, with no offer. */
+  pastDue?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -64,6 +82,7 @@ export function RetentionCard({
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
+      {!pastDue && (
       <Card title="Pause instead of cancel">
         <p className="m-0 mb-4 text-[12.5px] leading-relaxed text-ink-2">{PAUSE_COPY}</p>
         {pausedUntil ? (
@@ -105,6 +124,7 @@ export function RetentionCard({
           </div>
         )}
       </Card>
+      )}
 
       <Card title="Cancel">
         {cancelsAt ? (
@@ -123,8 +143,8 @@ export function RetentionCard({
         ) : (
           <>
             <p className="m-0 mb-4 text-[12.5px] leading-relaxed text-ink-2">
-              {trialing ? "Ends the trial before its first charge." : "Ends the plan at the period end."}{" "}
-              {cancellationSummary(periodEnd, { trial: trialing })}
+              {pastDue ? "" : trialing ? "Ends the trial before its first charge. " : "Ends the plan at the period end. "}
+              {cancellationSummary(periodEnd, { trial: trialing, pastDue })}
             </p>
             <Button onClick={() => setCancelOpen(true)} disabled={pending}>
               Cancel plan
@@ -138,6 +158,7 @@ export function RetentionCard({
         onOpenChange={setCancelOpen}
         periodEnd={periodEnd}
         trialing={trialing}
+        pastDue={pastDue}
         onDone={() => {
           setCancelOpen(false);
           router.refresh();
@@ -147,20 +168,23 @@ export function RetentionCard({
   );
 }
 
-function CancelDialog({
+export function CancelDialog({
   open,
   onOpenChange,
   periodEnd,
   trialing,
+  pastDue,
   onDone,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   periodEnd: string | null;
   trialing: boolean;
+  pastDue: boolean;
   onDone: () => void;
 }) {
-  const [step, setStep] = useState<"why" | "confirm">("why");
+  const [step, setStep] = useState<"why" | "offer" | "confirm">("why");
+  const [offer, setOffer] = useState<WinbackOffer | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [detail, setDetail] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +194,7 @@ function CancelDialog({
   // and the honest shorter version when it is not: the date comes from
   // Stripe and inventing one on the cancellation screen is the worst place
   // to guess.
-  const endLabel = cancelButtonLabel(periodEnd, { trial: trialing });
+  const endLabel = cancelButtonLabel(periodEnd, { trial: trialing, pastDue });
 
   function next() {
     const v = validateCancellation({ reason, detail });
@@ -179,7 +203,49 @@ function CancelDialog({
       return;
     }
     setError(null);
+    if (pastDue) {
+      setStep("confirm");
+      return;
+    }
+    // The server decides whether there is an offer (once per account, and
+    // only what Stripe will accept); null, or any failure, goes straight to
+    // the confirmation.
+    start(async () => {
+      let o: WinbackOffer | null = null;
+      try {
+        o = await getWinbackOffer();
+      } catch {
+        o = null;
+      }
+      setOffer(o);
+      setStep(o ? "offer" : "confirm");
+    });
+  }
+
+  function decline() {
+    // Recorded so it is not made again, but never waited on: the
+    // confirmation is the next screen whatever the record does.
+    if (offer) void declineWinbackOffer(offer.kind).catch(() => {});
+    setOffer(null);
+    setError(null);
     setStep("confirm");
+  }
+
+  function accept() {
+    if (!offer) return;
+    start(async () => {
+      const r = await acceptWinbackOffer(offer.kind);
+      if (!r.ok) {
+        setError(r.error);
+        return;
+      }
+      toast.success(
+        r.kind === "trial_extension" && r.trialEndsAt
+          ? `Done. Your trial now ends on ${new Date(r.trialEndsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" })}.`
+          : "Done. Your plan continues with the discount.",
+      );
+      onDone();
+    });
   }
 
   function confirm() {
@@ -193,7 +259,9 @@ function CancelDialog({
         return;
       }
       toast.success(
-        trialing
+        r.endedNow
+          ? "Cancelled. The plan has ended and the failed payment will not be retried."
+          : trialing
           ? "Trial cancelled. Nothing is charged, and drafting has stopped."
           : r.cancelsAt
           ? `Cancelled. You keep access until ${new Date(r.cancelsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" })}.`
@@ -211,10 +279,11 @@ function CancelDialog({
         onOpenChange(v);
         if (!v) {
           setStep("why");
+          setOffer(null);
           setError(null);
         }
       }}
-      title={step === "why" ? "Before you go: why?" : "Cancel your plan"}
+      title={step === "why" ? "Before you go: why?" : step === "offer" ? "One offer before you go" : "Cancel your plan"}
       description={step === "why" ? "One answer, so we learn something. Required." : undefined}
     >
       {step === "why" ? (
@@ -250,14 +319,27 @@ function CancelDialog({
             <Button type="button" onClick={() => onOpenChange(false)}>
               Never mind
             </Button>
-            <Button variant="accent" onClick={next}>
-              Continue
+            <Button variant="accent" onClick={next} disabled={pending}>
+              {pending ? "Continuing…" : "Continue"}
+            </Button>
+          </div>
+        </div>
+      ) : step === "offer" && offer ? (
+        <div className="flex flex-col gap-3" data-testid="winback-offer">
+          <p className="m-0 text-[13px] leading-relaxed text-ink-2">{offerSentence(offer)}</p>
+          {error && <p className="m-0 text-[12.5px] text-err-ink">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button type="button" onClick={decline} disabled={pending}>
+              {DECLINE_LABEL}
+            </Button>
+            <Button variant="accent" onClick={accept} disabled={pending}>
+              {pending ? "Applying…" : acceptLabel(offer)}
             </Button>
           </div>
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <p className="m-0 text-[13px] leading-relaxed text-ink-2">{cancellationSummary(periodEnd, { trial: trialing })}</p>
+          <p className="m-0 text-[13px] leading-relaxed text-ink-2">{cancellationSummary(periodEnd, { trial: trialing, pastDue })}</p>
           <p className="m-0 text-[12.5px] leading-relaxed text-ink-3">
             No further charges. Every draft, keyword and setting stays where it is, and you can come back to the
             same account.

@@ -972,6 +972,24 @@ describe("customer.subscription.trial_will_end", () => {
     expect(trialEnding.mock.calls[0][3]).toBe("sub_1");
   });
 
+  // The cancel dialog's extra days move `trial_end` on the same subscription,
+  // and Stripe raises the event again for the new date. Both reach the email
+  // with their own date, which is what its dedupe key now carries
+  // (lib/email/lifecycle.ts, trialEndingSubjectId).
+  it("asks for the reminder again after the trial is extended, with the new date", async () => {
+    trialEnding.mockClear();
+    accountRow = { id: "account-1", plan_status: "trialing", payment_failed_at: null, plan: "starter", trial_ends_at: null };
+    const first = 1_790_604_800;
+    const extended = first + 7 * 24 * 60 * 60;
+    await deliver({ ...subscriptionEvent("updated", { status: "trialing", trial_end: first }), type: "customer.subscription.trial_will_end" });
+    await deliver({ ...subscriptionEvent("updated", { status: "trialing", trial_end: extended }), type: "customer.subscription.trial_will_end" });
+    expect(trialEnding).toHaveBeenCalledTimes(2);
+    expect(trialEnding.mock.calls.map((c) => (c[2] as { endsAt: string }).endsAt)).toEqual([
+      new Date(first * 1000).toISOString(),
+      new Date(extended * 1000).toISOString(),
+    ]);
+  });
+
   it("quotes the yearly price three days before a yearly trial's first charge", async () => {
     trialEnding.mockClear();
     accountRow = { id: "account-1", plan_status: "trialing", payment_failed_at: null, plan: "starter", trial_ends_at: null };
