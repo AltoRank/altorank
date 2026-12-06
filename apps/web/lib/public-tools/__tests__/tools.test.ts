@@ -185,7 +185,7 @@ describe("robots-txt-tester", () => {
     const typo = await run("https://x.com/private/x");
     const row = (name: string) => rowsOf(typo).find((r) => r[0] === name)!;
     expect(row("Googlebot").slice(1)).toEqual(["blocked", "Disallow: /private/ (line 2, as Google reads it)", "*"]);
-    expect(row("Google-Extended")[1]).toBe("blocked");
+    expect(row("Google-Extended (control token, not a crawler)")[1]).toBe("blocked");
     expect(row("GPTBot").slice(1)).toEqual(["allowed", "no rule matches", "*"]);
     expect(row("* (any other crawler)")[1]).toBe("allowed");
 
@@ -209,6 +209,48 @@ describe("robots-txt-tester", () => {
       ctxWith(fakeFetch({ "https://x.com/robots.txt": { body: "User-agent: Googlebot*\nDisallow: /\n" } })),
     );
     expect(blocks.find((b): b is TableBlock => b.type === "table")!.rows).toEqual([["Googlebot", "blocked", "Disallow: / (line 2)", "Googlebot"]]);
+  });
+
+  const runAs = async (userAgent: string, body: string | { status: number }, url = "https://x.com/x") => {
+    const route = typeof body === "string" ? { body } : body;
+    const blocks = await robotsTxtTester.run({ url, userAgent }, ctxWith(fakeFetch({ "https://x.com/robots.txt": route })));
+    return { blocks, rows: blocks.find((b): b is TableBlock => b.type === "table")!.rows };
+  };
+
+  it("matches a typed crawler that is not in the default list to its own token, not to *", async () => {
+    const body = "User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nAllow: /\n";
+    expect((await runAs("Googlebot-Image/1.0", body)).rows).toEqual([
+      ["Googlebot-Image", "blocked", "Disallow: / (line 2)", "Googlebot (Googlebot-Image has no group, so Google applies Googlebot's)"],
+    ]);
+    expect((await runAs("facebookexternalhit/1.1", body)).rows).toEqual([["facebookexternalhit", "allowed", "Allow: / (line 5)", "*"]]);
+    const yandex = await runAs("Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)", body);
+    expect(yandex.rows[0][0]).toBe("YandexBot");
+    expect(item(kvOf(yandex.blocks, "robots.txt"), "User agent")?.value).toBe('Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots) (matched as token "YandexBot")');
+  });
+
+  it("applies Google's crawler rules to a typed Google crawler", async () => {
+    expect((await runAs("AdsBot-Google (+http://www.google.com/adsbot.html)", "User-agent: *\nDisallow: /\n")).rows).toEqual([
+      ["AdsBot-Google", "allowed", "no rule matches", "none (AdsBot-Google ignores the * group)"],
+    ]);
+    const feed = ["FeedFetcher-Google", "ignores robots.txt", "a user-triggered fetcher; Google says these generally ignore robots.txt", null];
+    expect((await runAs("FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)", "User-agent: *\nDisallow: /\n")).rows).toEqual([feed]);
+    expect((await runAs("FeedFetcher-Google", { status: 503 })).rows).toEqual([feed]);
+    expect((await runAs("Google-Safety", "User-agent: *\nDisallow: /\n")).rows).toEqual([
+      ["Google-Safety", "ignores robots.txt", "a special-case crawler; Google says it ignores robots.txt", null],
+    ]);
+  });
+
+  it("says Google-Extended is a control token, and why /robots.txt is allowed", async () => {
+    const blocks = await robotsTxtTester.run({ url: "https://x.com/robots.txt", userAgent: undefined }, ctxWith(fetch()));
+    const rows = blocks.find((b): b is TableBlock => b.type === "table")!.rows;
+    expect(rows.map((r) => r[0])).toContain("Google-Extended (control token, not a crawler)");
+    expect(rows.find((r) => r[0] === "GPTBot")!.slice(1)).toEqual(["allowed", "/robots.txt itself is always allowed", "GPTBot"]);
+  });
+
+  it("tests a URL with a bare ? as written", async () => {
+    const { blocks, rows } = await runAs("Googlebot", "User-agent: *\nDisallow: /*?\n", "https://x.com/a?");
+    expect(item(kvOf(blocks, "robots.txt"), "Tested path")?.value).toBe("/a?");
+    expect(rows).toEqual([["Googlebot", "blocked", "Disallow: /*? (line 2)", "*"]]);
   });
 });
 

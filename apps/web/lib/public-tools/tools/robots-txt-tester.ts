@@ -8,7 +8,17 @@ import { publicUrl } from "../url";
 import { code, kv, list, table, type Block } from "../blocks";
 import { ToolError } from "../errors";
 import { UnsafeUrlError } from "../safe-fetch";
-import { describeRule, describeUnreachable, loadRobotsTxt, productToken, robotsTarget, robotsVerdictFor, ROBOTS_MAX_BYTES } from "../robots";
+import {
+  describeRule,
+  describeUnreachable,
+  GOOGLE_TOKENS,
+  loadRobotsTxt,
+  productToken,
+  robotsTarget,
+  robotsVerdictFor,
+  ROBOTS_MAX_BYTES,
+  type RobotsVerdict,
+} from "../robots";
 
 export const DEFAULT_AGENTS = [
   "Googlebot",
@@ -27,6 +37,19 @@ export const DEFAULT_AGENTS = [
 ];
 
 const SHOWN_CHARS = 30_000;
+
+/** The Crawler cell: `*` and Google-Extended need a word on what they are. */
+function crawlerLabel(agent: string): string {
+  if (agent === "*") return "* (any other crawler)";
+  if (agent.toLowerCase() === "google-extended") return `${agent} (control token, not a crawler)`;
+  return agent;
+}
+
+/** The Group applied cell, with how Google's crawler rules chose it when they did. */
+function groupApplied(v: RobotsVerdict): string {
+  if (!v.groupNote) return v.group ?? "none (no group, no * group)";
+  return `${v.group ?? "none"} (${v.groupNote})`;
+}
 
 const input = z.object({
   url: publicUrl,
@@ -53,15 +76,16 @@ export const robotsTxtTester = defineTool({
       throw err;
     }
     const target = robotsTarget(url);
-    const agents = userAgent ? [productToken(userAgent, DEFAULT_AGENTS)] : DEFAULT_AGENTS;
+    const agents = userAgent ? [productToken(userAgent, [...DEFAULT_AGENTS, ...GOOGLE_TOKENS])] : DEFAULT_AGENTS;
 
     const rows = agents.map((agent) => {
-      const v = robotsVerdictFor(load, agent === "*" ? "*" : agent, url);
+      const v = robotsVerdictFor(load, agent, url);
+      if (v.ignoresRobots) return [crawlerLabel(agent), "ignores robots.txt", v.reason ?? null, null];
       return [
-        agent === "*" ? "* (any other crawler)" : agent,
+        crawlerLabel(agent),
         v.allowed ? "allowed" : "blocked",
-        load.state === "fetched" ? describeRule(v.rule) : v.summary.replace(/^\w+: /, ""),
-        load.state === "fetched" ? (v.group === null ? "none (no group, no * group)" : v.group) : null,
+        load.state === "fetched" ? (v.reason ?? describeRule(v.rule)) : v.summary.replace(/^\w+: /, ""),
+        load.state === "fetched" ? groupApplied(v) : null,
       ];
     });
 
