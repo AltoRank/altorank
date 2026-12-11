@@ -7,7 +7,8 @@ import { askStructured, describeBusiness, extractJson, modelAvailable, type AskM
 export type { AskModel };
 import { profileUsable } from "./business-context";
 import { funnelOfStage, judgeBuyerFit, readStage, savedFitFor, SEARCH_STAGES, STAGE_KEEP, STAGE_RULES, STAGE_WORDS, type FitJudgement, type FitProfile, type FitVerdict, type Funnel, type SearchStage } from "./buyer-fit";
-import { JUDGE_KINDS, LEXICON_LANGUAGES, namedIn, readResultsPage, rivalNamed, type JudgeKind, type PageKind, type ResultsPageReading } from "./results-page";
+import { JUDGE_KINDS, LEXICON_LANGUAGES, namedIn, pathUnread, readResultsPage, rivalNamed, type JudgeKind, type PageKind, type ResultsPageReading } from "./results-page";
+import { isGoogleRedirect } from "@/lib/seo/google-redirect";
 import { e2eStubsEnabled, isReservedTestDomain } from "@/lib/e2e/stubs";
 import { getLocale } from "@/lib/seo/locales";
 import { canonicalPage, describeMatch, intentMatcher, type IntentBasis, type IntentMatch } from "./intent";
@@ -215,10 +216,25 @@ function minEvidence(o: Pick<Opportunity, "confidence" | "ownerConfirmed" | "unc
   if (o.uncited === true) return 0;
   return typeof o.ownerConfirmed === "string" && Number.isFinite(Date.parse(o.ownerConfirmed)) ? 0 : 1;
 }
+/** Refusals about the results page rather than the searcher (lib/keyword-research/queue.ts `TTL_CAUSES`). */
+export const RESULTS_PAGE_CAUSES: ReadonlySet<string> = new Set(["not_editorial", "needs_page", "thin_serp"]);
+/**
+ * A refusal of a results page that was never read: the saved results are
+ * Google's redirects, not pages (lib/seo/google-redirect.ts). While the
+ * provider passed those through, every result sat on one directory host and
+ * every page was refused as listings. Such a verdict is no verdict: it is
+ * not current, and its row may be judged again at once.
+ */
+export function refusedUnread(raw: unknown): boolean {
+  const o = raw as { status?: unknown; cause?: unknown; organicUrls?: unknown } | null | undefined;
+  if (!o || typeof o !== "object" || o.status !== "rejected" || typeof o.cause !== "string" || !RESULTS_PAGE_CAUSES.has(o.cause)) return false;
+  return Array.isArray(o.organicUrls) && o.organicUrls.some((url) => typeof url === "string" && isGoogleRedirect(url));
+}
 export function readOpportunity(raw: unknown, context: string): Opportunity | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Opportunity;
   if (o.version !== OPPORTUNITY_VERSION || o.context !== context || !["qualified", "rejected", "pending"].includes(o.status)) return null;
+  if (refusedUnread(o)) return null;
   if (o.status === "qualified" && (
     ![o.audience, o.buyingJob, o.offering, o.angle, o.reason].every((v) => typeof v === "string" && v.trim()) ||
     !["article", "mixed"].includes(o.format ?? "") ||
@@ -802,7 +818,7 @@ function namedBusinesses(business: FitProfile | null): string[] {
 
 /** The evidence an approval cites: the editorial results, then discussion when the page has only one article. */
 function evidenceOf(reading: ResultsPageReading): string[] {
-  const rest = reading.results.filter((r) => r.kind === "discussion").sort((a, b) => a.rank - b.rank).map((r) => r.url);
+  const rest = reading.results.filter((r) => r.kind === "discussion" && !pathUnread(r)).sort((a, b) => a.rank - b.rank).map((r) => r.url);
   return [...reading.editorialUrls, ...rest].slice(0, 5);
 }
 

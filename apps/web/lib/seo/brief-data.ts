@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { post } from "./client";
+import { isGoogleRedirect } from "./google-redirect";
 import { dedupePermutations } from "./keywords";
 
 // ── SERP Advanced ──────────────────────────────────────────────────────────
@@ -128,7 +129,7 @@ export async function fetchAdvancedSerp(
           aiOverview = {
             markdown: item.markdown,
             citations: (item.references ?? [])
-              .filter((r) => r.url)
+              .filter((r) => r.url && !isGoogleRedirect(r.url))
               .map((r) => ({
                 domain: r.domain ?? "",
                 url: r.url ?? "",

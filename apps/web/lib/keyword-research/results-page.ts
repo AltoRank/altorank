@@ -17,6 +17,7 @@
 // the verdict's reason, so a wrong call can be read and argued with.
 
 import { brandAliases } from "./seeds";
+import { isGoogleHost, isGoogleRedirect } from "@/lib/seo/google-redirect";
 
 export type ResultKind =
   /** An article, guide, explainer, list, comparison or reference page. */
@@ -102,6 +103,23 @@ const hostOf = (url: string): string => {
     return "";
   }
 };
+/**
+ * A result whose address is still Google's redirect: the redirect could not
+ * be followed (lib/seo/google-redirect.ts), so the page's path was never
+ * read. Nothing is decided from a path here, a home page included, and the
+ * redirect is no page an approval can cite.
+ */
+export const pathUnread = (r: Pick<ResultsPageEntry, "url">): boolean => isGoogleRedirect(r.url);
+/**
+ * The host a result is on. For a result whose path is unread, the host its
+ * breadcrumb named (`domain`), or none: never Google's, which every unread
+ * result would share.
+ */
+function resultHost(r: ResultsPageEntry): string {
+  if (!pathUnread(r)) return hostOf(unwrapUrl(r.url));
+  const named = (r.domain ?? "").toLowerCase().replace(/^www\./, "");
+  return named && !isGoogleHost(named) ? named : "";
+}
 const hostIs = (host: string, list: readonly string[]) => list.some((h) => host === h || host.endsWith(`.${h}`));
 
 /** Forums, social posts, video and research: informational pages that are not articles. */
@@ -197,10 +215,11 @@ export function unwrapUrl(url: string): string {
 /** One result's kind, from its URL, title and snippet. */
 export function classifyResult(raw: ResultsPageEntry): ResultKind {
   const r = { ...raw, url: unwrapUrl(raw.url) };
-  const host = hostOf(r.url);
+  const unread = pathUnread(raw);
+  const host = resultHost(raw);
   let path = "";
   try {
-    path = decodeURIComponent(new URL(r.url).pathname).toLowerCase();
+    path = unread ? "" : decodeURIComponent(new URL(r.url).pathname).toLowerCase();
   } catch {
     path = "";
   }
@@ -209,7 +228,7 @@ export function classifyResult(raw: ResultsPageEntry): ResultKind {
   const segs = path.split("/").filter(Boolean);
 
   if (hostIs(host, DISCUSSION_HOSTS)) return "discussion";
-  if (hostIs(host, SOCIAL_HOSTS)) return SOCIAL_POST.test(path + "/") ? "discussion" : "directory";
+  if (hostIs(host, SOCIAL_HOSTS)) return SOCIAL_POST.test(path + "/") || unread ? "discussion" : "directory";
   if (hostIs(host, UTILITY_HOSTS)) return "utility";
   if (hostIs(host, DIRECTORY_HOSTS) || DIRECTORY_HOST_WORD.test(host) || DIRECTORY_PATH.test(path)) return "directory";
   if (/\.pdf$/.test(path)) return PAPER.test(desc) ? "discussion" : "editorial";
@@ -233,7 +252,7 @@ export function classifyResult(raw: ResultsPageEntry): ResultKind {
   if (QUESTION_WORD.test(title)) ed += 1;
   if (ARTICLE_TITLE.test(title)) ed += 1;
 
-  if (!segs.length) com += 3;
+  if (!segs.length && !unread) com += 3;
   if (words.some((w) => PRICE_SLUG.test(w)) && !segs.some((s) => ARTICLE_SEGMENT.has(s))) com += 2;
   else if (SERVICE_SEGMENT.has(segs[0]) || (segs.length > 1 && SERVICE_SEGMENT.has(segs[segs.length - 2]))) com += 2;
   if (COMMERCIAL_TITLE.test(title) || COMMERCIAL_TITLE.test(desc)) com += 1;
@@ -412,18 +431,20 @@ function pathOf(url: string): { path: string; segs: string[] } {
  */
 export function certainPageKind(raw: ResultsPageEntry, options: { domain?: string | null } = {}): PageKind | null {
   const url = unwrapUrl(raw.url);
-  const host = hostOf(url);
+  const unread = pathUnread(raw);
+  const host = resultHost(raw);
   if (!host) return null;
   const own = options.domain ? options.domain.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0] : "";
   if (own && (host === own || host.endsWith(`.${own}`))) return "own";
-  const { path, segs } = pathOf(url);
+  // A path nobody read decides nothing: the host and the title still can.
+  const { path, segs } = unread ? { path: "", segs: [] } : pathOf(url);
   const title = (raw.title ?? "").trim();
   const desc = (raw.description ?? "").trim();
   const sections = segs.slice(0, -1);
   const articleTitle = ARTICLE_TITLE.test(title) || QUESTION_WORD.test(title);
 
   if (hostIs(host, DISCUSSION_HOSTS) || PAPER.test(desc)) return "discussion";
-  if (hostIs(host, SOCIAL_HOSTS)) return SOCIAL_POST.test(path + "/") ? "discussion" : "directory";
+  if (hostIs(host, SOCIAL_HOSTS)) return unread ? null : SOCIAL_POST.test(path + "/") ? "discussion" : "directory";
   if (sections.some(isArticleSection) || /^(blog|blogs|news|magazine|insights|guides?)\./.test(host) || DATED_PATH.test(path)) return "article";
   // A shop's page titled as an article (a glossary entry, a "how to" page) is the judge's call.
   if (hostIs(host, SHOP_HOSTS)) return articleTitle ? null : "product";
@@ -433,7 +454,7 @@ export function certainPageKind(raw: ResultsPageEntry, options: { domain?: strin
   // A document is never a provider's page or a shop's, wherever it is filed.
   if (/\.pdf$/.test(path)) return null;
   const page = segs.length && LANGUAGE_SEGMENT.test(segs[0]) ? segs.slice(1) : segs;
-  if (isHomePage(url)) return "service_or_local";
+  if (!unread && isHomePage(url)) return "service_or_local";
   if (sections.some((s) => PRODUCT_SECTION.test(s))) return "product";
   const folded = fold(title);
   if (COUNTED_TITLE.test(folded) || (BEST_PLURAL.test(folded) && !SERVICE_PLURAL.test(folded))) return "article";
@@ -516,7 +537,8 @@ const fold = (text: string) => text.toLocaleLowerCase("tr").normalize("NFD").rep
 export function aboutTerm(r: ResultsPageEntry, term: string): boolean {
   const words = fold(term).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !MODIFIERS.has(w));
   if (!words.length) return true;
-  const url = unwrapUrl(r.url);
+  // A redirect's token is noise, and its letters can spell a short word.
+  const url = pathUnread(r) ? "" : unwrapUrl(r.url);
   const text = fold(`${url} ${r.title ?? ""} ${r.description ?? ""}`);
   const tokens = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const tokenSet = new Set(tokens);
@@ -655,13 +677,14 @@ export function readResultsPage(
     // (a rival's compound name) came back as other people's unrelated
     // articles, and the judge's generous "article" qualified it.
     if ((page === "article" || page === "discussion") && options.term && !aboutTerm(r, options.term)) page = "offtopic";
-    return { url: r.url, host: hostOf(unwrapUrl(r.url)), rank: typeof r.rank === "number" ? r.rank : i + 1, kind: PAGE_RESULT_KIND[page], page, by };
+    return { url: r.url, host: resultHost(r), rank: typeof r.rank === "number" ? r.rank : i + 1, kind: PAGE_RESULT_KIND[page], page, by };
   });
   const counts: Record<ResultKind, number> = { editorial: 0, commercial: 0, directory: 0, discussion: 0, utility: 0, offtopic: 0 };
   for (const r of results) counts[r.kind]++;
   const pages = Object.fromEntries(PAGE_KINDS.map((k) => [k, 0])) as Record<PageKind, number>;
   for (const r of [...results].sort((a, b) => a.rank - b.rank).slice(0, PAGE_RULE_TOP)) pages[r.page]++;
-  const editorialUrls = results.filter((r) => r.kind === "editorial").sort((a, b) => a.rank - b.rank).map((r) => r.url);
+  // The evidence an approval cites is pages: a result still behind its redirect counts as what it is, and is not cited.
+  const editorialUrls = results.filter((r) => r.kind === "editorial" && !pathUnread(r)).sort((a, b) => a.rank - b.rank).map((r) => r.url);
   const n = results.length;
   const basis = judged ? "judge" : "urls";
   const said = (type: PageType, extra = "", owner?: string, why?: ResultsPageReading["why"], decided?: ResultsPageReading["rule"]): ResultsPageReading => ({
@@ -676,7 +699,8 @@ export function readResultsPage(
   const compactTerm = term.replace(/[^\p{L}\p{N}]/gu, "");
   const asksAbout = COMPARISON.test(term);
   const byHost = new Map<string, number>();
-  for (const r of results) if (r.kind === "editorial" || r.kind === "commercial") byHost.set(r.host, (byHost.get(r.host) ?? 0) + 1);
+  // A result whose host is unknown belongs to nobody: three of them are not one business's pages.
+  for (const r of results) if (r.host && (r.kind === "editorial" || r.kind === "commercial")) byHost.set(r.host, (byHost.get(r.host) ?? 0) + 1);
   const [topHost, topCount] = [...byHost.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
   // One business holding three results is a search for it when the phrase
   // names it ("acme login"); otherwise it is one provider among the

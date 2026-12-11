@@ -16,6 +16,7 @@
 
 import { checkDomainReachable } from "@/lib/domain/reachable";
 import { fetchAdvancedSerp } from "@/lib/seo/brief-data";
+import { resultHostname } from "@/lib/seo/google-redirect";
 import { brandAliases } from "@/lib/keyword-research/seeds";
 
 const DOMAIN_SHAPE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/;
@@ -69,9 +70,7 @@ export function pickCompetitorDomain(name: string, hosts: readonly string[]): st
 
 async function defaultSearchHosts(name: string): Promise<string[]> {
   const serp = await fetchAdvancedSerp(name, { languageCode: "en", locationCode: 2840 });
-  return serp.organic.slice(0, 10).map((r) => {
-    try { return new URL(r.url).hostname; } catch { return ""; }
-  }).filter(Boolean);
+  return serp.organic.slice(0, 10).map(resultHostname).filter(Boolean);
 }
 
 async function defaultReachable(domain: string): Promise<boolean> {

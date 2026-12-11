@@ -16,7 +16,7 @@ vi.mock("../opportunity", async (original) => ({ ...(await original<object>()), 
 // first and queue.ts received the unmocked function (measured 2026-09-15).
 
 import { countReady, isJudgeable, isParkedForGood, isRequalifiable, parkKeywords, TTL_CAUSES, queueTarget, refillQualifiedQueue, unjudgedVerdict, QUEUE_MIN, type QueueRow } from "../queue";
-import { contextKey, OPPORTUNITY_VERSION, type Opportunity } from "../opportunity";
+import { contextKey, OPPORTUNITY_VERSION, readOpportunity, refusedUnread, type Opportunity } from "../opportunity";
 
 const context = { domain: "x.co", languageCode: "en", locationCode: 2840, business: { description: "X sells order picking software to Shopify merchants." } };
 const fp = contextKey(context);
@@ -89,6 +89,31 @@ describe("parked rows", () => {
     const contested = (daysAgo: number) => row("contested", { status: "stored", plan_excluded_at: at(daysAgo), opportunity: verdict("rejected", "buyer_mismatch", { checkedAt: at(daysAgo), contested: true }) });
     expect(isRequalifiable(contested(29))).toBe(false);
     expect(isRequalifiable(contested(31))).toBe(true);
+  });
+
+  it("asks again at once when the refused results page was never read: its results are Google's redirects", () => {
+    const goto = (t: string) => `https://google.com/goto?url=${t}&gsessionid=s1`;
+    const unread = { organicUrls: [goto("a"), goto("b"), goto("c")] };
+    const parked = (cause: Opportunity["cause"], over: Partial<Opportunity>) =>
+      row(cause!, { status: "stored", plan_excluded_at: now(), opportunity: verdict("rejected", cause, over) });
+    for (const cause of ["not_editorial", "needs_page", "thin_serp"] as const) {
+      expect(refusedUnread(parked(cause, unread).opportunity)).toBe(true);
+      expect(readOpportunity(parked(cause, unread).opportunity, fp)).toBeNull();
+      expect(isRequalifiable(parked(cause, unread))).toBe(true);
+      expect(isJudgeable(parked(cause, unread))).toBe(true);
+    }
+    // The same refusal of pages that were read keeps its 30 days.
+    const read = { organicUrls: ["https://a.test/services", "https://b.test/"] };
+    expect(isRequalifiable(parked("needs_page", read))).toBe(false);
+    expect(readOpportunity(parked("needs_page", read).opportunity, fp)?.status).toBe("rejected");
+    // A refusal of the searcher is not about the page, whatever it was read from.
+    expect(refusedUnread(parked("buyer_mismatch", unread).opportunity)).toBe(false);
+    expect(isRequalifiable(parked("buyer_mismatch", unread))).toBe(false);
+    // An approval is not undone: only refusals are asked again.
+    expect(refusedUnread(verdict("qualified", undefined, { uncited: true, confidence: "lower", evidenceUrls: [], ...unread }))).toBe(false);
+    // Taken off the plan by a person after it was judged: theirs.
+    const byPerson = row("p", { status: "stored", plan_excluded_at: now(), opportunity: verdict("rejected", "needs_page", { ...unread, checkedAt: new Date(Date.now() - 5 * 86_400_000).toISOString() }) });
+    expect(isRequalifiable(byPerson)).toBe(false);
   });
 
   it("re-judges an expired results-page refusal in the refill, and returns it to the queue when it qualifies now", async () => {

@@ -27,6 +27,8 @@ import {
   contextKey,
   qualifyOpportunities,
   readOpportunity,
+  refusedUnread,
+  RESULTS_PAGE_CAUSES,
   OPPORTUNITY_VERSION,
   QUALIFICATION_LIMIT,
   type FirstLook,
@@ -86,7 +88,7 @@ export function isParked(row: QueueRow): boolean {
  * offered), an existing page and a duplicate stay parked until a person or
  * a profile change says otherwise.
  */
-export const TTL_CAUSES: ReadonlySet<string> = new Set(["not_editorial", "needs_page", "thin_serp"]);
+export const TTL_CAUSES: ReadonlySet<string> = RESULTS_PAGE_CAUSES;
 /** How long a results-page refusal parks a row. */
 export const REJUDGE_AFTER_MS = 30 * 86_400_000;
 /**
@@ -106,7 +108,8 @@ export function parkExpired(row: QueueRow, now: number = Date.now()): boolean {
   const checked = Date.parse(String((row.opportunity as { checkedAt?: unknown }).checkedAt ?? ""));
   const parked = Date.parse(String(row.plan_excluded_at));
   if (!Number.isFinite(checked) || !Number.isFinite(parked)) return false;
-  return parked - checked <= PARKED_BY_VERDICT_MS && now - checked > REJUDGE_AFTER_MS;
+  // A refusal of a results page nobody read (`refusedUnread`) has no 30 days to wait out.
+  return parked - checked <= PARKED_BY_VERDICT_MS && (now - checked > REJUDGE_AFTER_MS || refusedUnread(row.opportunity));
 }
 
 /**

@@ -36,7 +36,7 @@ import { ARTICLE_SHAPES, OPPORTUNITY_VERSION, canonicalPage, validArticleAngle, 
 import type { FitProfile } from "./buyer-fit";
 import { describeBusiness } from "./buyer-model";
 import { isBrandTerm } from "./seeds";
-import { rivalNamed, type ResultsPageReading } from "./results-page";
+import { pathUnread, rivalNamed, type ResultsPageReading } from "./results-page";
 import { relativeDifficulty } from "@/lib/seo/difficulty";
 import { classifyIntent } from "@/lib/seo/intent";
 
@@ -428,7 +428,7 @@ export function rejectOnResults(reading: Pick<ResultsPageReading, "type" | "why"
  * lower confidence).
  */
 export function evidenceOf(reading: Pick<ResultsPageReading, "editorialUrls" | "results">): string[] {
-  const discussion = reading.results.filter((r) => r.kind === "discussion").sort((a, b) => a.rank - b.rank).map((r) => r.url);
+  const discussion = reading.results.filter((r) => r.kind === "discussion" && !pathUnread(r)).sort((a, b) => a.rank - b.rank).map((r) => r.url);
   return [...reading.editorialUrls, ...discussion].filter((url) => canonicalPage(url)).slice(0, 5);
 }
 
