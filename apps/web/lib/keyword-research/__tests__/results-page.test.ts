@@ -313,3 +313,50 @@ describe("the page-type rule", () => {
     expect(readResultsPage(organic, { term: "roof repair acme", judged }).type).toBe("navigational");
   });
 });
+
+/**
+ * Google links results through its own redirect, and a redirect that could
+ * not be followed (lib/seo/google-redirect.ts) reaches the reader as it came.
+ * While every one of them was read as a page on google.com, a directory host,
+ * every results page was "N of N listings" and nothing could be planned.
+ */
+describe("a result still behind Google's redirect", () => {
+  const goto = (token: string) => `https://google.com/goto?url=${token}&gsessionid=s1`;
+  it("is not a listing: its path decides nothing, its host and title still can", () => {
+    expect(certainPageKind({ url: goto("a"), title: "Invoices in five steps", domain: "google.com" })).toBeNull();
+    expect(certainPageKind({ url: goto("a"), title: "Invoices", domain: "www.vendor.test" })).toBeNull();
+    expect(certainPageKind({ url: goto("a"), title: "Vendor", domain: "www.vendor.test" }, { domain: "vendor.test" })).toBe("own");
+    expect(certainPageKind({ url: goto("a"), title: "Invoice thread", domain: "www.reddit.com" })).toBe("discussion");
+    expect(certainPageKind({ url: goto("a"), title: "Best garages near you", domain: "www.yelp.com" })).toBe("directory");
+    expect(certainPageKind({ url: goto("a"), title: "10 best invoice templates", domain: "www.vendor.test" })).toBe("article");
+    expect(classifyResult({ url: goto("a"), title: "How to write an invoice: a guide", domain: "google.com" })).toBe("editorial");
+    expect(classifyResult({ url: goto("a"), title: "Why do brakes squeal?", domain: "www.vendor.test" })).toBe("editorial");
+  });
+  it("leaves the page to the judge, and a page of articles is editorial again", () => {
+    const rows = ["a", "b", "c", "d", "e", "f", "g", "h"].map((t, i) => ({ url: goto(t), title: `How to write an invoice, part ${i + 1}`, description: "", rank: i + 1, domain: i < 5 ? `www.site${i}.test` : "google.com" }));
+    const judged: JudgeKind[] = ["article", "article", "article", "article", "article", "service", "service", "article"];
+    const out = readResultsPage(rows, { term: "how to write an invoice", judged });
+    expect(out.type).toBe("editorial");
+    expect(out.pages.directory).toBe(0);
+    expect(out.pages.article).toBe(6);
+    expect(out.decidedByCode).toBe(0);
+  });
+  it("is counted as what it is and never cited: the evidence is pages", () => {
+    const out = readResultsPage([
+      { url: goto("a"), title: "How to write an invoice", rank: 1, domain: "www.one.test" },
+      { url: "https://two.test/blog/how-to-write-an-invoice", title: "How to write an invoice", rank: 2 },
+      { url: goto("c"), title: "How to write an invoice", rank: 3, domain: "google.com" },
+    ], { term: "how to write an invoice", judged: ["article", "article", "article"] });
+    expect(out.counts.editorial).toBe(3);
+    expect(out.editorialUrls).toEqual(["https://two.test/blog/how-to-write-an-invoice"]);
+  });
+  it("belongs to nobody when its host is unknown: three of them are not one business's pages", () => {
+    const rows = ["a", "b", "c", "d"].map((t, i) => ({ url: goto(t), title: `Invoice basics ${i}`, rank: i + 1, domain: "google.com" }));
+    const out = readResultsPage(rows, { term: "invoice basics", judged: ["service", "service", "service", "article"] });
+    expect(out.type).not.toBe("navigational");
+    expect(out.results.every((r) => r.host === "")).toBe(true);
+  });
+  it("does not read a redirect's token as words about the phrase", () => {
+    expect(aboutTerm({ url: "https://google.com/goto?url=CAESbrake-squeal_x&gsessionid=s", title: "Weekend football scores" }, "brake squeal")).toBe(false);
+  });
+});

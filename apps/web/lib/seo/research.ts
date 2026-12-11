@@ -22,6 +22,7 @@ import {
   type AiOverview,
 } from "./brief-data";
 import { hasDataForSEOCredentials } from "./client";
+import { isGoogleRedirect } from "./google-redirect";
 import { classifyIntent, type IntentClassification } from "./intent";
 import { getLocale } from "./locales";
 import { htmlToMarkdown } from "@/lib/audit/markdown";
@@ -567,7 +568,9 @@ export async function gatherArticleResearch(options: {
         };
   layers.push(gsc.layer);
 
-  const rawCompetitors: CompetitorPage[] = (serp?.organic ?? []).map((r) => ({
+  // A result still behind Google's redirect (./google-redirect.ts) is no page
+  // to read or to cite: the draft's sources are addresses a reader can open.
+  const rawCompetitors: CompetitorPage[] = (serp?.organic ?? []).filter((r) => !isGoogleRedirect(r.url)).map((r) => ({
     rank: r.rank,
     title: r.title,
     url: r.url,

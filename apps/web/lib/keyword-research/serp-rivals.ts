@@ -16,6 +16,7 @@
 // volume in the right language, which is what the plan is short of.
 
 import { fetchAdvancedSerp } from "@/lib/seo/brief-data";
+import { resultHostname } from "@/lib/seo/google-redirect";
 import { NOT_A_RIVAL } from "@/lib/onboarding/competitor-domains";
 import { askStructured, describeBusiness, extractJson, modelAvailable, type SpendSink } from "./buyer-model";
 import type { FitProfile } from "./buyer-fit";
@@ -143,7 +144,8 @@ export async function findSerpRivals(
   const search = deps.search ?? (async (term: string) => {
     const serp = await fetchAdvancedSerp(term, locale);
     return serp.organic.slice(0, 10).flatMap((r) => {
-      try { return [{ host: new URL(r.url).hostname, title: r.title }]; } catch { return []; }
+      const host = resultHostname(r);
+      return host ? [{ host, title: r.title }] : [];
     });
   });
   // The caller orders the seeds (measured first); the order is the point.

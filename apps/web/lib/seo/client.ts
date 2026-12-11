@@ -6,6 +6,7 @@ import { e2eStubsEnabled } from "@/lib/e2e/stubs";
 import { claimSpend, currentSpendScope, scopeAttribution } from "@/lib/billing/spend-scope";
 import { estimateDataForSEOUsd } from "./dataforseo-cost";
 import { callSignal, outOfTime } from "@/lib/onboarding/deadline";
+import { unwrapSerpRedirects } from "./google-redirect";
 
 const BASE_URL = "https://api.dataforseo.com/v3";
 
@@ -236,6 +237,25 @@ function report(operation: string, costUsd: number | null): void {
   }
 }
 
+/**
+ * A results page's addresses, made the pages' own again. Google links each
+ * result through its own redirect and DataForSEO passes that on
+ * (./google-redirect.ts); every reader of a SERP comes through `post` or
+ * `get`, so the redirects are followed here, once. Never fails the call.
+ */
+async function withPageAddresses<T>(endpoint: string, parsed: DataForSEOResponse<T>): Promise<DataForSEOResponse<T>> {
+  if (!endpoint.startsWith("/serp/")) return parsed;
+  try {
+    const outcome = await unwrapSerpRedirects(parsed, { bound: callSignal });
+    if (outcome.found > outcome.resolved) {
+      console.warn(`[dataforseo] ${endpoint}: ${outcome.found} results came as Google redirects; ${outcome.resolved} followed, ${outcome.byBreadcrumb} known by host only, ${outcome.unread} unread`);
+    }
+  } catch {
+    // The response is returned as it came.
+  }
+  return parsed;
+}
+
 export async function post<T = unknown>(
   endpoint: string,
   body: unknown[],
@@ -253,7 +273,7 @@ export async function post<T = unknown>(
   try {
     const parsed = await postAttempts<T>(endpoint, body, maxAttempts);
     await claim.settle(parsed.cost ?? null);
-    return parsed;
+    return withPageAddresses(endpoint, parsed);
   } catch (err) {
     // A request that timed out may have been run and billed: its claim stays
     // at the estimate. Anything else answered with an error and cost nothing.
@@ -323,5 +343,5 @@ export async function get<T = unknown>(
 
   const parsed = await handleResponse<T>(res);
   report(endpoint, parsed.cost ?? null);
-  return parsed;
+  return withPageAddresses(endpoint, parsed);
 }

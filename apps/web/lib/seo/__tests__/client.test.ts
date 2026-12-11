@@ -239,3 +239,59 @@ describe("post — a request that never answers", () => {
     }
   });
 });
+
+describe("a results page's addresses", () => {
+  const goto = (token: string) => `https://google.com/goto?url=${token}&gsessionid=s1`;
+  const serp = () => ({
+    ...OK,
+    tasks: [{ ...OK.tasks[0], result: [{ items: [
+      { type: "organic", rank_group: 1, domain: "google.com", url: goto("one"), breadcrumb: "https://www.one.test › blog", title: "One" },
+      { type: "organic", rank_group: 2, domain: "google.com", url: goto("two"), breadcrumb: "https://two.test › guides", title: "Two" },
+    ] }] }],
+  });
+  const stub = (pages: Record<string, string>) => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      asked.push(url);
+      if (url.startsWith("https://api.dataforseo.com")) return new Response(JSON.stringify(serp()), { status: 200 });
+      const page = pages[new URL(url).searchParams.get("url") ?? ""];
+      return page ? new Response(null, { status: 302, headers: { location: page } }) : new Response("sorry", { status: 429 });
+    }));
+    return asked;
+  };
+  type Item = { url: string; domain: string };
+
+  it("are the pages' own again on a SERP call: Google's redirects are followed, the pages are never asked", async () => {
+    const { resetRedirectCooldown } = await import("../google-redirect");
+    resetRedirectCooldown();
+    const asked = stub({ one: "https://www.one.test/blog/a-post", two: "https://two.test/guides/b" });
+    const out = await post<{ items: Item[] }>("/serp/google/organic/live/advanced", [{ keyword: "k" }]);
+    expect(out.tasks[0].result![0].items).toMatchObject([
+      { url: "https://www.one.test/blog/a-post", domain: "www.one.test" },
+      { url: "https://two.test/guides/b", domain: "two.test" },
+    ]);
+    expect(asked.filter((u) => !u.startsWith("https://api.dataforseo.com")).every((u) => u.startsWith("https://google.com/goto?"))).toBe(true);
+  });
+
+  it("keep the call's answer when Google refuses: hosts from the breadcrumbs, nothing thrown", async () => {
+    const { resetRedirectCooldown } = await import("../google-redirect");
+    resetRedirectCooldown();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    stub({});
+    const out = await post<{ items: Item[] }>("/serp/google/organic/live/advanced", [{ keyword: "k" }]);
+    expect(out.tasks[0].result![0].items).toMatchObject([
+      { url: goto("one"), domain: "www.one.test" },
+      { url: goto("two"), domain: "two.test" },
+    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("2 results came as Google redirects; 0 followed, 2 known by host only, 0 unread"));
+    warn.mockRestore();
+    resetRedirectCooldown();
+  });
+
+  it("are left alone on a call that is not a results page", async () => {
+    const asked = stub({});
+    await post("/dataforseo_labs/google/ranked_keywords/live", [{ target: "x.test" }]);
+    expect(asked).toHaveLength(1);
+  });
+});
