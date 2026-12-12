@@ -271,7 +271,7 @@ describe("a results page's addresses", () => {
       { url: "https://www.one.test/blog/a-post", domain: "www.one.test" },
       { url: "https://two.test/guides/b", domain: "two.test" },
     ]);
-    expect(asked.filter((u) => !u.startsWith("https://api.dataforseo.com")).every((u) => u.startsWith("https://google.com/goto?"))).toBe(true);
+    expect(asked.filter((u) => !u.startsWith("https://api.dataforseo.com")).every((u) => u.startsWith("https://www.google.com/goto?"))).toBe(true);
   });
 
   it("keep the call's answer when Google refuses: hosts from the breadcrumbs, nothing thrown", async () => {
@@ -284,7 +284,7 @@ describe("a results page's addresses", () => {
       { url: goto("one"), domain: "www.one.test" },
       { url: goto("two"), domain: "two.test" },
     ]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("2 results came as Google redirects; 0 followed, 2 known by host only, 0 unread"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("2 results came as Google redirects; 0 followed, 2 known by host only, 0 unread; Google asked for verification"));
     warn.mockRestore();
     resetRedirectCooldown();
   });
