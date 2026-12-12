@@ -122,6 +122,48 @@ describe("planFirstLook", () => {
     expect(decorate).toHaveBeenCalledTimes(1);
   });
 
+  it("never chooses a search the site already answers: a page's own search, a question under a FAQ heading, a page known only by its address", async () => {
+    // 2026-12-11: a first look chose the search a service page targets, the
+    // writer refused it as a duplicate, and the run ended with nothing written.
+    const { db } = memoryDb({
+      workspaces: [{ ...WS }],
+      keywords: [],
+      calendar_entries: [],
+      site_pages: [
+        { id: "p1", workspace_id: "ws1", url: "https://relief.example/housing-grant/", path: "/housing-grant/", title: "Housing grant | Relief", h1: null, keyword: "what is the housing grant" },
+        { id: "p2", workspace_id: "ws1", url: "https://relief.example/faq/", path: "/faq/", title: "Questions", h1: null, keyword: null, extract: { headings: ["How long does a housing grant take?", "Our offices"] } },
+      ],
+      link_targets: [{ id: "l1", workspace_id: "ws1", url: "https://relief.example/guides/housing-grant-documents/", path: "/guides/housing-grant-documents/", title: null, enabled: true }],
+    });
+    const ask = reply([
+      topic("what is the housing grant", { fit: 5 }),
+      topic("how long does a housing grant take", { fit: 5 }),
+      topic("housing grant documents", { fit: 5 }),
+      topic("how to appeal a housing grant decision", { fit: 3 }),
+    ]);
+    const serp = vi.fn(async (term: string) => articles(term));
+    const out = await planFirstLook(db, "ws1", { ...base(), ask, serp, owners: async () => [] });
+
+    expect(out.plan.map((p) => p.term)).toEqual(["how to appeal a housing grant decision"]);
+    expect(out.summary.rejected).toEqual({ covered: 3 });
+    // Nothing is bought for a search the site owns.
+    expect(serp.mock.calls.map((c) => c[0])).toEqual(["how to appeal a housing grant decision"]);
+    // And the model is shown what no title says.
+    const prompt = String(ask.mock.calls[0][1]);
+    expect(prompt).toContain("Its other pages, by address: housing grant documents");
+    expect(prompt).toContain("- How long does a housing grant take?");
+    expect(prompt).not.toContain("- Our offices");
+  });
+
+  it("never chooses a search that is already drafted, live or on the calendar under other words", async () => {
+    const { db } = setup();
+    const ask = reply([topic("housing grant documents", { fit: 5 }), topic("how to appeal a housing grant decision", { fit: 3 })]);
+    const owners = async () => [{ kind: "article" as const, keywordId: null, articleId: "a1", term: "documents for the housing grant", organicUrls: null, stage: "drafted" as const }];
+    const out = await planFirstLook(db, "ws1", { ...base(), ask, serp: async (t) => articles(t), owners });
+    expect(out.plan.map((p) => p.term)).toEqual(["how to appeal a housing grant decision"]);
+    expect(out.summary.rejected).toEqual({ covered: 1 });
+  });
+
   it("ranks measured demand above unmeasured, all else equal", async () => {
     const { db } = setup({ keywords: [{ id: "m1", workspace_id: "ws1", term: "housing grant amount", volume: 1_900, difficulty: 8, status: "new", plan_excluded_at: null }] });
     const ask = reply([topic("housing grant documents"), topic("housing grant amount", { fromList: true })]);

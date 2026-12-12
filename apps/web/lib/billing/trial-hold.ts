@@ -79,7 +79,7 @@ import { firstDraftAwaitsReview } from "@/lib/billing/first-draft-gate";
 import { accountCountingClient } from "@/lib/billing/account-client";
 import { billingEnabled } from "@/lib/stripe";
 import { TRIAL_HOLD_MESSAGE, trialCancelledMessage } from "@/lib/billing/trial-refusal";
-import { providerDown, stateFromRun, type OnboardingRunRow } from "@/lib/onboarding/events";
+import { isStaleRunError, providerDown, stateFromRun, type OnboardingRunRow } from "@/lib/onboarding/events";
 
 /**
  * Drafts a trial-gated account gets before its trial starts: the article the
@@ -311,6 +311,15 @@ export const PRE_TRIAL_SETUP_RUNS = 2;
 export const PROVIDER_DOWN_RUNS_EXCUSED = 2;
 
 /**
+ * Runs that stopped responding and were closed with nothing made
+ * (`STALE_RUN_ERROR`), not counted either: a worker that died is ours too,
+ * and with one retry failing for any other reason it left the person no
+ * setup run and no article. One, so a site that hangs every run buys one
+ * more read and no more.
+ */
+export const HUNG_RUNS_EXCUSED = 1;
+
+/**
  * How many setup runs this account has started, ever, less the ones a
  * provider outage cut short (up to PROVIDER_DOWN_RUNS_EXCUSED). `onboarding_runs` is
  * written by the server only (076: a client token may read it, nothing else),
@@ -326,7 +335,8 @@ export async function setupRunsStarted(supabase: SupabaseClient, accountId: stri
   if (error) throw new Error(`setup: could not count this account's setup runs (${error.message})`);
   const runs = (data ?? []) as OnboardingRunRow[];
   const outages = runs.filter((run) => run.status === "partial" && providerDown(stateFromRun(run, null))).length;
-  return runs.length - Math.min(outages, PROVIDER_DOWN_RUNS_EXCUSED);
+  const hung = runs.filter((run) => run.status === "error" && isStaleRunError(run.error)).length;
+  return runs.length - Math.min(outages, PROVIDER_DOWN_RUNS_EXCUSED) - Math.min(hung, HUNG_RUNS_EXCUSED);
 }
 
 /**

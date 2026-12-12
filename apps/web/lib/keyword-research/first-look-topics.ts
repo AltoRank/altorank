@@ -88,6 +88,10 @@ export interface SuggestInput {
   language: string;
   /** The site's own pages: what not to write again. */
   pages: ReadonlyArray<{ title: string; path: string }>;
+  /** Its other pages, known by address only, as the address's words ("best sleep masks"). */
+  pageSlugs?: readonly string[];
+  /** Questions its pages already answer under a heading: a FAQ's entries, which no title names. */
+  pageQuestions?: readonly string[];
   /** Searches already found for the site. */
   pool: ReadonlyArray<PoolTerm>;
   /** Similar sites' published pages, read from their sitemaps, as slug words. */
@@ -95,6 +99,8 @@ export interface SuggestInput {
 }
 
 const PAGES_SHOWN = 40;
+const PAGE_SLUGS_SHOWN = 150;
+const PAGE_QUESTIONS_SHOWN = 40;
 const POOL_SHOWN = 80;
 const RIVAL_PAGES_SHOWN = 25;
 
@@ -113,6 +119,8 @@ export function suggestTopicsPrompt(input: SuggestInput): string {
       return `- ${p.term} (${facts})`;
     });
   const pages = input.pages.slice(0, PAGES_SHOWN).map((p) => `- ${p.title} (${p.path})`);
+  const slugs = (input.pageSlugs ?? []).slice(0, PAGE_SLUGS_SHOWN);
+  const questions = (input.pageQuestions ?? []).slice(0, PAGE_QUESTIONS_SHOWN).map((q) => `- ${q}`);
   const rivals = input.rivalPages
     .filter((r) => r.pages.length)
     .map((r) => `- ${r.rival}: ${r.pages.slice(0, RIVAL_PAGES_SHOWN).join("; ")}`);
@@ -125,7 +133,7 @@ export function suggestTopicsPrompt(input: SuggestInput): string {
     "- A search is the words a person types: 2 to 8 words, lower case, in the market's language, no site or business names.",
     "- When a search below fits, copy it exactly and set fromList to true. Add new searches for what readers ask that the list misses.",
     "- Every search must be one an article answers: a question, a how-to, a guide, an explainer, a checklist, a comparison of options or approaches (never of named businesses).",
-    "- Do not propose a search one of the site's own pages already answers.",
+    "- Do not propose a search one of the site's own pages already answers: its pages, its other pages by address, and the questions its pages answer are all listed below. A subject the site has several pages on is covered; propose what it has not written.",
     "- kind: \"question\" for a search an article answers; \"transactional\" when the person wants to buy, book, hire or download now; \"navigational\" when they want one specific site, login, portal, office or app; \"brand\" when the search names a business, product brand or person; \"offtopic\" when it is outside what the site covers. Propose question searches; use the other kinds only to label a list search you judged.",
     "- fit, 1 to 5: 5 = the site's core readers ask this and the site can answer it with authority; 4 = its readers ask it and it leads to what the site offers; 3 = adjacent; 2 = a stretch; 1 = not this site's reader.",
     "- reader: who types it, in a few words. job: what they are trying to get done. offering: what on this site helps them next. angle: the article's headline, at most 90 characters, no year unless the search has one. shape: comparison, listicle, howTo, explainer or reference. why: one sentence on why this site should write it.",
@@ -139,6 +147,8 @@ export function suggestTopicsPrompt(input: SuggestInput): string {
     `Domain: ${input.domain.replace(/^https?:\/\//, "")}`,
     "",
     pages.length ? `Pages the site already has:\n${pages.join("\n")}` : "Pages the site already has: none read.",
+    ...(slugs.length ? ["", `Its other pages, by address: ${slugs.join("; ")}`] : []),
+    ...(questions.length ? ["", `Questions its pages already answer:\n${questions.join("\n")}`] : []),
     "",
     pool.length ? `Searches already found for this site:\n${pool.join("\n")}` : "Searches already found for this site: none.",
     "",
@@ -361,13 +371,14 @@ export function bestCase(score: TopicScore): number {
 
 // --- What removes a topic ----------------------------------------------------
 
-export type HardReject = "brand" | "navigational" | "offtopic" | "needs_page";
+export type HardReject = "brand" | "navigational" | "offtopic" | "needs_page" | "covered";
 
 export const HARD_REJECT_WORDS: Record<HardReject, string> = {
   brand: "names a business",
   navigational: "looks for one site",
   offtopic: "off topic",
   needs_page: "results are product or service pages",
+  covered: "already answered on the site",
 };
 
 /** Business names a phrase must not carry: the rivals the person named and the ones found in their results. */

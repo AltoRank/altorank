@@ -71,7 +71,7 @@ const PROMPT = [
  * (lib/billing/spend-doors.ts), or an operator is viewing as the account and
  * the read would be bought on theirs. The message says which.
  */
-export type InferenceReason = "ok" | "no_model" | "unreadable" | "model_failed" | "needs_plan" | "limited";
+export type InferenceReason = "ok" | "no_model" | "unreadable" | "model_failed" | "timed_out" | "needs_plan" | "limited";
 
 export interface InferenceResult {
   profile: BusinessProfile | null;

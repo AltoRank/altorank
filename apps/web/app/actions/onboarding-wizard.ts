@@ -42,6 +42,8 @@ import { languageCodeOf } from "@/lib/keyword-research/locale";
 import { e2eStubsEnabled, stubSuggestCompetitors } from "@/lib/e2e/stubs";
 import { resolveLocale } from "@/lib/onboarding/locale";
 import { guessLocale } from "@/lib/onboarding/locale-guess";
+import { isOutOfTime, within } from "@/lib/onboarding/deadline";
+import { SITE_READ_DEADLINE_MS } from "@/lib/onboarding/time-limits";
 import { discoverSite, type SiteDiscovery } from "@/lib/onboarding/site-discovery";
 import { siteReach, type SiteReach } from "@/lib/audit/site-reach";
 import {
@@ -144,9 +146,24 @@ export async function proposeProfile(workspaceId: string, opts: { again?: boolea
     }
     await markDoorInFlight(useId, key);
     try {
-      // Checked: a conversion page the site does not have comes back empty
-      // with the reason, never as the guess (lib/onboarding/observed-facts.ts).
-      const result = await withSpendScope({ workspaceId, job: "onboarding" }, () => inferVerifiedBusinessProfile(domain));
+      // The whole read under one deadline (SITE_READ_DEADLINE_MS): the calls
+      // inside are aborted at it, and the wait ends at it whether or not
+      // they notice.
+      const result = await within(AbortSignal.timeout(SITE_READ_DEADLINE_MS), "the site read", async () => {
+        // Checked: a conversion page the site does not have comes back empty
+        // with the reason, never as the guess (lib/onboarding/observed-facts.ts).
+        const read = await withSpendScope({ workspaceId, job: "onboarding" }, () => inferVerifiedBusinessProfile(domain));
+        // The model names rivals ("trainerize"); keyword research reads domains.
+        // Resolved here, not in business-profile.ts, because the client wizard
+        // imports that file and the resolver needs node:dns. A name nothing can
+        // place is dropped, so no chip is shown that research cannot read.
+        if (read.profile?.competitors.length) {
+          const own = domain.replace(/^www\./, "").toLowerCase();
+          const { domains } = await resolveCompetitorDomains(read.profile.competitors);
+          read.profile.competitors = domains.filter((d) => d !== own);
+        }
+        return read;
+      });
       if (!result.profile) {
         // A failed read still says which language the page is in and which
         // country's domain it is on: the wizard starts from that, not
@@ -155,18 +172,18 @@ export async function proposeProfile(workspaceId: string, opts: { again?: boolea
         await keepDoorResult("wizard-site-read", workspaceId, key, useId, failed);
         return failed;
       }
-      // The model names rivals ("trainerize"); keyword research reads domains.
-      // Resolved here, not in business-profile.ts, because the client wizard
-      // imports that file and the resolver needs node:dns. A name nothing can
-      // place is dropped, so no chip is shown that research cannot read.
-      if (result.profile.competitors.length) {
-        const own = domain.replace(/^www\./, "").toLowerCase();
-        const { domains } = await resolveCompetitorDomains(result.profile.competitors);
-        result.profile.competitors = domains.filter((d) => d !== own);
-      }
       await keepDoorResult("wizard-site-read", workspaceId, key, useId, result);
       return result;
     } catch (err) {
+      if (isOutOfTime(err)) {
+        // Kept, like any failed read: a reload shows the form with its
+        // reason instead of waiting through the same read again, and "Try
+        // again" on it buys a fresh one.
+        const slow: InferenceResult = { profile: null, reason: "timed_out", source: "none", localeGuess: guessLocale({ domain }) };
+        console.warn(`[onboarding] site read for ${workspaceId} did not finish in ${SITE_READ_DEADLINE_MS / 1000}s`);
+        await keepDoorResult("wizard-site-read", workspaceId, key, useId, slow);
+        return slow;
+      }
       await clearDoorInFlight(useId);
       throw err;
     }

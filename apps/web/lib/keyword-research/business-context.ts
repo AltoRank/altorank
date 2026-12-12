@@ -79,6 +79,7 @@ const MISSING: Record<Exclude<InferenceReason, "ok">, string> = {
   no_model: "no business profile, and no model is configured to read the site for one",
   unreadable: "no business profile, and the site could not be read to build one",
   model_failed: "no business profile, and reading the site for one failed",
+  timed_out: "no business profile, and reading the site for one took too long",
   needs_plan: "no business profile, and the account cannot spend on building one",
   limited: "no business profile, and the site has been read as often as allowed for now",
 };
