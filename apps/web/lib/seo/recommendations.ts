@@ -1223,8 +1223,8 @@ export async function recommendKeywords(
     const o = found && rec.demand ? { ...found, demand: rec.demand } : found;
     rec.opportunity = o;
     if (o?.status === "qualified") {
-      const topic = { term: rec.term, organicUrls: o.organicUrls ?? null };
-      const duplicate = clusters.find((other) => sameIntent(topic, { term: other.term, organicUrls: other.opportunity?.organicUrls ?? null }, language).same);
+      const topic = { term: rec.term, organicUrls: storedSerp(o) };
+      const duplicate = clusters.find((other) => sameIntent(topic, { term: other.term, organicUrls: storedSerp(other.opportunity) }, language).same);
       if (duplicate) {
         rec.action = "skip";
         rec.skippedBy = "duplicate";
@@ -1261,8 +1261,8 @@ export async function recommendKeywords(
     for (const rec of floorable) {
       if (clusters.length + floorPicks.length >= PLAN_FLOOR) break;
       const o = (evidence.get(rec.keywordId) ?? current(rec.keywordId))!;
-      const topic = { term: rec.term, organicUrls: o.organicUrls ?? null };
-      if ([...clusters, ...floorPicks].some((other) => sameIntent(topic, { term: other.term, organicUrls: other.opportunity?.organicUrls ?? null }, language).same)) continue;
+      const topic = { term: rec.term, organicUrls: storedSerp(o) };
+      if ([...clusters, ...floorPicks].some((other) => sameIntent(topic, { term: other.term, organicUrls: storedSerp(other.opportunity) }, language).same)) continue;
       const promoted = floorVerdict(o, rec.demand);
       floorPicks.push(rec);
       rec.action = "write";

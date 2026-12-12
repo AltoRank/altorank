@@ -442,6 +442,8 @@ export interface ChosenTopic {
   difficulty: number | null;
   page: PageRead;
   organicUrls: string[];
+  /** The same results as comparable identities (lib/keyword-research/intent.ts `pageIdentities`). */
+  organicPages?: string[];
 }
 
 /** "62/100: fit 0.75, demand unmeasured, reach 0.60, page 1.00 (articles win it)". For the log and the run row. */
@@ -589,6 +591,7 @@ function briefFields(chosen: ChosenTopic, ctx: { fingerprint: string; domain: st
     conversionPath: onSite(ctx.conversionUrl, home) ? ctx.conversionUrl! : home,
     evidenceUrls: [],
     organicUrls: chosen.organicUrls,
+    ...(chosen.organicPages?.length ? { organicPages: chosen.organicPages } : {}),
     ...(chosen.score.demandMeasured ? {} : { demand: "unmeasured" as const }),
     firstLookScore: { ...chosen.score },
   };

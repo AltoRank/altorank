@@ -11,7 +11,7 @@ import { JUDGE_KINDS, LEXICON_LANGUAGES, namedIn, pathUnread, readResultsPage, r
 import { isGoogleRedirect } from "@/lib/seo/google-redirect";
 import { e2eStubsEnabled, isReservedTestDomain } from "@/lib/e2e/stubs";
 import { getLocale } from "@/lib/seo/locales";
-import { canonicalPage, describeMatch, intentMatcher, type IntentBasis, type IntentMatch } from "./intent";
+import { canonicalPage, describeMatch, intentMatcher, pageIdentities, storedSerp, type IntentBasis, type IntentMatch } from "./intent";
 import { readIntentLeaders, stageWords, type IntentLeader, type OnCalendar } from "./intent-leaders";
 import { canSpendOnSite, SpendRefusedError } from "@/lib/billing/spend-gate";
 import { currentSpendScope, isBudgetRefusal, watchRefusals, withSpendScope, withStage, type RunBudget } from "@/lib/billing/spend-scope";
@@ -77,6 +77,13 @@ export interface Opportunity {
   conversionPath?: string;
   evidenceUrls?: string[];
   organicUrls?: string[];
+  /**
+   * The same results as identities two results pages can be compared by
+   * (lib/keyword-research/intent.ts `pageIdentities`): a redirect link is
+   * unique to its request, a result's site and title are not. Read by
+   * `storedSerp` for every "is this the same search" question; never cited.
+   */
+  organicPages?: string[];
   existingUrl?: string;
   /** Cause "duplicate": the keyword row that owns this search, when the owner is one. */
   duplicateOf?: string;
@@ -723,7 +730,7 @@ export async function qualifyOpportunities(
     const ownerOf = intentMatcher(leaders, context.languageCode);
     for (const c of approved) {
       const result = out.get(c.id)!;
-      const hit = ownerOf({ term: c.term, organicUrls: result.organicUrls ?? null });
+      const hit = ownerOf({ term: c.term, organicUrls: storedSerp(result) });
       if (hit) out.set(c.id, duplicateVerdict(result, hit.leader, hit.match));
     }
   }
@@ -928,6 +935,7 @@ export async function judgeOnResults(
   const { context, verdict } = input;
   const organic = judgedResults(input.organic);
   result.organicUrls = organic.map((r) => r.url);
+  result.organicPages = pageIdentities(organic);
   const existing = existingPageIn(organic, input.sourceUrl, context.domain);
   if (existing) {
     result.status = "rejected";

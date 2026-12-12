@@ -140,7 +140,7 @@ function arrangePlan(
   // search in the ranking is planned, later phrasings of it are not.
   const writable = recommendations
     .filter((r) => r.action === "write" && r.quality === "ok" && r.keywordId)
-    .map((r) => ({ rec: r, term: r.term, organicUrls: r.opportunity?.organicUrls ?? null, stage: "candidate" as const }));
+    .map((r) => ({ rec: r, term: r.term, organicUrls: storedSerp(r.opportunity), stage: "candidate" as const }));
   const repeats = clusterByIntent(writable, opts.language ?? UNKNOWN_LANGUAGE);
   const usable = writable.filter((t) => !repeats.has(t)).map((t) => t.rec);
   const offsets = planOffsets(weekly, horizon, count, normaliseDays(opts.daysOfWeek), new Date(start).getUTCDay());
@@ -450,7 +450,7 @@ async function planFor(
 
   const ranked = recommended.filter((r) => !excluded.has(r.keywordId) && !takenIds.has(r.keywordId));
   const onCalendar = clusterByIntent(
-    [...kept, ...ranked.map((rec) => ({ rec, term: rec.term, organicUrls: rec.opportunity?.organicUrls ?? null, stage: "candidate" as const }))],
+    [...kept, ...ranked.map((rec) => ({ rec, term: rec.term, organicUrls: storedSerp(rec.opportunity), stage: "candidate" as const }))],
     language,
   );
   const sameAsCalendar = new Set([...onCalendar].filter(([, f]) => !f.leader.rec).map(([t]) => t.rec));
@@ -952,7 +952,7 @@ export async function scheduleKeywords(
   const language = intentLanguage(ws?.language);
   const ids = fits.filter((id) => {
     const evidence = qualified.get(id);
-    const topic = { term: terms.get(id) ?? "", organicUrls: evidence?.organicUrls ?? null };
+    const topic = { term: terms.get(id) ?? "", organicUrls: storedSerp(evidence) };
     const duplicate = evidence && accepted.some((other) => sameIntent(topic, other, language).same);
     if (!terms.has(id) || evidence?.status !== "qualified" || duplicate) {
       refused.push(id);

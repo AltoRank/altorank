@@ -8,7 +8,9 @@ import {
   intentLanguage,
   nearIdentical,
   sameIntent,
+  pageIdentities,
   sharedResults,
+  storedSerp,
   unfoldedNote,
   type StagedTopic,
 } from "../intent";
@@ -239,6 +241,42 @@ describe("English regression set", () => {
   it("a results page too thin to reach the bar is not compared as one", () => {
     const three = page("thin", 3);
     expect(sameIntent({ term: "crm pricing", organicUrls: three }, { term: "crm cost", organicUrls: three }, "en").basis).toBe("words");
+  });
+});
+
+describe("results Google would not open: compared by site and title, never by the redirect", () => {
+  // Every request gets its own redirect links: the same ten results, asked twice, share none.
+  const serp = (session: string, pages: Array<[string, string]>, opened: string[] = []) => [
+    ...opened.map((url) => ({ url, title: "Opened", domain: new URL(url).hostname })),
+    ...pages.map(([domain, title], i) => ({ url: `https://www.google.com/goto?url=${session}${i}&gsessionid=${session}`, title, domain })),
+  ];
+  const TEN: Array<[string, string]> = Array.from({ length: 9 }, (_, i) => [`www.site${i}.example`, `How to fix a leaking shower, guide ${i}`]);
+  const stored = (organic: Array<{ url: string; title: string; domain: string }>) => storedSerp({ organicUrls: organic.map((r) => r.url), organicPages: pageIdentities(organic) });
+
+  it("reads two askings of one results page as one search, and two different pages as two", () => {
+    const a = serp("s1", TEN, ["https://opened.example/shower-leak"]);
+    const b = serp("s2", TEN, ["https://opened.example/shower-leak"]);
+    expect(sameIntent({ term: "shower leak repair", organicUrls: stored(a) }, { term: "fix a dripping shower", organicUrls: stored(b) }, "en")).toMatchObject({ same: true, basis: "serp", shared: 10 });
+    const other = serp("s3", TEN.map(([d, t]): [string, string] => [d.replace("site", "other"), t.replace("shower", "boiler")]));
+    expect(sameIntent({ term: "shower leak repair", organicUrls: stored(a) }, { term: "boiler leak repair", organicUrls: stored(other) }, "en").same).toBe(false);
+  });
+
+  it("names a page by its site and title, keeps an opened page's own address, and leaves out a result nobody named", () => {
+    const ids = pageIdentities([
+      { url: "https://opened.example/a", title: "Opened" },
+      { url: "https://google.com/goto?url=x&gsessionid=s", title: "  Why Do Brakes Squeal? ", domain: "WWW.Vendor.Test" },
+      { url: "https://google.com/goto?url=y&gsessionid=s", title: "No site named", domain: "google.com" },
+      { url: "https://google.com/goto?url=z&gsessionid=s", title: "", domain: "vendor.test" },
+    ]);
+    expect(ids).toEqual(["https://opened.example/a", "https://vendor.test/~unread/why-do-brakes-squeal"]);
+  });
+
+  it("does not compare by redirect links at all: a verdict that kept only links falls back to the words", () => {
+    const links = (session: string) => serp(session, TEN).map((r) => r.url);
+    expect(sharedResults(links("s1"), links("s1"))).toBe(0);
+    // Ten unique redirects used to read as "ten results, none shared": two spellings of one search, kept apart on the results.
+    expect(sameIntent({ term: "shower leak repairs", organicUrls: links("s1") }, { term: "shower leak repair", organicUrls: links("s2") }, "en")).toMatchObject({ same: true, basis: "words" });
+    expect(storedSerp({ organicUrls: links("s1") })).toEqual(links("s1"));
   });
 });
 
