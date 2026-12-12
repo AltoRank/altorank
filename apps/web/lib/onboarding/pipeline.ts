@@ -49,14 +49,14 @@ import { hasDataForSEOCredentials } from "@/lib/seo/client";
 import { spendClient } from "@/lib/billing/default-spend";
 import { currentSpendScope, isBudgetRefusal, watchRefusals, withSpendScope, withStage } from "@/lib/billing/spend-scope";
 import { draftBudgetShort, draftCanBuyLookup, firstLookCeiling, firstLookResearchLeave, leavingRoom, openFirstLookBudget, type RunBudgetState } from "@/lib/billing/run-budget";
-import { FIRST_LOOK_QUALIFY_MS } from "./time-limits";
+import { FIRST_LOOK_QUALIFY_MS, LINK_POOL_MS, PAGES_PHASE_MS } from "./time-limits";
 import type { OnboardingArticle, OnboardingEvent, PhaseStatus } from "./events";
 import { countScheduled, heldTopics, fulfilPlannedEntry, readPlannedEntries, type PlannedEntry } from "./plan";
 import { planFirstLook, type FirstLookPlanResult, type FirstLookSummary } from "./first-look-plan";
 import { recordPlanFunnel } from "./funnel-event";
 import type { FirstLook } from "@/lib/keyword-research/opportunity";
 import { timed, withRunClock, type RunClock } from "./timings";
-import { withDeadline } from "./deadline";
+import { isOutOfTime, withDeadline, within } from "./deadline";
 
 /** Pages the onboarding minute reads. The nightly pass reads up to forty. */
 const ONBOARDING_CRAWL_PAGES = 20;
@@ -916,13 +916,23 @@ async function readExistingPages(supabase: SupabaseClient, workspaceId: string, 
     emit({ phase: "pages", status: "skipped", detail: "No domain to read pages from." });
   } else {
     const startedAt = Date.now();
-    const pages = await timed("pages", () => assessExistingPages(supabase, workspaceId, domain, { ranked }));
-    console.log(`[onboarding] pages: ${pages.status} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s - ${pages.detail}`);
-    emit({ phase: "pages", status: pages.status, detail: pages.detail });
+    try {
+      // The whole phase under one deadline (PAGES_PHASE_MS). The run waits
+      // for this phase before it plans, and nothing else ends a read that
+      // stops answering: the row stayed "running" on "Check your existing
+      // pages" until somebody closed it.
+      const pages = await timed("pages", () => within(AbortSignal.timeout(PAGES_PHASE_MS), "the read of your pages", () => assessExistingPages(supabase, workspaceId, domain, { ranked })));
+      console.log(`[onboarding] pages: ${pages.status} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s - ${pages.detail}`);
+      emit({ phase: "pages", status: pages.status, detail: pages.detail });
+    } catch (err) {
+      if (!isOutOfTime(err)) throw err;
+      console.warn(`[onboarding] pages: not finished in ${PAGES_PHASE_MS / 1000}s; skipped`);
+      emit({ phase: "pages", status: "skipped", detail: "Reading your pages took too long, so this run went on without them. The nightly crawl picks them up." });
+    }
   }
   if (!domain) return;
   try {
-    const pool = await timed("link_pool", () => detectLinks(supabase, workspaceId));
+    const pool = await timed("link_pool", () => within(AbortSignal.timeout(LINK_POOL_MS), "the link pool", () => detectLinks(supabase, workspaceId)));
     if (pool.added > 0) console.log(`[onboarding] link pool: ${pool.added} page(s) from the site's own sources`);
   } catch (err) {
     console.warn("[onboarding] link pool detection failed:", message(err));

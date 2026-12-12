@@ -426,8 +426,19 @@ export function shouldResumeRun(snapshot: OnboardingRunSnapshot | null, now: num
  */
 export const NOTHING_PLANNED_LINE = "Nothing on your site cleared the bar for a first article yet.";
 
-export const STALE_RUN_ERROR =
-  "This run stopped responding. Everything it finished is kept, and tonight's run picks up the rest.";
+/**
+ * What a run that went quiet is closed with. It used to end "and tonight's
+ * run picks up the rest": nothing reruns a run closed this way (only one a
+ * provider outage cut short is retried, lib/onboarding/provider-retry.ts), so
+ * the sentence promised a night that never came. The screen offers the
+ * retry, when the account still has one.
+ */
+export const STALE_RUN_ERROR = "This run stopped responding. Everything it finished is kept.";
+
+/** Whether a run's stored error is the one a quiet run is closed with, in this wording or the one before it. */
+export function isStaleRunError(error: string | null | undefined): boolean {
+  return typeof error === "string" && error.startsWith("This run stopped responding.");
+}
 
 const VERDICTS: readonly OnboardingArticle["verdict"][] = ["clean", "review", "high_risk", "unchecked"];
 
