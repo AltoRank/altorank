@@ -248,7 +248,8 @@ async function withPageAddresses<T>(endpoint: string, parsed: DataForSEOResponse
   try {
     const outcome = await unwrapSerpRedirects(parsed, { bound: callSignal });
     if (outcome.found > outcome.resolved) {
-      console.warn(`[dataforseo] ${endpoint}: ${outcome.found} results came as Google redirects; ${outcome.resolved} followed, ${outcome.byBreadcrumb} known by host only, ${outcome.unread} unread`);
+      const refused = outcome.refused ? "; Google asked for verification, so the rest were not asked" : "";
+      console.warn(`[dataforseo] ${endpoint}: ${outcome.found} results came as Google redirects; ${outcome.resolved} followed, ${outcome.byBreadcrumb} known by host only, ${outcome.unread} unread${refused}`);
     }
   } catch {
     // The response is returned as it came.

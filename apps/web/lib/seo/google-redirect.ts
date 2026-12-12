@@ -25,6 +25,18 @@
 // that leads anywhere else on Google (a consent page, a "sorry" page) ends
 // the attempt.
 //
+// Google does not always answer. Measured on 2026-12-11, over several
+// hundred responses: it answers the first one or two redirects of a results
+// page and serves a "Verifying your request" page (a 200, no Location) for
+// the rest of that page's, whether they are asked together or seconds apart.
+// The next results page gets its one or two again. So a response's redirects
+// are asked a few at a time, the results first and in rank order (the pages
+// that rank highest are the ones the readers most want), one alone, then
+// two, then four, and the first refusal ends the asking: what answered is
+// kept, and a refusal costs a request or two, not a batch. When even the
+// first is refused, Google is answering this address nothing, and nothing
+// is asked for a while (`REDIRECT_COOLDOWN_MS`).
+//
 // When a redirect does not answer (the session has lapsed, Google refuses
 // the address we ask from), the result keeps its redirect `url` and gets its
 // `domain` from the breadcrumb Google printed for it ("https://www.site.com ›
@@ -86,24 +98,42 @@ export function resultHostname(r: { url: string; domain?: string | null }): stri
 
 /** One request's bound. The redirect answers in well under a second. */
 export const REDIRECT_TIMEOUT_MS = 4_000;
-/** google.com → www.google.com → the page: two hops, and one to spare. */
+/** www.google.com → the page is one hop; two to spare for a host that redirects to itself first. */
 const MAX_HOPS = 3;
+/** Google answering with something other than the redirect: a check page (200), or a plain refusal. */
+const REFUSAL_STATUS = new Set([200, 403, 429, 503]);
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
 
 export type RedirectFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
- * The page a redirect leads to, or null when it did not say. Follows Google's
- * own hops by hand and stops at the first address that is not Google's: the
- * page itself is never requested.
+ * What one redirect said: the page it leads to, that Google would not say
+ * (`refused`: it will not say for the next one either), or nothing (null: a
+ * lapsed link, a failed request).
  */
-export async function resolveGoogleRedirect(
+export type RedirectAnswer = { page: string } | { refused: true } | null;
+
+/** "google.com" answers only with a hop to "www.google.com": ask there first. */
+function onWww(url: string): string {
+  const u = parse(url);
+  if (!u || u.hostname.toLowerCase().startsWith("www.")) return url;
+  u.hostname = `www.${u.hostname}`;
+  return u.toString();
+}
+
+/**
+ * Ask one redirect where it leads. Follows Google's own hops by hand and
+ * stops at the first address that is not Google's: the page itself is never
+ * requested.
+ */
+export async function askGoogleRedirect(
   url: string,
   options: { fetchImpl?: RedirectFetch; signal?: () => AbortSignal } = {},
-): Promise<string | null> {
+): Promise<RedirectAnswer> {
   const signal = options.signal ?? (() => AbortSignal.timeout(REDIRECT_TIMEOUT_MS));
   const ask = options.fetchImpl ?? ((u, init) => fetch(u, init));
-  let next = url;
+  if (!isGoogleRedirect(url)) return null;
+  let next = onWww(url);
   for (let hop = 0; hop < MAX_HOPS; hop++) {
     if (!isGoogleRedirect(next)) return null;
     let res: Response;
@@ -120,7 +150,7 @@ export async function resolveGoogleRedirect(
     }
     void res.body?.cancel().catch(() => {});
     const location = res.headers.get("location");
-    if (res.status < 300 || res.status >= 400 || !location) return null;
+    if (res.status < 300 || res.status >= 400 || !location) return REFUSAL_STATUS.has(res.status) ? { refused: true } : null;
     let target: URL | null;
     try {
       target = parse(new URL(location, next).toString());
@@ -128,12 +158,23 @@ export async function resolveGoogleRedirect(
       target = null;
     }
     if (!target) return null;
-    // A consent or sign-in wall is Google answering something else, not the page.
-    if (INTERSTITIAL_HOST.test(target.hostname)) return null;
-    if (!isGoogleHost(target.hostname)) return target.toString();
+    // A consent, sign-in or "sorry" page is Google answering something else,
+    // and it answers the same to whatever is asked next.
+    if (INTERSTITIAL_HOST.test(target.hostname)) return { refused: true };
+    if (!isGoogleHost(target.hostname)) return { page: target.toString() };
+    if (target.pathname.startsWith("/sorry")) return { refused: true };
     next = target.toString();
   }
   return null;
+}
+
+/** The page a redirect leads to, or null when it did not say. */
+export async function resolveGoogleRedirect(
+  url: string,
+  options: { fetchImpl?: RedirectFetch; signal?: () => AbortSignal } = {},
+): Promise<string | null> {
+  const answer = await askGoogleRedirect(url, options);
+  return answer && "page" in answer ? answer.page : null;
 }
 
 /** A result, or anything else in a response, that carries an address. */
@@ -154,11 +195,20 @@ function redirectHolders(node: unknown, out: Holder[] = [], depth = 0): Holder[]
 
 /** The most redirects one response has followed; the rest fall back to the breadcrumb. */
 export const MAX_REDIRECTS_PER_RESPONSE = 30;
-/** How many are asked at once. */
-const CONCURRENCY = 10;
+/** The most asked at once. The first is asked alone, and each round after may ask twice as many as the last. */
+const CONCURRENCY = 16;
+/** How many, from the first, must all go unanswered before Google is taken to be answering nothing. */
+const SILENT_AFTER = 7;
+
+/** The results themselves before anything else that carries an address (a cited source, a related question), each in the order it came. */
+function askingOrder(holders: Holder[]): string[] {
+  const organic = holders.filter((h) => (h as { type?: unknown }).type === "organic");
+  const others = holders.filter((h) => (h as { type?: unknown }).type !== "organic");
+  return [...new Set([...organic, ...others].map((h) => h.url))];
+}
 /** How long one response may spend on its redirects, all told. */
 export const REDIRECT_BUDGET_MS = 8_000;
-/** After a response none of whose redirects answered, how long the next ones are not asked. */
+/** After Google refused the first redirect of a response, or its first several all went unanswered, how long the next ones are not asked. */
 export const REDIRECT_COOLDOWN_MS = 10 * 60_000;
 
 let refusedUntil = 0;
@@ -176,6 +226,8 @@ export interface RedirectOutcome {
   byBreadcrumb: number;
   /** Neither: left as they came. */
   unread: number;
+  /** Google refused during this response, and the asking stopped there. */
+  refused: boolean;
 }
 
 /**
@@ -192,7 +244,7 @@ export async function unwrapSerpRedirects(
     bound?: (ms: number) => AbortSignal;
   } = {},
 ): Promise<RedirectOutcome> {
-  const outcome: RedirectOutcome = { found: 0, resolved: 0, byBreadcrumb: 0, unread: 0 };
+  const outcome: RedirectOutcome = { found: 0, resolved: 0, byBreadcrumb: 0, unread: 0, refused: false };
   let holders: Holder[];
   try {
     holders = redirectHolders((response as { tasks?: unknown } | null)?.tasks);
@@ -205,20 +257,28 @@ export async function unwrapSerpRedirects(
   const now = options.now ?? Date.now;
   const resolved = new Map<string, string | null>();
   if (now() >= refusedUntil) {
-    const urls = [...new Set(holders.map((h) => h.url))].slice(0, MAX_REDIRECTS_PER_RESPONSE);
+    const urls = askingOrder(holders).slice(0, MAX_REDIRECTS_PER_RESPONSE);
     const budget = AbortSignal.timeout(REDIRECT_BUDGET_MS);
     const bound = options.bound ?? ((ms: number) => AbortSignal.timeout(ms));
     const signal = () => AbortSignal.any([budget, bound(REDIRECT_TIMEOUT_MS)]);
-    for (let i = 0; i < urls.length && !budget.aborted; i += CONCURRENCY) {
-      const batch = urls.slice(i, i + CONCURRENCY);
-      const pages = await Promise.all(batch.map((url) => resolveGoogleRedirect(url, { fetchImpl: options.fetchImpl, signal }).catch(() => null)));
-      batch.forEach((url, j) => resolved.set(url, pages[j]));
-      // A whole first batch unanswered is Google refusing us, not ten lapsed
-      // sessions: the rest are not asked, now or for a while.
-      if (i === 0 && pages.every((page) => !page)) {
-        refusedUntil = now() + REDIRECT_COOLDOWN_MS;
-        break;
-      }
+    let asked = 0;
+    let answered = false;
+    // One, two, four...: see the note on refusals above.
+    for (let size = 1; asked < urls.length && !budget.aborted; size = Math.min(size * 2, CONCURRENCY)) {
+      const batch = urls.slice(asked, asked + size);
+      asked += batch.length;
+      const answers = await Promise.all(batch.map((url) => askGoogleRedirect(url, { fetchImpl: options.fetchImpl, signal }).catch(() => null)));
+      answers.forEach((answer, j) => {
+        const page = answer && "page" in answer ? answer.page : null;
+        resolved.set(batch[j], page);
+        if (page) answered = true;
+      });
+      outcome.refused = answers.some((answer) => answer && "refused" in answer);
+      // Nothing from the first several is Google not answering us either, not
+      // that many lapsed sessions.
+      const silent = !answered && asked >= Math.min(urls.length, SILENT_AFTER);
+      if ((outcome.refused && !answered) || silent) refusedUntil = now() + REDIRECT_COOLDOWN_MS;
+      if (outcome.refused || silent) break;
     }
   }
 
