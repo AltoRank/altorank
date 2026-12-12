@@ -1,5 +1,5 @@
 import { readAllPages } from "@/lib/supabase/read-all";
-import { readOpportunity, contextKey, duplicateVerdict, OPPORTUNITY_VERSION, type FirstLook, type Opportunity, type OpportunityCause } from "@/lib/keyword-research/opportunity";
+import { readOpportunity, contextKey, duplicateVerdict, observedArticles, OPPORTUNITY_VERSION, type FirstLook, type Opportunity, type OpportunityCause } from "@/lib/keyword-research/opportunity";
 import { rivalNamed } from "@/lib/keyword-research/results-page";
 import { clusterByIntent, intentKey, intentLanguage, intentWords, sameIntent, storedSerp, unfoldedNote, wordsCover, type IntentFollower, type IntentStage, type StagedTopic } from "@/lib/keyword-research/intent";
 import { articleStage, leadersFrom, type IntentLeader, type KeywordRow, type OnCalendar } from "@/lib/keyword-research/intent-leaders";
@@ -112,6 +112,27 @@ export interface KeywordRecommendation {
 /** One-letter tokens that are words in the product's markets: en "a"/"i", it/es/pt "e"/"o"/"y"/"a", fr "à"/"y", it "è". */
 const ONE_LETTER_WORDS = new Set(["a", "i", "e", "o", "y", "à", "è", "é", "ù"]);
 
+/** Words that set two things side by side. */
+const COMPARISON_JOINERS = new Set(["vs", "versus", "or"]);
+
+/**
+ * "flat roof vs pitched roof", "slate roof or tile roof": a comparison names
+ * its noun on both sides, and that repeat is the query, not a provider
+ * fragment. Two different sides, neither repeating a word of its own.
+ * "seo vs seo" and "seo what is seo" are still fragments. Until 2026-12-12
+ * every such comparison was "suspect", so a topic a first look had approved
+ * and named on the trial offer was never written.
+ */
+function comparesTwoThings(tokens: readonly string[]): boolean {
+  const at = tokens.findIndex((t) => COMPARISON_JOINERS.has(t));
+  if (at <= 0 || at >= tokens.length - 1) return false;
+  const left = tokens.slice(0, at);
+  const right = tokens.slice(at + 1);
+  if (right.some((t) => COMPARISON_JOINERS.has(t))) return false;
+  const distinct = (side: readonly string[]) => new Set(side).size === side.length;
+  return distinct(left) && distinct(right) && left.join(" ") !== right.join(" ");
+}
+
 export function assessKeywordQuality(
   term: string,
   allTerms: Set<string>,
@@ -167,7 +188,7 @@ export function assessKeywordQuality(
   if (tokens.length > 1 && LEADING_JUNK.has(tokens[0])) {
     return { quality: "suspect", note: `starts with "${tokens[0]}", a fragment rather than a query` };
   }
-  if (tokens.length > 1 && new Set(tokens).size < tokens.length) {
+  if (tokens.length > 1 && new Set(tokens).size < tokens.length && !comparesTwoThings(tokens)) {
     return { quality: "suspect", note: "repeats a word, a provider fragment rather than a query" };
   }
   // "worlder inc", "acme ltd", "soluzioni srl": a company name from a
@@ -416,6 +437,8 @@ export async function recommendKeywords(
     limit?: number;
     qualify?: boolean;
     qualifyBatches?: number;
+    /** No further qualification batch starts past this time, in epoch milliseconds (lib/keyword-research/queue.ts `until`). */
+    qualifyUntil?: number;
     /** Each qualification batch, as it starts and ends (lib/keyword-research/queue.ts `onProgress`). */
     onQualifyProgress?: (progress: { checking: string[]; judged: number; qualified: number }) => void;
     /**
@@ -1168,6 +1191,7 @@ export async function recommendKeywords(
         target: queueTarget(workspace?.auto_generate_weekly_limit as number | null | undefined),
         owners: leaders,
         ...(options.qualifyBatches ? { maxBatches: options.qualifyBatches } : {}),
+        ...(options.qualifyUntil !== undefined ? { until: options.qualifyUntil } : {}),
         ...(options.firstLook ? { firstLook: options.firstLook } : {}),
         ...(options.onQualifyProgress ? { onProgress: options.onQualifyProgress } : {}),
       });
@@ -1296,7 +1320,7 @@ export const PLAN_FLOOR = 3;
 export function isFloorable(o: Opportunity): boolean {
   return o.status === "rejected" && o.cause === "not_editorial" && o.floor === true &&
     [o.audience, o.buyingJob, o.offering, o.angle].every((v) => typeof v === "string" && v.trim().length > 0) &&
-    Array.isArray(o.evidenceUrls) && o.evidenceUrls.length >= 1;
+    Array.isArray(o.evidenceUrls) && observedArticles(o) >= 1;
 }
 
 /** The floor's verdict: planned, and saying why it is lower confidence. */

@@ -639,8 +639,10 @@ export async function heldTopics(
   weeklyLimit: number,
   occupied: string[],
   from: Date = new Date(),
+  /** The topics the planner would write; tests pass their own. */
+  writable: (supabase: SupabaseClient, workspaceId: string) => Promise<ReadonlySet<string> | null> = writableTopics,
 ): Promise<HeldTopics> {
-  const [{ data: rows, error }, leaders, { data: ws }] = await Promise.all([
+  const [{ data: rows, error }, leaders, { data: ws }, willWrite] = await Promise.all([
     supabase
       .from("keywords")
       .select("id, term, opportunity")
@@ -651,10 +653,16 @@ export async function heldTopics(
     // Read the way the held rows are: by the verdict as stored.
     readIntentLeaders(supabase, workspaceId, approvedWhenJudged),
     supabase.from("workspaces").select("language").eq("id", workspaceId).maybeSingle(),
+    writable(supabase, workspaceId),
   ]);
   if (error) throw new Error(`Could not read held topics: ${error.message}`);
   const language = intentLanguage((ws as { language?: string | null } | null)?.language);
-  const held = ((rows ?? []) as Array<{ id: string; term: string; opportunity: unknown }>).map((r) => ({
+  // Only what the trial will write. The first look approves a topic on its
+  // results page; the planner that fills the trial's month also asks whether
+  // the site already has a page for the search, and whether the phrase is a
+  // real query (`recommendKeywords`). A topic it would refuse was named on
+  // the offer all the same, and two of three were never written (2026-12-11).
+  const held = ((rows ?? []) as Array<{ id: string; term: string; opportunity: unknown }>).filter((r) => !willWrite || willWrite.has(r.id)).map((r) => ({
     term: r.term, organicUrls: storedSerp(r.opportunity), stage: "candidate" as const,
   }));
   const repeats = clusterByIntent([...leaders, ...held], language);
@@ -669,6 +677,24 @@ export async function heldTopics(
   }
   const n = Math.min(topics.length, PLAN_MAX_ENTRIES);
   return { count: n, dates: n ? nextOpenDates(occupied, Math.max(1, weeklyLimit), n, from) : [], topics: topics.slice(0, n) };
+}
+
+/**
+ * The keyword rows the planner would write today, by the same pass that
+ * fills the calendar, without buying a verdict (no `qualify`): it reads and
+ * scores what is saved. Null when that pass cannot be read, so the caller
+ * keeps what it had rather than naming nothing.
+ */
+async function writableTopics(supabase: SupabaseClient, workspaceId: string): Promise<ReadonlySet<string> | null> {
+  try {
+    const recs = await recommendKeywords(supabase, workspaceId, { limit: 1000 });
+    // Nothing read is not "nothing writable".
+    if (!recs.length) return null;
+    return new Set(recs.filter((r) => r.action === "write" && r.quality === "ok").map((r) => r.keywordId));
+  } catch (err) {
+    console.warn(`[plan] could not check which held topics the planner would write: ${err instanceof Error ? err.message : err}`);
+    return null;
+  }
 }
 
 /** The planner's taxonomy for the shape the results page was won by, when a qualified brief carries one. */

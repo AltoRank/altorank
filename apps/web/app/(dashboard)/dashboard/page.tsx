@@ -193,7 +193,7 @@ export default async function DashboardPage() {
   // is the only route back.
   const scopedWorkspace = scopeId
     ? (workspaces.find((w) => w.id === scopeId) as
-        | (Workspace & { onboarded_at?: string | null; onboarding_skipped_at?: string | null })
+        | (Workspace & { onboarded_at?: string | null; onboarding_skipped_at?: string | null; trial_resume_key?: string | null; trial_resumed_at?: string | null })
         | undefined)
     : undefined;
   // Oldest first: for a site that never finished setup, that is the draft
@@ -213,6 +213,7 @@ export default async function DashboardPage() {
       scopedWorkspace && !scopedWorkspace.onboarded_at && !scopedWorkspace.onboarding_skipped_at,
     ),
     reviewDraftId: oldestReview?.id ?? null,
+    trialPlanning: Boolean(scopedWorkspace?.trial_resume_key && !scopedWorkspace.trial_resumed_at),
   });
   // The waiting draft is the page's one primary action, said once at the top
   // (NextUp); the strip keeps the rest. Unfinished setup keeps its own card,

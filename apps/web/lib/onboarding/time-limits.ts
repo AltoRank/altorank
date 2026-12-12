@@ -89,6 +89,15 @@ export const FIRST_LOOK_QUALIFY_MS = 150_000;
 export const DRAFT_INVOCATION_MS = 300_000;
 
 /**
+ * How long into its invocation the scheduled writer may still start another
+ * batch of topic research (app/api/cron/generate/route.ts). A batch is up to
+ * fifteen results pages and their judge reads, a minute or two; the writer
+ * must start by 175s. One batch started inside the first minute leaves the
+ * draft its time; a second one started later did not.
+ */
+export const NIGHTLY_RESEARCH_MS = 60_000;
+
+/**
  * Kept after the draft, for the route to say how it ended: clear the body's
  * progress, save the run's timings, record the failure and send the retry
  * (one request), or stamp the run and send the email. Each is a write or two;

@@ -644,6 +644,16 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
       const failedAt = new Date((invoice.created ?? event.created) * 1000);
       await markPaymentFailed(supabase, account, failedAt);
       await emailPaymentFailed(supabase, account, failedAt, invoice);
+      // Said where an operator looks, with the account on it: a card that
+      // failed, on a trial's first charge above all, is a person worth
+      // writing to, and until 2026-12-12 it left no event at all.
+      await recordEvent({
+        level: "warn",
+        source: "billing.payment_failed",
+        message: account.plan_status === "trialing" ? "The first charge after a trial failed." : "A payment failed.",
+        accountId: account.id,
+        context: { eventId: event.id, planStatus: account.plan_status ?? null },
+      }, supabase);
       break;
     }
 

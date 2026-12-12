@@ -10,7 +10,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  * the customer that their queue is exhausted.
  */
 
-const { generateArticle, announceNothingWritten, nothingWrittenReason, recommend, spendRows } = vi.hoisted(() => ({
+const { generateArticle, announceNothingWritten, nothingWrittenReason, recommend, spendRows, quota, events } = vi.hoisted(() => ({
+  quota: { value: { limit: null, remaining: null } as Record<string, unknown> },
+  events: [] as Array<Record<string, unknown>>,
   generateArticle: vi.fn(),
   announceNothingWritten: vi.fn(async (...args: unknown[]) => String(args.length && "")),
   nothingWrittenReason: vi.fn((...args: unknown[]): string | null => (args.length ? null : null)),
@@ -50,7 +52,8 @@ vi.mock("@/lib/onboarding/plan", () => ({
   fulfilPlannedEntry: async () => undefined,
   closeCoveredEntries: async () => 0,
 }));
-vi.mock("@/lib/billing/quota", () => ({ getQuota: async () => ({ limit: null, remaining: null }), quotaExceededMessage: () => "quota" }));
+vi.mock("@/lib/billing/quota", () => ({ getQuota: async () => quota.value, quotaExceededMessage: () => "quota" }));
+vi.mock("@/lib/observability/record", () => ({ recordEvent: async (e: Record<string, unknown>) => { events.push(e); return true; } }));
 vi.mock("@/lib/billing/spend-gate", () => ({
   canSpend: async () => ({ allowed: true, reason: "plan", quota: { limit: null, remaining: null }, message: null }),
 }));
@@ -99,6 +102,8 @@ beforeEach(() => {
   recommend.mockReset();
   nothingWrittenReason.mockReset().mockReturnValue(null);
   spendRows.length = 0;
+  quota.value = { limit: null, remaining: null };
+  events.length = 0;
 });
 
 describe("cron/generate — what the verdicts add up to", () => {
@@ -119,6 +124,29 @@ describe("cron/generate — what the verdicts add up to", () => {
     expect(await detailOf()).toBe("no keyword qualifies: all are covered, already ranking, or flagged as provider noise");
   });
 
+  it("warns an operator, with the account on it, when a trial or paying site gets nothing; never for a site with no plan", async () => {
+    recommend.mockResolvedValue([rec("seo services", verdict("pending", "judge_incomplete"))]);
+    const told = () => events.filter((e) => e.source === "cron.generate" && e.accountId);
+    await GET(req());
+    expect(told()).toEqual([]);
+
+    quota.value = { limit: 100, remaining: 99, reason: "plan", trial: { endsAt: "2026-12-18T00:00:00Z" } };
+    await GET(req());
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ level: "warn", accountId: "ag-1", workspaceId: "ws-1", context: { customer: "trial", status: "skipped" } });
+    expect(String(told()[0].message)).toMatch(/^Nothing was written for a site on a trial: topic qualification pending/);
+
+    // A draft that fails is the same news.
+    events.length = 0;
+    quota.value = { limit: 100, remaining: 99, reason: "plan" };
+    recommend.mockResolvedValue([{ ...rec("seo services", verdict("qualified", "")), action: "write" }]);
+    generateArticle.mockRejectedValue(new Error("Out of time: research did not finish in the time the draft had left"));
+    await GET(req());
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ context: { customer: "plan", status: "error" } });
+    expect(String(told()[0].message)).toContain("Out of time");
+  });
+
   it("asks for the recommendations with qualification on, inside a spend scope for the workspace", async () => {
     let inside: ReturnType<typeof currentSpendScope>;
     recommend.mockImplementation(async () => {
@@ -129,7 +157,10 @@ describe("cron/generate — what the verdicts add up to", () => {
     });
     await GET(req());
     await new Promise((r) => setTimeout(r, 0));
-    expect(recommend).toHaveBeenCalledWith(expect.anything(), "ws-1", { limit: 1000, qualify: true });
+    // With a time past which research starts no further batch: the draft's time is its own.
+    expect(recommend).toHaveBeenCalledWith(expect.anything(), "ws-1", { limit: 1000, qualify: true, qualifyUntil: expect.any(Number) });
+    const { qualifyUntil } = recommend.mock.calls[0][2] as { qualifyUntil: number };
+    expect(qualifyUntil - Date.now()).toBeLessThanOrEqual(60_000);
     expect(inside?.workspaceId).toBe("ws-1");
     expect(spendRows).toEqual([expect.objectContaining({ provider: "dataforseo", workspace_id: "ws-1", operation: "/dataforseo_labs/google/x/live", cost_usd: 0.0123 })]);
     // And nothing outside the run sees it.

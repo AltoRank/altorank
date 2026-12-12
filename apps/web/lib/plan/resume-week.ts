@@ -172,6 +172,26 @@ function emptyOutcome(workspaceId: string): WeekOutcome {
   return { workspaceId, week: null, started: [], waiting: 0, inFlight: 0, detail: "", settled: Promise.resolve() };
 }
 
+/**
+ * The fewest articles a trial's first week should hold, from today on: one a
+ * day, or the site's own pace when that is lower. Below it the trial is thin
+ * (`thinWeek`), and an operator is told while the week can still be filled.
+ */
+export const TRIAL_WEEK_FLOOR = 7;
+
+/**
+ * How short of that floor the trial's first seven days are: null when the
+ * week holds it, otherwise what it holds and what it should. Pure.
+ *
+ * A trial that paid and was told "the rest of this week goes to the writer"
+ * was topped up with one to three entries, all in its first three days, and
+ * logged as a success (2026-12-11): any number counted.
+ */
+export function thinWeek(entriesAhead: number, weeklyPace: number): { holds: number; wants: number } | null {
+  const wants = Math.max(1, Math.min(TRIAL_WEEK_FLOOR, Math.floor(weeklyPace)));
+  return entriesAhead < wants ? { holds: entriesAhead, wants } : null;
+}
+
 /** The scheduled writer's own opt-in and pause, asked the same way here. */
 function notWriting(site: ResumeSite): string | null {
   if (!site.auto_generate) return "automatic drafting is off for this site";
@@ -539,6 +559,22 @@ async function resumeSite(
     .eq("id", row.id)
     .eq("trial_resume_key", opts.key);
 
+  // What the trial's first seven days hold now, written or still to write:
+  // the number the person was sold, and the one nobody was counting.
+  let thin: ReturnType<typeof thinWeek> = null;
+  if (opts.draftWeek) {
+    const from = isoDate(opts.now.getTime());
+    const until = isoDate(opts.now.getTime() + 6 * DAY_MS);
+    const { count, error: countError } = await supabase
+      .from("calendar_entries")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", row.id)
+      .in("status", ["queue", "scheduled"])
+      .gte("scheduled_date", from)
+      .lte("scheduled_date", until);
+    if (!countError) thin = thinWeek(count ?? 0, row.auto_generate_weekly_limit ?? FREE_TIER_PACE);
+  }
+
   const report: SiteResume = { workspaceId: row.id, topUp };
   if (week) {
     const { settled: _settled, ...rest } = week;
@@ -549,11 +585,12 @@ async function resumeSite(
 
   // The outcome, written where an operator looks, from the one place that
   // knows it. The webhook that asked for this has long since answered.
-  const failed = typeof topUp === "string" || weekError !== null || Boolean(week?.refused) || Boolean(finishError);
+  const failed = typeof topUp === "string" || weekError !== null || Boolean(week?.refused) || Boolean(finishError) || thin !== null;
   const parts = [
     typeof topUp === "number" ? `month topped up with ${topUp} ${topUp === 1 ? "entry" : "entries"}` : `month top-up ${topUp}`,
     opts.draftWeek ? (weekError ? `week not started: ${weekError}` : `week: ${week?.detail ?? "not started"}`) : "no trial, so the week keeps the scheduled pace",
   ];
+  if (thin) parts.push(`thin trial week: ${thin.holds} of the ${thin.wants} articles its first seven days should hold`);
   if (finishError) parts.push(`could not mark the site finished: ${finishError.message}`);
   await recordEvent(
     {
@@ -562,7 +599,7 @@ async function resumeSite(
       message: `Checkout follow-up: ${parts.join("; ")}.`,
       accountId,
       workspaceId: row.id,
-      context: { key: opts.key, draftWeek: opts.draftWeek, started: week?.started.length ?? 0, waiting: week?.waiting ?? 0 },
+      context: { key: opts.key, draftWeek: opts.draftWeek, started: week?.started.length ?? 0, waiting: week?.waiting ?? 0, ...(thin ? { thinWeek: thin } : {}) },
     },
     supabase,
   );

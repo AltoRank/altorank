@@ -37,6 +37,13 @@ describe("recommendedActions", () => {
     expect(card.consequence).not.toMatch(/empty plan/i);
     expect(recommendedActions({ ...healthy, scheduledCount: 0 })[0].title).toBe("Nothing is scheduled");
   });
+  it("says a trial's week is being planned, with no Plan button, while the checkout's follow-up runs", () => {
+    const [card] = recommendedActions({ ...healthy, scheduledCount: 0, draftsWritten: 1, trialPlanning: true });
+    expect(card).toMatchObject({ id: "trial-planning", title: "Your trial's articles are being planned", href: "/content" });
+    expect(card.run).toBeUndefined();
+    // Once entries exist the card goes, whatever the flag says.
+    expect(recommendedActions({ ...healthy, trialPlanning: true })).toEqual([]);
+  });
   it("offers to plan only when the calendar is empty", () => {
     expect(recommendedActions({ ...healthy, scheduledCount: 0 }).map((a) => a.id)).toEqual(["plan-month"]);
     expect(recommendedActions({ ...healthy, scheduledCount: 1 })).toEqual([]);

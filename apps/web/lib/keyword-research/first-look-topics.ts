@@ -36,7 +36,7 @@ import { ARTICLE_SHAPES, OPPORTUNITY_VERSION, canonicalPage, validArticleAngle, 
 import type { FitProfile } from "./buyer-fit";
 import { describeBusiness } from "./buyer-model";
 import { isBrandTerm } from "./seeds";
-import { pathUnread, rivalNamed, type ResultsPageReading } from "./results-page";
+import { pathUnread, rivalNamed, unreadEvidence, type ResultsPageReading } from "./results-page";
 import { relativeDifficulty } from "@/lib/seo/difficulty";
 import { classifyIntent } from "@/lib/seo/intent";
 
@@ -422,10 +422,11 @@ export function rejectOnResults(reading: Pick<ResultsPageReading, "type" | "why"
 }
 
 /**
- * The pages an article would stand beside: the articles in the results,
- * then the discussion an article would answer. What the brief cites, and
- * what the writer's own check asks for (`readOpportunity`: two, or one at
- * lower confidence).
+ * The pages an article would stand beside that can be cited: the articles
+ * in the results, then the discussion an article would answer. The writer's
+ * own check (`readOpportunity`) asks for two observed, or one at lower
+ * confidence; a result whose address stayed behind Google's redirect is
+ * observed without being one of these (`unreadEvidence`).
  */
 export function evidenceOf(reading: Pick<ResultsPageReading, "editorialUrls" | "results">): string[] {
   const discussion = reading.results.filter((r) => r.kind === "discussion" && !pathUnread(r)).sort((a, b) => a.rank - b.rank).map((r) => r.url);
@@ -536,19 +537,27 @@ export function topicBrief(
   ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date; borrowed?: BorrowedEvidence | null; rung?: FirstLookRung },
 ): Opportunity | null {
   const own = evidenceOf(chosen.page.reading).filter((url) => chosen.organicUrls.includes(url));
-  const borrowed = own.length === 0 && ctx.borrowed ? ctx.borrowed.urls.filter((url) => canonicalPage(url)).slice(0, 3) : [];
+  // Articles that rank here and could not be opened: Google answers the first
+  // one or two links of a results page and asks the rest for verification.
+  // They are what an article would stand beside, so they count; they are no
+  // page to cite, so they are not cited. Until 2026-12-12 they counted for
+  // nothing, and a page of seven articles planned as "nothing to cite".
+  const unread = unreadEvidence(chosen.page.reading);
+  const borrowed = own.length + unread === 0 && ctx.borrowed ? ctx.borrowed.urls.filter((url) => canonicalPage(url)).slice(0, 3) : [];
   const evidence = own.length ? own : borrowed;
-  if (evidence.length === 0) return null;
+  if (evidence.length + unread === 0) return null;
   const brief = briefFields(chosen, ctx);
-  // One article to cite, a page providers' own pages win, or evidence from
+  // One article observed, a page providers' own pages win, or evidence from
   // a related search: planned, and said to be lower confidence (the
   // planning line and the card say so).
-  const lower = evidence.length < 2 || crowdedByProviders(chosen.page.reading) || borrowed.length > 0;
+  const lower = evidence.length + unread < 2 || crowdedByProviders(chosen.page.reading) || borrowed.length > 0;
+  const unopened = evidence.length === 0 ? ` ${unread === 1 ? "The article that ranks for it" : `The ${unread} articles that rank for it`} could not be opened, so none is cited.` : "";
   return {
     ...brief,
-    reason: `${brief.reason}${borrowed.length ? ` No article ranks for this exact search; the ${borrowed.length === 1 ? "article" : "articles"} cited rank${borrowed.length === 1 ? "s" : ""} for the related search "${ctx.borrowed!.from}".` : ""}`.slice(0, 400),
+    reason: `${brief.reason.slice(0, unopened ? 400 - unopened.length : 400).trim()}${unopened}${borrowed.length ? ` No article ranks for this exact search; the ${borrowed.length === 1 ? "article" : "articles"} cited rank${borrowed.length === 1 ? "s" : ""} for the related search "${ctx.borrowed!.from}".` : ""}`.slice(0, 400),
     evidenceUrls: evidence,
     organicUrls: borrowed.length ? [...chosen.organicUrls, ...borrowed.filter((url) => !chosen.organicUrls.includes(url))] : chosen.organicUrls,
+    ...(unread ? { unreadArticles: unread } : {}),
     ...(lower ? { confidence: "lower" as const } : {}),
     ...(borrowed.length ? { evidenceFrom: ctx.borrowed!.from } : {}),
     ...(ctx.rung ? { rung: ctx.rung } : {}),

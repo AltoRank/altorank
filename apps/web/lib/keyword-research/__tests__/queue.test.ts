@@ -199,6 +199,23 @@ describe("countReady", () => {
   });
 });
 
+describe("a refill bounded in time", () => {
+  const rejectAll = async (_db: unknown, _ws: unknown, asked: Array<{ id: string }>) => new Map(asked.map((c) => [c.id, verdict("rejected", "buyer_mismatch")]));
+  it("always runs its first batch, and starts no second one past `until`", async () => {
+    const pool = Array.from({ length: 40 }, (_, i) => row(`r${i}`));
+    qualify.mockImplementation(rejectAll);
+    // Already past: the scheduled writer reached this site late in its run.
+    await refillQualifiedQueue(db, "ws", pool, context, { target: 10, until: Date.now() - 1 });
+    expect(qualify).toHaveBeenCalledTimes(1);
+  });
+  it("buys its second batch while there is time", async () => {
+    const pool = Array.from({ length: 40 }, (_, i) => row(`r${i}`));
+    qualify.mockImplementation(rejectAll);
+    await refillQualifiedQueue(db, "ws", pool, context, { target: 10, until: Date.now() + 60_000 });
+    expect(qualify).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("a first look's refill and its deadline", () => {
   it("judges no further batch once the first look's qualification deadline has passed", async () => {
     const pool = Array.from({ length: 40 }, (_, i) => row(`r${i}`));

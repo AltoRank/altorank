@@ -39,7 +39,8 @@ import {
 import { observedCron } from "@/lib/observability/cron";
 import { firstLookPlannedNothing, setupFinishedElsewhere } from "@/lib/onboarding/setup-state";
 import { sweepUnfinishedResumes } from "@/lib/plan/resume-sweep";
-import { DRAFT_INVOCATION_MS, DRAFT_RECORD_MS } from "@/lib/onboarding/time-limits";
+import { DRAFT_INVOCATION_MS, DRAFT_RECORD_MS, NIGHTLY_RESEARCH_MS } from "@/lib/onboarding/time-limits";
+import { recordEvent } from "@/lib/observability/record";
 
 /**
  * Scheduled draft generation.
@@ -125,6 +126,9 @@ async function run(request: Request) {
   // from here: a draft started late fails in time to be recorded rather
   // than being killed at the platform's ceiling (lib/onboarding/time-limits.ts).
   const draftDeadline = Date.now() + DRAFT_INVOCATION_MS - DRAFT_RECORD_MS;
+  // Research may start another batch only this early in the invocation
+  // (lib/onboarding/time-limits.ts): the draft's time is not research's.
+  const researchUntil = Date.now() + NIGHTLY_RESEARCH_MS;
   if (!isAuthorizedCron(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -224,6 +228,9 @@ async function run(request: Request) {
     // The planned entry this run claimed, so a draft that fails can say so on
     // the calendar and hand the entry back rather than hold it for the lease.
     let claimedEntry: { id: string; by: string } | null = null;
+    // Set once the plan is read: a site on a trial or a paid plan that gets
+    // nothing from a run is an operator's to hear about (`nothingForCustomer`).
+    let customer: "trial" | "plan" | null = null;
 
     try {
       if (limit <= 0) {
@@ -296,6 +303,7 @@ async function run(request: Request) {
       // without a plan waits for its first free draft to be read. One
       // question, both rules (lib/billing/trial-hold.ts). The allowance is the
       // customer's to spend, not this cron's.
+      customer = quota.reason === "plan" ? (quota.trial ? "trial" : "plan") : null;
       const blocked = await draftBlocker(supabase, quota, workspaceId);
       if (blocked) {
         results.push({ workspaceId, domain, status: "skipped", detail: blocked });
@@ -346,7 +354,7 @@ async function run(request: Request) {
       // A spend scope (lib/billing/spend-scope.ts), not a process-global
       // reporter: that one billed whatever else the process ran meanwhile.
       const recommendations = await withSpendScope({ workspaceId, db: supabase }, () =>
-        recommendKeywords(supabase, workspaceId, { limit: 1000, qualify: true }),
+        recommendKeywords(supabase, workspaceId, { limit: 1000, qualify: true, qualifyUntil: researchUntil }),
       );
       // The calendar is a promise. If the plan says today is "<term>", write
       // that, and fall back to the live queue only when nothing is due.
@@ -408,21 +416,21 @@ async function run(request: Request) {
         // sentence from "queue exhausted" and does not email them.
         const verdicts = summarizeQualification(recommendations.map((r) => r.opportunity));
         const anyPending = recommendations.some((r) => r.opportunity?.status === "pending");
-        results.push(
-          await skipped(
-            supabase,
-            ws,
-            workspaceId,
-            domain,
-            !recommendations.length
-              ? "no keywords tracked for this workspace"
-              : anyPending && verdicts
-                ? `topic qualification pending: ${verdicts}`
-                : verdicts
-                  ? `no keyword qualifies: ${verdicts}`
-                  : "no keyword qualifies: all are covered, already ranking, or flagged as provider noise",
-          ),
+        const outcome = await skipped(
+          supabase,
+          ws,
+          workspaceId,
+          domain,
+          !recommendations.length
+            ? "no keywords tracked for this workspace"
+            : anyPending && verdicts
+              ? `topic qualification pending: ${verdicts}`
+              : verdicts
+                ? `no keyword qualifies: ${verdicts}`
+                : "no keyword qualifies: all are covered, already ranking, or flagged as provider noise",
         );
+        results.push(outcome);
+        await nothingForCustomer(supabase, ws, workspaceId, customer, outcome);
         continue;
       }
 
@@ -588,7 +596,9 @@ async function run(request: Request) {
         results.push({ workspaceId, domain, status: "skipped", detail });
         continue;
       }
-      results.push({ workspaceId, domain, status: "error", detail });
+      const outcome: WorkspaceOutcome = { workspaceId, domain, status: "error", detail };
+      results.push(outcome);
+      await nothingForCustomer(supabase, ws, workspaceId, customer, outcome);
     }
   }
 
@@ -659,6 +669,38 @@ async function skipped(
       )
     : undefined;
   return { workspaceId, domain, status: "skipped", detail, ...(emailed ? { emailed } : {}) };
+}
+
+/**
+ * A site on a trial or a paid plan had a turn and nothing was written: no
+ * topic to write, or the draft failed. Written to `system_events` as a
+ * warning with the account on it, so the operator's digest and the admin
+ * log name who it happened to.
+ *
+ * Until 2026-12-12 this was only a line in the run's JSON body, and a "topic
+ * qualification pending" skip is deliberately not emailed to the customer
+ * (it is ours to resolve): a trial could go a week with no article and
+ * nobody, on either side, was told. Never fatal.
+ */
+async function nothingForCustomer(
+  supabase: ReturnType<typeof createServiceClient>,
+  ws: { account_id?: unknown },
+  workspaceId: string,
+  customer: "trial" | "plan" | null,
+  outcome: WorkspaceOutcome,
+): Promise<void> {
+  if (!customer) return;
+  await recordEvent(
+    {
+      level: "warn",
+      source: "cron.generate",
+      message: `Nothing was written for a site on ${customer === "trial" ? "a trial" : "a paid plan"}: ${outcome.detail}`.slice(0, 500),
+      accountId: ws.account_id as string,
+      workspaceId,
+      context: { customer, status: outcome.status, ...(outcome.emailed ? { emailed: outcome.emailed } : {}) },
+    },
+    supabase,
+  );
 }
 
 /**
