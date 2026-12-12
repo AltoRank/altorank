@@ -94,6 +94,16 @@ describe("assessKeywordQuality — provider noise", () => {
     expect(assessKeywordQuality("seo what is seo", terms()).quality).toBe("suspect");
   });
 
+  it("keeps a comparison that names its noun on both sides", () => {
+    for (const q of ["flat roof vs pitched roof", "slate roof versus tile roof", "gas boiler or electric boiler"]) {
+      expect(assessKeywordQuality(q, terms()).quality, q).toBe("ok");
+    }
+    // Still fragments: the same thing twice, or a repeat inside one side.
+    for (const q of ["seo vs seo", "roof roof vs tile", "flat roof vs flat roof"]) {
+      expect(assessKeywordQuality(q, terms()).quality, q).toBe("suspect");
+    }
+  });
+
   it("rejects a trailing two-letter fragment", () => {
     // "seo co" is a truncation of "seo company" and reads as a typo in a title.
     expect(assessKeywordQuality("seo co", terms()).quality).toBe("suspect");

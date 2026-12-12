@@ -38,6 +38,7 @@ import {
   RESUME_LEASE_MS,
   RESUME_MAX_IN_FLIGHT,
   resumeAccount,
+  thinWeek,
   type ResumeSite,
 } from "../resume-week";
 
@@ -123,6 +124,16 @@ describe("planWeekContaining", () => {
   it("starts the week today with no entry to count from, or one in the future", () => {
     expect(planWeekContaining(null, NOW)).toEqual({ from: "2026-09-25", until: "2026-10-01" });
     expect(planWeekContaining("2026-10-04", NOW)).toEqual({ from: "2026-09-25", until: "2026-10-01" });
+  });
+});
+
+describe("thinWeek", () => {
+  it("asks for an article a day, or the site's own pace when that is lower", () => {
+    expect(thinWeek(7, 14)).toBeNull();
+    expect(thinWeek(3, 14)).toEqual({ holds: 3, wants: 7 });
+    expect(thinWeek(2, 2)).toBeNull();
+    expect(thinWeek(1, 2)).toEqual({ holds: 1, wants: 2 });
+    expect(thinWeek(0, 0)).toEqual({ holds: 0, wants: 1 });
   });
 });
 
@@ -346,6 +357,16 @@ describe("resumeAccount", () => {
     expect(second.sites[0].skipped).toBe("already resumed for this checkout");
     expect(topUp).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(6);
+  });
+
+  it("warns, with the account on it, when the trial's first seven days hold fewer articles than they should", async () => {
+    seq = 0;
+    const db = new FakeDb({ calendar_entries: [entry("2026-09-25"), entry("2026-09-26")], workspaces: [owed()] });
+    const out = await resumeAccount(db.client, "acc1", { key: "sub_1", draftWeek: true, ...deps });
+    await out.settled;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ level: "warn", source: "plan.resume", accountId: "acc1", workspaceId: "ws1", context: { thinWeek: { holds: 2, wants: 7 } } });
+    expect(String((events[0] as { message: string }).message)).toContain("thin trial week: 2 of the 7 articles its first seven days should hold");
   });
 
   it("runs again when the first run was cut off before it finished, and not while it may still be running", async () => {

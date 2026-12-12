@@ -94,6 +94,7 @@ import {
   type SuggestedTopic,
   type TopicScore,
 } from "@/lib/keyword-research/first-look-topics";
+import { pageIdentities } from "@/lib/keyword-research/intent";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
 import { fetchTermMetrics } from "@/lib/keyword-research/metrics";
 import { contextKey, existingPageIn, judgedResults, type FirstLook, type Opportunity } from "@/lib/keyword-research/opportunity";
@@ -266,6 +267,7 @@ interface Candidate {
   score: TopicScore;
   page?: PageRead;
   organicUrls?: string[];
+  organicPages?: string[];
   brief?: Opportunity;
 }
 
@@ -413,7 +415,7 @@ export async function planFirstLook(
   const named = namedBusinesses(business);
   const serpOf = opts.serp ?? ((term: string, at: typeof locale) => fetchAdvancedSerp(term, at, { rich: true }));
   const briefFor = (c: Candidate, how: { rung: FirstLookRung; borrowed?: BorrowedEvidence | null }): Opportunity | null => {
-    const chosen: ChosenTopic = { topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [] };
+    const chosen: ChosenTopic = { topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages };
     return topicBrief(chosen, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now, ...how });
   };
   const accepted: Candidate[] = [];
@@ -464,6 +466,7 @@ export async function planFirstLook(
     const why = rejectOnResults(reading, { question: asksQuestion(key, languageCode) });
     c.page = { reading, ...(existingPageIn(organic, c.row?.source_url, domain) ? { ownUrl: existingPageIn(organic, c.row?.source_url, domain) } : {}) };
     c.organicUrls = organic.map((r) => r.url);
+    c.organicPages = pageIdentities(organic);
     c.score = scoreTopic(c.topic, { volume: c.volume, difficulty: c.difficulty, authority: workspace.dr, page: c.page });
     // Not from a page one site owns or one that is about something else.
     const evidence = why === "navigational" || why === "offtopic" ? [] : evidenceOf(reading).filter((url) => c.organicUrls!.includes(url));
@@ -582,7 +585,7 @@ export async function planFirstLook(
     // list of them.
     if (!accepted.length && floorPool.length) {
       const c = floorPool[0];
-      c.brief = uncitedBrief({ topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [] }, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now });
+      c.brief = uncitedBrief({ topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages }, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now });
       c.rung = "uncited";
       accepted.push(c);
     }

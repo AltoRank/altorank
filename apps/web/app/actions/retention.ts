@@ -21,6 +21,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { notifyAccountPaused, notifyTrialExtended, notifyWinbackDiscount } from "@/lib/email/lifecycle";
 import { describeCoupon, extendedTrialEnd, WINBACK_TRIAL_DAYS, type WinbackKind, type WinbackOffer } from "@/lib/billing/winback";
 import { invoicePendingCharges } from "@/lib/billing/invoice-pending";
+import { recordEvent } from "@/lib/observability/record";
 
 // `accounts.cancels_at` is a billing column. Migration 072 guards it with a
 // trigger that raises 42501 for any signed-in user - owner included - because
@@ -209,6 +210,15 @@ export async function cancelPlan(answers: {
     .select("id")
     .single();
   if (fbError) return billingFailure(fbError, "The cancellation could not be recorded");
+  // For the operator's log as well as the feedback table: a trial that
+  // cancels is the moment to ask why, and nothing surfaced it.
+  await recordEvent({
+    level: "warn",
+    source: "billing.cancel",
+    message: `${account.plan_status === "trialing" ? "A trial" : "A plan"} was cancelled: ${v.reason}.`,
+    accountId: account.id,
+    context: { planStatus: account.plan_status ?? null, plan: account.plan ?? null },
+  });
 
   // A renewal that is failing (the Billing page shows the dunning card): the
   // plan ends now rather than at the period end. Ending it at the period end

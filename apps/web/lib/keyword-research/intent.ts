@@ -47,6 +47,7 @@
 // is wrong in every market it was not written for.
 
 import { foldMarks, resolveLocale, UNKNOWN_LANGUAGE, type Locale, type SearchWordRules } from "@/lib/i18n/locale";
+import { isGoogleHost, isGoogleRedirect } from "@/lib/seo/google-redirect";
 
 /** Results read per keyword: qualification keeps the top ten organic URLs. */
 export const SERP_TOP = 10;
@@ -73,7 +74,7 @@ export type IntentBasis = "serp" | "words";
 /** A keyword as this file needs it: the phrase, and its results page if one was bought. */
 export interface IntentTopic {
   term: string;
-  /** Top-10 organic URLs stored at qualification; absent when none was ever bought. */
+  /** The top-10 organic results stored at qualification (`storedSerp`: identities, or links); absent when none was ever bought. */
   organicUrls?: readonly string[] | null;
 }
 
@@ -234,25 +235,64 @@ export function canonicalPage(raw: string): string | null {
   } catch { return null; }
 }
 
-/** The top-10 URLs stored on a keyword's verdict, whatever that verdict's age or context. */
-export function storedSerp(opportunity: unknown): string[] | null {
-  const urls = (opportunity as { organicUrls?: unknown } | null | undefined)?.organicUrls;
-  if (!Array.isArray(urls)) return null;
-  const clean = urls.filter((u): u is string => typeof u === "string");
-  return clean.length ? clean : null;
+/**
+ * A results page as identities two pages can be compared by: a result's own
+ * address, or, for one whose address stayed behind Google's redirect, its
+ * site and title.
+ *
+ * Google answers the first one or two links of a results page and asks the
+ * rest for verification (lib/seo/google-redirect.ts), and a redirect link is
+ * made anew for every request: two searches with the same ten results share
+ * no redirect. Compared by those links no two searches could be found to
+ * share a results page, and a pair the words would have called one search
+ * was kept apart "on the results". The site and the title of a result are
+ * the same whoever asked.
+ *
+ * Stored beside the links (`Opportunity.organicPages`), never in their
+ * place: an identity is for comparing, and is no page to cite. A redirect
+ * whose site nobody named is left out.
+ */
+export function pageIdentities(organic: ReadonlyArray<{ url: string; title?: string | null; domain?: string | null }>): string[] {
+  const out: string[] = [];
+  for (const r of organic) {
+    if (!isGoogleRedirect(r.url)) { out.push(r.url); continue; }
+    const host = (r.domain ?? "").trim().toLowerCase().replace(/^www\./, "");
+    const title = (r.title ?? "").toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+    if (!host || isGoogleHost(host) || !title) continue;
+    out.push(`https://${host}/~unread/${title}`);
+  }
+  return out;
 }
+
+/**
+ * The top-10 results stored on a keyword's verdict, whatever that verdict's
+ * age or context: as identities when the verdict kept them (`pageIdentities`),
+ * otherwise its links.
+ */
+export function storedSerp(opportunity: unknown): string[] | null {
+  const o = opportunity as { organicUrls?: unknown; organicPages?: unknown } | null | undefined;
+  for (const list of [o?.organicPages, o?.organicUrls]) {
+    if (!Array.isArray(list)) continue;
+    const clean = list.filter((u): u is string => typeof u === "string");
+    if (clean.length) return clean;
+  }
+  return null;
+}
+
+/** A result as a page to compare: its canonical address, and nothing for a redirect, which is no page. */
+const comparablePage = (url: string): string | null => (isGoogleRedirect(url) ? null : canonicalPage(url));
 
 /** The canonical top-10 set, or null when it is too thin to reach the bar. */
 function comparableSerp(urls: readonly string[] | null | undefined): Set<string> | null {
   if (!urls?.length) return null;
-  const set = new Set(urls.slice(0, SERP_TOP).map(canonicalPage).filter((u): u is string => Boolean(u)));
+  const set = new Set(urls.slice(0, SERP_TOP).map(comparablePage).filter((u): u is string => Boolean(u)));
   return set.size >= SERP_SAME_INTENT_SHARED ? set : null;
 }
 
 /** How many top-10 URLs two results pages share. */
 export function sharedResults(a: readonly string[], b: readonly string[]): number {
-  const right = new Set(b.slice(0, SERP_TOP).map(canonicalPage).filter(Boolean));
-  return new Set(a.slice(0, SERP_TOP).map(canonicalPage).filter((u) => u && right.has(u))).size;
+  const right = new Set(b.slice(0, SERP_TOP).map(comparablePage).filter(Boolean));
+  return new Set(a.slice(0, SERP_TOP).map(comparablePage).filter((u) => u && right.has(u))).size;
 }
 
 // --- The comparison ----------------------------------------------------------

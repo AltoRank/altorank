@@ -256,6 +256,14 @@ export async function refillQualifiedQueue(
     /** A first look: approvals asked twice, spend bounded (see `qualifyOpportunities`). */
     firstLook?: FirstLook;
     /**
+     * Epoch milliseconds past which no further batch is started. The first
+     * batch always runs: this bounds how long a pass keeps buying, it does
+     * not stop a pass from looking at all. The scheduled writer passes it so
+     * research cannot use up the time its draft needs (a second batch once
+     * ended a night as "Out of time" with a failed article, 2026-12-11).
+     */
+    until?: number;
+    /**
      * Told before each batch which searches it checks, and after it how many
      * have been judged and qualified so far: the first look's screen names
      * the work while it happens. Never awaited, never allowed to throw.
@@ -287,6 +295,7 @@ export async function refillQualifiedQueue(
   while (ready.size < options.target && unjudged.length && batches < maxBatches) {
     // A first look past its deadline judges nothing more (`FirstLook.deadline`).
     if (options.firstLook?.deadline !== undefined && Date.now() >= options.firstLook.deadline) break;
+    if (batches > 0 && options.until !== undefined && Date.now() >= options.until) break;
     const needed = options.target - ready.size;
     const batch = unjudged.splice(0, Math.min(QUALIFICATION_LIMIT, needed * 3));
     batches++;

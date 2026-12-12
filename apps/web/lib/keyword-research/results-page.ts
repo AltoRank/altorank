@@ -129,6 +129,21 @@ const DISCUSSION_HOSTS = [
   "pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov", "sciencedirect.com", "link.springer.com",
   "semanticscholar.org", "researchgate.net", "scribd.com", "academia.edu", "jstor.org", "wiley.com", "tandfonline.com",
 ];
+/**
+ * Articles and threads on a read results page whose address stayed behind
+ * Google's redirect. Google answers the first one or two links of a results
+ * page and asks the rest for verification, so most of a page arrives this
+ * way: the site and the title are known, the page's address is not. Such a
+ * result is observed (it is what ranks) and is never cited (there is no page
+ * to cite). Only a result whose site the breadcrumb named counts, and a
+ * thread only on a host that is nothing but threads: a social network's
+ * unread result may be a provider's profile, which is no discussion of the
+ * search.
+ */
+export function unreadEvidence(reading: { results: ReadonlyArray<{ url: string; host: string; kind: ResultKind }> }): number {
+  return reading.results.filter((r) => pathUnread(r) && Boolean(r.host) &&
+    (r.kind === "editorial" || (r.kind === "discussion" && hostIs(r.host, DISCUSSION_HOSTS)))).length;
+}
 /** Social networks: a post is discussion, a profile or company page is a listing. */
 const SOCIAL_HOSTS = ["facebook.com", "instagram.com", "linkedin.com"];
 const SOCIAL_POST = /\/(groups|posts?|videos?|reels?|p|watch|pulse|feed|photos?|story|stories)\//;

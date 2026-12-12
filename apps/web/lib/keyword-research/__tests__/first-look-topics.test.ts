@@ -214,6 +214,48 @@ describe("the brief", () => {
     expect(readOpportunity(brief, fingerprint)).not.toBeNull();
   });
 
+  // Google answers the first one or two links of a results page; the rest
+  // arrive as its redirect, with the site named in the breadcrumb.
+  const behind = (n: number, domain: string | null = `www.news-${n}.example`): ResultsPageEntry => ({
+    ...article(n), url: `https://www.google.com/goto?url=token${n}&gsessionid=s1`, ...(domain ? { domain } : { domain: "google.com" }),
+  });
+
+  it("counts the articles that rank and could not be opened, and cites only the ones that were", () => {
+    const c = chosen([article(1), behind(2), behind(3), behind(4)]);
+    const brief = topicBrief(c, { fingerprint, domain: "relief.example" })!;
+    expect(brief.evidenceUrls).toEqual([article(1).url]);
+    expect(brief.unreadArticles).toBe(3);
+    // Four articles rank: not the "fewer articles rank than we ask for" label.
+    expect(brief.confidence).toBeUndefined();
+    expect(brief.reason).not.toContain("could not be opened");
+    expect(readOpportunity(brief, fingerprint)).not.toBeNull();
+  });
+
+  it("plans a page of articles none of which could be opened, citing nothing and saying so", () => {
+    const brief = topicBrief(chosen([behind(1), behind(2), behind(3)]), { fingerprint, domain: "relief.example" })!;
+    expect(brief).toMatchObject({ status: "qualified", evidenceUrls: [], unreadArticles: 3 });
+    expect(brief.confidence).toBeUndefined();
+    expect(brief.uncited).toBeUndefined();
+    expect(brief.reason).toContain("The 3 articles that rank for it could not be opened, so none is cited.");
+    expect(brief.reason.length).toBeLessThanOrEqual(400);
+    expect(readOpportunity(brief, fingerprint)).not.toBeNull();
+    // The count is held to the results the brief kept: it cannot claim more than it shows.
+    expect(readOpportunity({ ...brief, organicUrls: [] }, fingerprint)).toBeNull();
+    expect(readOpportunity({ ...brief, unreadArticles: 40, organicUrls: brief.organicUrls!.slice(0, 1) }, fingerprint)).toBeNull();
+  });
+
+  it("is lower confidence on one unopened article, and counts no result whose site nobody named", () => {
+    const one = topicBrief(chosen([behind(1), provider(2), provider(3)]), { fingerprint, domain: "relief.example" })!;
+    expect(one).toMatchObject({ confidence: "lower", evidenceUrls: [], unreadArticles: 1 });
+    expect(one.reason).toContain("The article that ranks for it could not be opened, so none is cited.");
+    expect(readOpportunity(one, fingerprint)).not.toBeNull();
+    expect(topicBrief(chosen([behind(1, null), behind(2, null), behind(3, null)]), { fingerprint, domain: "relief.example" })).toBeNull();
+    // A thread counts on a host that is only threads; a social network's unread result may be a provider's profile.
+    const thread = (n: number, domain: string): ResultsPageEntry => ({ rank: n, title: "Housing grant: has anyone applied?", url: `https://www.google.com/goto?url=thread${n}&gsessionid=s1`, description: "A thread about the housing grant.", domain });
+    expect(topicBrief(chosen([behind(1), thread(2, "www.reddit.com"), provider(3)]), { fingerprint, domain: "relief.example" })).toMatchObject({ unreadArticles: 2 });
+    expect(topicBrief(chosen([behind(1), thread(2, "www.facebook.com"), provider(3)]), { fingerprint, domain: "relief.example" })).toMatchObject({ unreadArticles: 1, confidence: "lower" });
+  });
+
   it("is lower confidence on a page providers' own pages win, however many articles it cites", () => {
     const organic = [article(1, "housing grant"), article(2, "housing grant"), ...[3, 4, 5, 6, 7, 8, 9].map(provider)];
     const c = chosen(organic);

@@ -47,6 +47,14 @@ describe("heldTopics", () => {
     expect(out.topics).toEqual(["Kitchen tiles", "Bathroom tiles"]);
     expect(out.count).toBe(2);
   });
+  it("names only the topics the planner would write, so the offer lists what the trial writes", async () => {
+    const out = await heldTopics(client(3), "ws", 3, [], new Date("2026-09-21T00:00:00Z"), async () => new Set(["h0", "h2"]));
+    expect(out.topics).toEqual(["held topic 0", "held topic 2"]);
+    expect(out.count).toBe(2);
+    expect(out.dates).toHaveLength(2);
+    // The planner's pass could not be read: what was held is named, as before.
+    expect((await heldTopics(client(3), "ws", 3, [], undefined, async () => null)).count).toBe(3);
+  });
   it("is empty when nothing is held", async () => {
     expect(await heldTopics(client(0), "ws", 3, [])).toEqual({ count: 0, dates: [], topics: [] });
   });

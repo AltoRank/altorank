@@ -29,7 +29,7 @@ export function TopicBriefs({ planned, title, only, folded = false }: { planned:
           <div><dt className="font-medium">Who it brings to your site</dt><dd className="m-0">{brief!.audience} · {brief!.buyingJob}</dd></div>
           <div><dt className="font-medium">Your offering</dt><dd className="m-0">{brief!.offering}</dd></div>
           <div><dt className="font-medium">Why it fits</dt><dd className="m-0">{brief!.reason}</dd></div>
-          <div><dt className="font-medium">Search evidence</dt><dd className="m-0">{brief!.evidenceUrls?.map((url) => <a key={url} className="mr-3 inline-block max-w-full truncate align-bottom text-accent underline" href={url} target="_blank" rel="noopener noreferrer">{new URL(url).hostname}</a>)}</dd></div>
+          <Evidence brief={brief!} linkClass="mr-3 inline-block max-w-full truncate align-bottom text-accent underline" />
         </dl>
       </Fold>
     ))}</>;
@@ -50,9 +50,30 @@ export function TopicBriefs({ planned, title, only, folded = false }: { planned:
           <div><dt className="font-medium">Your offering</dt><dd className="m-0">{brief!.offering}</dd></div>
           {!only && <div><dt className="font-medium">Search</dt><dd className="m-0">{term}</dd></div>}
           <div><dt className="font-medium">Why it fits</dt><dd className="m-0">{brief!.reason}</dd></div>
-          <div><dt className="font-medium">Search evidence</dt><dd className="m-0">{brief!.evidenceUrls?.map((url) => <a key={url} className="mr-3 inline-block text-accent underline" href={url} target="_blank" rel="noopener noreferrer">{new URL(url).hostname}</a>)}</dd></div>
+          <Evidence brief={brief!} linkClass="mr-3 inline-block text-accent underline" />
         </dl>
       </details>;
     })}</div>
   </section>;
+}
+
+/**
+ * What ranks for the search: the pages cited, by site, and a count of the
+ * articles that rank and could not be opened (Google asks most links of a
+ * results page for verification). No row at all when there is neither, so
+ * the card never shows a heading over nothing.
+ */
+function Evidence({ brief, linkClass }: { brief: NonNullable<OnboardingPlanned["brief"]>; linkClass: string }) {
+  const cited = brief.evidenceUrls ?? [];
+  const unread = brief.unreadArticles ?? 0;
+  if (!cited.length && !unread) return null;
+  return (
+    <div>
+      <dt className="font-medium">Search evidence</dt>
+      <dd className="m-0">
+        {cited.map((url) => <a key={url} className={linkClass} href={url} target="_blank" rel="noopener noreferrer">{new URL(url).hostname}</a>)}
+        {unread > 0 && <span>{cited.length ? `and ${unread} more ${unread === 1 ? "article" : "articles"} in the results` : `${unread} ${unread === 1 ? "article ranks" : "articles rank"} for this search`}</span>}
+      </dd>
+    </div>
+  );
 }

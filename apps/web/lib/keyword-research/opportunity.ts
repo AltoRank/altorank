@@ -7,11 +7,11 @@ import { askStructured, describeBusiness, extractJson, modelAvailable, type AskM
 export type { AskModel };
 import { profileUsable } from "./business-context";
 import { funnelOfStage, judgeBuyerFit, readStage, savedFitFor, SEARCH_STAGES, STAGE_KEEP, STAGE_RULES, STAGE_WORDS, type FitJudgement, type FitProfile, type FitVerdict, type Funnel, type SearchStage } from "./buyer-fit";
-import { JUDGE_KINDS, LEXICON_LANGUAGES, namedIn, pathUnread, readResultsPage, rivalNamed, type JudgeKind, type PageKind, type ResultsPageReading } from "./results-page";
+import { JUDGE_KINDS, LEXICON_LANGUAGES, namedIn, pathUnread, readResultsPage, rivalNamed, unreadEvidence, type JudgeKind, type PageKind, type ResultsPageReading } from "./results-page";
 import { isGoogleRedirect } from "@/lib/seo/google-redirect";
 import { e2eStubsEnabled, isReservedTestDomain } from "@/lib/e2e/stubs";
 import { getLocale } from "@/lib/seo/locales";
-import { canonicalPage, describeMatch, intentMatcher, type IntentBasis, type IntentMatch } from "./intent";
+import { canonicalPage, describeMatch, intentMatcher, pageIdentities, storedSerp, type IntentBasis, type IntentMatch } from "./intent";
 import { readIntentLeaders, stageWords, type IntentLeader, type OnCalendar } from "./intent-leaders";
 import { canSpendOnSite, SpendRefusedError } from "@/lib/billing/spend-gate";
 import { currentSpendScope, isBudgetRefusal, watchRefusals, withSpendScope, withStage, type RunBudget } from "@/lib/billing/spend-scope";
@@ -77,6 +77,13 @@ export interface Opportunity {
   conversionPath?: string;
   evidenceUrls?: string[];
   organicUrls?: string[];
+  /**
+   * The same results as identities two results pages can be compared by
+   * (lib/keyword-research/intent.ts `pageIdentities`): a redirect link is
+   * unique to its request, a result's site and title are not. Read by
+   * `storedSerp` for every "is this the same search" question; never cited.
+   */
+  organicPages?: string[];
   existingUrl?: string;
   /** Cause "duplicate": the keyword row that owns this search, when the owner is one. */
   duplicateOf?: string;
@@ -156,6 +163,15 @@ export interface Opportunity {
    * observed: `evidenceUrls` is empty. Set by that planner only.
    */
   uncited?: true;
+  /**
+   * Articles and threads the results page showed whose address stayed
+   * behind Google's redirect (lib/keyword-research/results-page.ts
+   * `unreadEvidence`): observed, so they count toward the articles a brief
+   * stands on, and never cited, so they are not in `evidenceUrls`. Checked
+   * against `organicUrls` when the brief is read back: never more than the
+   * redirects kept there.
+   */
+  unreadArticles?: number;
 }
 /**
  * A first look's qualification (lib/onboarding/pipeline.ts): approvals are
@@ -210,7 +226,18 @@ export function contextKey(context: OpportunityContext): string {
   const business = context.business ? { ...context.business, searchRivals: undefined } : context.business;
   return createHash("sha256").update(JSON.stringify(stable({ ...context, business }))).digest("hex").slice(0, 24);
 }
-/** How many observed articles a qualified brief must cite. */
+/**
+ * The observed articles a brief stands on: the ones it cites, and the ones
+ * whose address stayed behind Google's redirect. The second is a count a
+ * planner wrote, so it is held to what the brief's own results show.
+ */
+export function observedArticles(o: Pick<Opportunity, "evidenceUrls" | "organicUrls" | "unreadArticles">): number {
+  const cited = Array.isArray(o.evidenceUrls) ? o.evidenceUrls.length : 0;
+  const behind = Array.isArray(o.organicUrls) ? o.organicUrls.filter((url) => typeof url === "string" && isGoogleRedirect(url)).length : 0;
+  const unread = typeof o.unreadArticles === "number" && o.unreadArticles > 0 ? Math.min(Math.floor(o.unreadArticles), behind) : 0;
+  return cited + unread;
+}
+/** How many observed articles a qualified brief must stand on. */
 function minEvidence(o: Pick<Opportunity, "confidence" | "ownerConfirmed" | "uncited">): number {
   if (o.confidence !== "lower") return 2;
   if (o.uncited === true) return 0;
@@ -239,10 +266,12 @@ export function readOpportunity(raw: unknown, context: string): Opportunity | nu
     ![o.audience, o.buyingJob, o.offering, o.angle, o.reason].every((v) => typeof v === "string" && v.trim()) ||
     !["article", "mixed"].includes(o.format ?? "") ||
     // A floor pick (lower confidence) is planned on one observed article;
-    // anything the bar approved cites two. A topic its owner asked for by
-    // name, or a first look's last rung (`uncited`), needs none: nothing is
-    // cited that was not observed.
-    !Array.isArray(o.evidenceUrls) || o.evidenceUrls.length < minEvidence(o) ||
+    // anything the bar approved stands on two. An article whose address
+    // stayed behind Google's redirect is observed and not cited
+    // (`observedArticles`). A topic its owner asked for by name, or a first
+    // look's last rung (`uncited`), needs none: nothing is cited that was
+    // not observed.
+    !Array.isArray(o.evidenceUrls) || observedArticles(o) < minEvidence(o) ||
     !o.evidenceUrls.every((url) => typeof url === "string" && canonicalPage(url)) ||
     !Array.isArray(o.organicUrls) || !o.evidenceUrls.every((url) => o.organicUrls!.includes(url))
   )) return null;
@@ -701,7 +730,7 @@ export async function qualifyOpportunities(
     const ownerOf = intentMatcher(leaders, context.languageCode);
     for (const c of approved) {
       const result = out.get(c.id)!;
-      const hit = ownerOf({ term: c.term, organicUrls: result.organicUrls ?? null });
+      const hit = ownerOf({ term: c.term, organicUrls: storedSerp(result) });
       if (hit) out.set(c.id, duplicateVerdict(result, hit.leader, hit.match));
     }
   }
@@ -906,6 +935,7 @@ export async function judgeOnResults(
   const { context, verdict } = input;
   const organic = judgedResults(input.organic);
   result.organicUrls = organic.map((r) => r.url);
+  result.organicPages = pageIdentities(organic);
   const existing = existingPageIn(organic, input.sourceUrl, context.domain);
   if (existing) {
     result.status = "rejected";
@@ -992,16 +1022,28 @@ export async function judgeOnResults(
     // "<rival> alternatives" on a page of unrelated results is exactly the
     // search nobody writes about).
     const observed = evidenceOf(page);
-    if (complete && page.why === "few_articles" && !rivalNamed(input.term, named) && page.counts.editorial >= 1 && observed.length >= 1) {
+    const behind = unreadEvidence(page);
+    if (complete && page.why === "few_articles" && !rivalNamed(input.term, named) && page.counts.editorial >= 1 && observed.length + behind >= 1) {
       brief();
       result.evidenceUrls = observed;
+      if (behind) result.unreadArticles = behind;
       result.floor = true;
     }
     return result;
   }
   const evidence = evidenceOf(page);
-  if (!complete || evidence.length < 2) {
+  // What ranks and could not be opened still ranks: Google answers one or two
+  // links of a results page and asks the rest for verification. Until
+  // 2026-12-12 only an opened page counted, so a page of seven articles with
+  // one opened was left "pending" as an unusable model answer, asked again
+  // every run, and never planned.
+  const unread = unreadEvidence(page);
+  if (!complete) {
     result.reason = "The model's brief was incomplete or carried an obsolete year in the headline. It is asked again on the next run.";
+    return result;
+  }
+  if (evidence.length + unread < 2) {
+    result.reason = `Fewer than two of the results are articles or discussions about this search: too little to plan an article on. ${page.summary} It is asked again on the next run.`.slice(0, 400);
     return result;
   }
   result.status = "qualified";
@@ -1010,6 +1052,7 @@ export async function judgeOnResults(
   brief();
   result.format = page.type === "mixed" ? "mixed" : "article";
   result.evidenceUrls = evidence;
+  if (unread) result.unreadArticles = unread;
   return result;
 }
 

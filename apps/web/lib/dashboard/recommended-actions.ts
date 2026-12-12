@@ -54,10 +54,19 @@ export interface DashboardState {
    * it, and nothing in "finish setup" tells them it exists.
    */
   reviewDraftId?: string | null;
+  /**
+   * A checkout's follow-up is owed to this site and has not finished
+   * (`workspaces.trial_resume_key` set, `trial_resumed_at` not yet): the
+   * month is being topped up and the week's drafts started
+   * (lib/plan/resume-week.ts). The calendar is empty for those minutes, and
+   * the page said "Nothing is scheduled ... Plan" to somebody who had just
+   * entered a card and been emailed that their week was being written.
+   */
+  trialPlanning?: boolean;
 }
 
 export interface RecommendedAction {
-  id: "finish-setup" | "connect-cms" | "connect-gsc" | "review-drafts" | "plan-month" | "research-keywords";
+  id: "finish-setup" | "connect-cms" | "connect-gsc" | "review-drafts" | "plan-month" | "research-keywords" | "trial-planning";
   title: string;
   /** What happens if this is left undone, in one sentence. */
   consequence: string;
@@ -128,7 +137,18 @@ export function recommendedActions(state: DashboardState): RecommendedAction[] {
       href: "/connect",
     });
   }
-  if (state.scheduledCount === 0) {
+  if (state.scheduledCount === 0 && state.trialPlanning) {
+    // Not an empty plan: one being made. No "Plan" button, which would run a
+    // second planner beside the one already working.
+    out.push({
+      id: "trial-planning",
+      title: "Your trial's articles are being planned",
+      consequence:
+        "The rest of this week is being planned and written now. It takes a few minutes; the calendar fills as topics are chosen, and we email you when the drafts are ready.",
+      cta: "Open the calendar",
+      href: "/content",
+    });
+  } else if (state.scheduledCount === 0) {
     // An empty plan has two causes and they need different actions. Offering
     // "Plan" with no keywords ran the action, scheduled nothing, and reported
     // "no keyword qualifies or the plan is full" after the click: a button that

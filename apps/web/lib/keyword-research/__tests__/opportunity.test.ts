@@ -100,6 +100,22 @@ describe("topic qualification", () => {
     expect(result).toMatchObject({status:"qualified",audience:approval.audience,angle:approval.angle,format:"article",evidenceUrls:urls});
     expect(fetchSerp).toHaveBeenCalledWith(term, context, { rich: true });
   });
+  it("counts the articles Google would not open as articles that rank, and cites only the ones it did", async () => {
+    // What a results page looks like since Google began asking most of its
+    // links for verification: one real address, the rest its own redirect
+    // with the site named in the breadcrumb.
+    const behind = ["a", "b", "c"].map((token, i) => ({ url: `https://www.google.com/goto?url=${token}&gsessionid=s1`, title: "Clinic booking website cost guide", description: "A buyer guide", rank: i + 2, domain: `www.site${i}.test` }));
+    fetchSerp.mockResolvedValue({ organic: [{ url: urls[0], title: "Clinic booking website cost guide", description: "A buyer guide", rank: 1 }, ...behind], peopleAlsoAsk: [], aiOverview: null });
+    const result = await run();
+    expect(result).toMatchObject({ status: "qualified", evidenceUrls: [urls[0]], unreadArticles: 3 });
+    expect(readOpportunity(result, contextKey(context))).not.toBeNull();
+    // None opened: still a page articles hold, planned citing nothing.
+    answerWith("article");
+    fetchSerp.mockResolvedValue({ organic: behind.map((r, i) => ({ ...r, rank: i + 1 })), peopleAlsoAsk: [], aiOverview: null });
+    const none = await run();
+    expect(none).toMatchObject({ status: "qualified", evidenceUrls: [], unreadArticles: 3 });
+    expect(readOpportunity(none, contextKey(context))).not.toBeNull();
+  });
   it("cites only observed editorial results, whatever the model names", async () => {
     answerWith("article", { evidenceUrls: ["https://invented.test/a", "https://invented.test/b"] });
     const result = await run();
