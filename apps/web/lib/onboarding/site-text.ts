@@ -128,11 +128,13 @@ const PAGE_TIMEOUT_MS = 8_000;
 
 /** One page's text, and the page itself when it answered 2xx. Exported for lib/voice/examples.ts. */
 export async function pageText(url: string): Promise<{ text: string; page: ScrapedPage | null }> {
+  // One timer for the headers and the body: cleared when the headers arrived,
+  // it left a body that never finished with no limit at all, and the read of
+  // the whole site waited on it.
+  const controller = new AbortController();
+  const t = setTimeout(() => controller.abort(), PAGE_TIMEOUT_MS);
   try {
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), PAGE_TIMEOUT_MS);
     const res = await fetchSite(url, { headers: { "User-Agent": "AltoRankBot/1.0 (content analysis)" }, signal: controller.signal });
-    clearTimeout(t);
     if (!res.ok) return { text: "", page: null };
     const html = await res.text();
     const body = html.match(/<body[\s\S]*?<\/body>/i)?.[0] ?? html;
@@ -145,6 +147,8 @@ export async function pageText(url: string): Promise<{ text: string; page: Scrap
     return { text, page: { url: res.url || url, html } };
   } catch {
     return { text: "", page: null };
+  } finally {
+    clearTimeout(t);
   }
 }
 

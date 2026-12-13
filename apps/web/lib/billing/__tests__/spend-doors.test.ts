@@ -5,6 +5,8 @@ import {
   doorRefusal,
   inputKey,
   keepDoorResult,
+  onceInFlight,
+  IN_FLIGHT_SECONDS,
   readDoorCache,
   resetDoorMemory,
   takeDoor,
@@ -122,6 +124,33 @@ describe("the wizard's kept reads", () => {
     await keepDoorResult("wizard-rivals", "ws", "k", "use-1", { a: 1 }, { db: client });
     expect(update).toHaveBeenCalledWith({ cache_key: "k", result: { a: 1 } });
     expect(await readDoorCache("wizard-rivals", "ws", "k", 60, { db: client })).toEqual({ from: "db" });
+  });
+});
+
+describe("a read shared while it runs", () => {
+  it("hands a second caller the same read, and starts a fresh one once the first has run past its limit", async () => {
+    // 2026-12-11: a site read never settled, and every reload joined it for
+    // as long as the process lived.
+    let clock = 1_000_000;
+    const now = () => clock;
+    let release: (v: string) => void = () => undefined;
+    const hung = vi.fn(() => new Promise<string>((resolve) => { release = resolve; }));
+    const first = onceInFlight("wizard-site-read", "ws-hung", "k", hung, now);
+    expect(onceInFlight("wizard-site-read", "ws-hung", "k", hung, now)).toBe(first);
+    expect(hung).toHaveBeenCalledTimes(1);
+
+    clock += IN_FLIGHT_SECONDS * 1000;
+    const fresh = vi.fn(async () => "fresh");
+    const second = onceInFlight("wizard-site-read", "ws-hung", "k", fresh, now);
+    expect(second).not.toBe(first);
+    expect(await second).toBe("fresh");
+
+    // The old read settling late does not clear a newer one's place.
+    const releaseFirst = release;
+    const third = onceInFlight("wizard-site-read", "ws-hung", "k", () => new Promise<string>(() => undefined), now);
+    releaseFirst("late");
+    expect(await first).toBe("late");
+    expect(onceInFlight("wizard-site-read", "ws-hung", "k", fresh, now)).toBe(third);
   });
 });
 

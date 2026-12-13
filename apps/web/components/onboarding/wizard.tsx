@@ -48,7 +48,8 @@ import { offerStopToChange, stoppableToChange } from "@/lib/onboarding/stop-to-c
 import type { SiteDetails } from "@/lib/onboarding/output-settings";
 import type { OnboardingHeld } from "@/lib/onboarding/events";
 import { EMPTY_PROFILE, type BusinessProfile } from "@/lib/onboarding/profile-shape";
-import type { InferenceReason } from "@/lib/onboarding/business-profile";
+import type { InferenceReason, InferenceResult } from "@/lib/onboarding/business-profile";
+import { SITE_READ_CLIENT_MS } from "@/lib/onboarding/time-limits";
 import type { SiteDiscovery } from "@/lib/onboarding/site-discovery";
 import type { SiteReach } from "@/lib/audit/site-reach";
 // The forms themselves live in components/settings: every wizard screen is
@@ -365,7 +366,14 @@ export function OnboardingWizard({
     trackStep("site_read_started", { workspaceId });
     const again = readAgain.current;
     readAgain.current = false;
-    proposeProfile(workspaceId, again ? { again } : {})
+    // The server ends a read at its own deadline. This is for the request
+    // that never comes back at all: the form, with its reason, instead of a
+    // spinner with no end.
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<InferenceResult>((resolve) => {
+      giveUp = setTimeout(() => resolve({ profile: null, reason: "timed_out", source: "none" }), SITE_READ_CLIENT_MS);
+    });
+    Promise.race([proposeProfile(workspaceId, again ? { again } : {}), slow])
       .then((r) => {
         trackStep(r.profile ? "site_read_finished" : "site_read_failed", { workspaceId, ms: Date.now() - readStarted });
         if (cancelled) return;
@@ -387,9 +395,13 @@ export function OnboardingWizard({
         setReadFailure("model_failed");
         setReadFailureMessage(null);
       })
-      .finally(() => !cancelled && setReading(false));
+      .finally(() => {
+        clearTimeout(giveUp);
+        if (!cancelled) setReading(false);
+      });
     return () => {
       cancelled = true;
+      clearTimeout(giveUp);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lookUpRivals is a plain function; the read runs once per press
   }, [reading, running, workspaceId, alreadyOnboarded]);
@@ -977,7 +989,7 @@ function ReadingSite({ domain, autoStart = false }: { domain: string; autoStart?
         <h1 className="mb-2 text-[22px] font-semibold">{autoStart ? "Reading your site" : "Setting up your site"}</h1>
         <p className="mx-auto max-w-[420px] text-[13.5px] leading-[1.6] text-ink-2">
           {autoStart
-            ? "What you sell, who buys it and who you compete with, from your homepage and your blog. Your first article starts as soon as we know, with nothing to fill in."
+            ? "What you sell, who buys it and who you compete with, from your homepage and your blog. About a minute. Your first article starts as soon as we know, with nothing to fill in, so keep this tab open until it does."
             : "We read your homepage, and your blog if the homepage is thin, to fill in what we can. The next screen is a check rather than a form. About a minute."}
         </p>
       </div>
@@ -991,6 +1003,7 @@ const FAILURE_COPY: Record<InferenceReason, string> = {
   unreadable:
     "Your site did not let us read it. Some sites turn automated visitors away, or build every page with JavaScript. Try again in a minute, or fill in the two lists below.",
   model_failed: "We read your site but could not turn it into a description. Try again, or fill in the two lists below.",
+  timed_out: "Reading your site took longer than it should. Try again, or fill in the two lists below.",
   // Never rendered: `needs_plan` always carries its own sentence, because the
   // reason depends on the account (out of free drafts, paused, card declined).
   needs_plan: "",

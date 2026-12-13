@@ -51,6 +51,8 @@
 // rather than spending their one article on it blind.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readOwnPages } from "./own-pages";
+import { readIntentLeaders, type IntentLeader } from "@/lib/keyword-research/intent-leaders";
 import { PRE_TRIAL_DRAFTS, planHold, type PlanHold } from "@/lib/billing/trial-hold";
 import { isBudgetRefusal, withStage } from "@/lib/billing/spend-scope";
 import { e2eStubsEnabled, isReservedTestDomain } from "@/lib/e2e/stubs";
@@ -94,10 +96,10 @@ import {
   type SuggestedTopic,
   type TopicScore,
 } from "@/lib/keyword-research/first-look-topics";
-import { pageIdentities } from "@/lib/keyword-research/intent";
+import { intentLanguage, intentMatcher, pageIdentities } from "@/lib/keyword-research/intent";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
 import { fetchTermMetrics } from "@/lib/keyword-research/metrics";
-import { contextKey, existingPageIn, judgedResults, type FirstLook, type Opportunity } from "@/lib/keyword-research/opportunity";
+import { approvedUnder, contextKey, existingPageIn, judgedResults, type FirstLook, type Opportunity } from "@/lib/keyword-research/opportunity";
 import { readResultsPage, type PageKind, type PageType, type ResultKind } from "@/lib/keyword-research/results-page";
 import { fetchAdvancedSerp, type SerpData } from "@/lib/seo/brief-data";
 import { hasDataForSEOCredentials } from "@/lib/seo/client";
@@ -227,6 +229,10 @@ export interface FirstLookPlanOptions {
   rivalPages?: (rivals: string[]) => Promise<Array<{ rival: string; pages: string[] }>>;
   /** The trial hold's answer; the replay passes its own. */
   hold?: () => Promise<PlanHold>;
+  /** What the site already answers; tests pass their own. */
+  ownPages?: typeof readOwnPages;
+  /** Everything live, drafted or scheduled on the site; tests pass their own. */
+  owners?: () => Promise<IntentLeader[]>;
   /** The planned topics' owner questions; `false` skips them (the replay). */
   decorate?: typeof decoratePlannedKeywords | false;
   now?: Date;
@@ -301,10 +307,11 @@ export async function planFirstLook(
   const room = cap - kept.length;
   if (room <= 0) return nothing("full");
 
-  const [{ data: ws, error: wsError }, { data: keywordRows }, { data: pageRows }] = await Promise.all([
+  const [{ data: ws, error: wsError }, { data: keywordRows }, own] = await Promise.all([
     supabase.from("workspaces").select("id, domain, language, location_code, dr, business_profile").eq("id", workspaceId).maybeSingle(),
     supabase.from("keywords").select("id, term, volume, difficulty, status, plan_excluded_at, source_url, opportunity").eq("workspace_id", workspaceId).limit(1000),
-    supabase.from("site_pages").select("url, path, title, h1").eq("workspace_id", workspaceId).limit(200),
+    // Everything the site already answers: titles, addresses, FAQ headings (./own-pages.ts).
+    (opts.ownPages ?? readOwnPages)(supabase, workspaceId),
   ]);
   if (wsError || !ws) throw new Error(`Could not read this site to plan it${wsError ? `: ${wsError.message}` : ""}.`);
   const workspace = ws as WorkspaceRow;
@@ -330,9 +337,20 @@ export async function planFirstLook(
   const pool: PoolTerm[] = rows.filter(offered).map((r) => ({
     term: r.term, volume: r.volume, difficulty: r.difficulty, position: positions.get(r.id) ?? null, ...(parked(r) ? { parked: true } : {}),
   }));
-  const pages = ((pageRows ?? []) as Array<{ url: string; path: string | null; title: string | null; h1: string | null }>)
-    .map((p) => ({ title: (p.title || p.h1 || "").trim(), path: p.path ?? p.url }))
-    .filter((p) => p.title);
+  const pages = own.titled;
+  // The searches the site already owns: its pages (their keyword, title,
+  // address and question headings), and anything live, drafted or on the
+  // calendar. A proposed search that is one of them is not a candidate: the
+  // writer refuses it as a duplicate after the plan, and a first look that
+  // chose one ended with nothing written.
+  let ownerOf: ((topic: { term: string }) => unknown) | null = null;
+  try {
+    const leaders = await (opts.owners ?? (() => readIntentLeaders(supabase, workspaceId, approvedUnder(fingerprint))))();
+    ownerOf = intentMatcher([...leaders, ...own.owned], intentLanguage(workspace.language));
+  } catch (err) {
+    console.warn(`[first look] search owners could not be read: ${err instanceof Error ? err.message : err}`);
+    ownerOf = own.owned.length ? intentMatcher(own.owned, intentLanguage(workspace.language)) : null;
+  }
   const rivals = [...new Set([...(business?.competitors ?? []), ...(business?.searchRivals ?? [])].map((r) => r.trim().toLowerCase()).filter((r) => /\./.test(r)))].slice(0, RIVALS_READ);
   const rivalPages = fixture ? [] : await timed("rival_pages", () => (opts.rivalPages ?? readRivalPages)(rivals)).catch(() => []);
 
@@ -351,6 +369,8 @@ export async function planFirstLook(
       domain,
       language: business?.language || workspace.language || "English",
       pages,
+      pageSlugs: own.slugs,
+      pageQuestions: own.questions,
       pool,
       rivalPages,
     });
@@ -389,6 +409,7 @@ export async function planFirstLook(
       seen.add(topic.query);
       const why = rejectBeforeResults(topic, { domain, business });
       if (why) { reject(why); continue; }
+      if (ownerOf?.({ term: topic.query })) { reject("covered"); continue; }
       const row = byKey.get(topic.query) ?? null;
       candidates.push({ topic, order: seen.size, source, row, volume: row?.volume ?? null, difficulty: row?.difficulty ?? null, score: scoreTopic(topic, { volume: row?.volume ?? null, difficulty: row?.difficulty ?? null, authority: workspace.dr }) });
     }

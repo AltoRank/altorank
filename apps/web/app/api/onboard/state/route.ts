@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { latestRun } from "@/lib/onboarding/run-store";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { latestRun, reapStaleRuns } from "@/lib/onboarding/run-store";
 
 // ---------------------------------------------------------------------------
 // GET /api/onboard/state?workspaceId= — the latest onboarding run, for polling
@@ -37,7 +37,16 @@ export async function GET(request: NextRequest) {
   if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const now = Date.now();
-  const snapshot = await latestRun(supabase, workspaceId, now);
+  let snapshot = await latestRun(supabase, workspaceId, now);
+  // A run that went quiet is closed by the first read that finds it so, not
+  // only by a new start or the nightly pass: the screen that mounts on a
+  // stale run never asks for a start, so the row stayed `running` (and the
+  // person unanswered) until 02:00 UTC. Through the reaper, so it is settled
+  // on what it made and announced the way the nightly pass does it.
+  if (snapshot.run?.status === "running" && snapshot.stale) {
+    const { reaped } = await reapStaleRuns(createServiceClient(), now, { runId: snapshot.run.id }).catch(() => ({ reaped: 0 }));
+    if (reaped) snapshot = await latestRun(supabase, workspaceId, now);
+  }
   return NextResponse.json(
     { ...snapshot, now },
     { headers: { "Cache-Control": "no-store" } },

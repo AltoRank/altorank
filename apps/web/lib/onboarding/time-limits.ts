@@ -55,6 +55,40 @@ export const METERED_CALL_DEADLINE_MS = 300_000;
  */
 export const FIRST_LOOK_QUALIFY_MS = 150_000;
 
+/**
+ * The wizard's read of a site, end to end: its pages, the profile the model
+ * proposes from them, the checks of what it named. A read answers in ten to
+ * forty seconds. Two reads (2026-12-11) never answered: the screen showed
+ * "Reading your site" for twenty minutes, and a reload joined the same read.
+ * Past this the read ends as a failed one, and the wizard opens for the
+ * owner to fill in. Under the setup page's `maxDuration` (120s), so the
+ * answer is ours and not the platform's kill.
+ */
+export const SITE_READ_DEADLINE_MS = 90_000;
+
+/**
+ * How long the wizard's screen waits for that read before it shows the form
+ * itself: the server's deadline and the request around it. A request that
+ * never comes back (a dropped connection, a killed function) ends here.
+ */
+export const SITE_READ_CLIENT_MS = 105_000;
+
+/**
+ * A first look's read of the site's existing pages, the whole phase: the
+ * crawl has a 45s budget of its own, and nothing bounded what follows it. A
+ * run (2026-12-11) stopped inside this phase after nineteen pages and stayed
+ * "running" for good. Past this the phase is skipped, the nightly pass reads
+ * the pages, and the run goes on.
+ */
+export const PAGES_PHASE_MS = 120_000;
+
+/**
+ * Finding the site's own pages to link to (its sitemap and feeds), after the
+ * pages phase and waited for by the same run. Optional: past this the run
+ * goes on with the links it already has.
+ */
+export const LINK_POOL_MS = 45_000;
+
 // ---------------------------------------------------------------------------
 // How long one draft may take, from the start of the invocation writing it
 // ---------------------------------------------------------------------------

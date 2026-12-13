@@ -274,20 +274,32 @@ export async function keepDoorResult(
 // marked with its key and no result yet, and waits for the result instead
 // of buying its own.
 
-const inFlight = new Map<string, Promise<unknown>>();
-
-/** Run `work` once per door, site and input in this process; a second caller gets the same promise. */
-export function onceInFlight<T>(door: SpendDoor, workspaceId: string, key: string, work: () => Promise<T>): Promise<T> {
-  const k = memoryKey(door, workspaceId, key);
-  const running = inFlight.get(k) as Promise<T> | undefined;
-  if (running) return running;
-  const started = work().finally(() => inFlight.delete(k));
-  inFlight.set(k, started);
-  return started;
-}
+const inFlight = new Map<string, { at: number; work: Promise<unknown> }>();
 
 /** How long a counted press with no result yet is taken to be still running. */
 export const IN_FLIGHT_SECONDS = 120;
+
+/**
+ * Run `work` once per door, site and input in this process; a second caller
+ * gets the same promise.
+ *
+ * For IN_FLIGHT_SECONDS, the same limit the other instances wait by. A read
+ * that never settled was shared for the life of the process: every reload
+ * joined it and waited with it (2026-12-11). Past the limit the next caller
+ * starts its own.
+ */
+export function onceInFlight<T>(door: SpendDoor, workspaceId: string, key: string, work: () => Promise<T>, now: () => number = Date.now): Promise<T> {
+  const k = memoryKey(door, workspaceId, key);
+  const running = inFlight.get(k);
+  if (running && now() - running.at < IN_FLIGHT_SECONDS * 1000) return running.work as Promise<T>;
+  const entry = { at: now(), work: Promise.resolve() as Promise<unknown> };
+  entry.work = work().finally(() => {
+    // Only its own entry: a read that outlived the limit must not clear the one that replaced it.
+    if (inFlight.get(k) === entry) inFlight.delete(k);
+  });
+  inFlight.set(k, entry);
+  return entry.work as Promise<T>;
+}
 
 /** Say a counted press is running for `key`, so another instance waits for it. Never throws. */
 export async function markDoorInFlight(useId: string | null, key: string, deps: DoorDeps = {}): Promise<void> {

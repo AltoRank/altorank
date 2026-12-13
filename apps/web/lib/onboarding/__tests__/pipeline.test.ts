@@ -82,6 +82,8 @@ vi.mock("@/lib/linking/detect", () => ({ detectLinks: (...a: unknown[]) => detec
 // reaches the network is a unit test that fails on a train.
 const assess = vi.fn(async () => ({ status: "done" as const, detail: "Read 12 pages. Found 30 technical issues on 9 of them.", summary: null }));
 vi.mock("../site-assessment", () => ({ assessExistingPages: (...a: unknown[]) => assess(...(a as [])) }));
+// The pages phase's deadlines, shortened: a phase that never answers ends in milliseconds here.
+vi.mock("../time-limits", async () => ({ ...(await vi.importActual<typeof import("../time-limits")>("../time-limits")), PAGES_PHASE_MS: 40, LINK_POOL_MS: 40 }));
 
 // The funnel event's shape is tested on its own (funnel-event.test.ts); here
 // only that every run hands it over, and with what.
@@ -198,6 +200,17 @@ describe("runOnboarding", () => {
   it("still writes the draft when the sitemap cannot be read", async () => {
     detect.mockRejectedValue(new Error("Could not fetch the sitemap."));
     const events = await collect();
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(phases(events)).toContain("drafting:done");
+  });
+
+  it("goes on without the pages when reading them never ends, and says so", async () => {
+    // 2026-12-11: a run stopped inside this phase and stayed "running" for good.
+    assess.mockImplementation(() => new Promise(() => undefined));
+    detect.mockImplementation(() => new Promise(() => undefined));
+    const events = await collect();
+    expect(phases(events)).toContain("pages:skipped");
+    expect(events.find((e) => e.phase === "pages" && e.status === "skipped")).toMatchObject({ detail: expect.stringMatching(/took too long.*nightly crawl/) });
     expect(generate).toHaveBeenCalledTimes(1);
     expect(phases(events)).toContain("drafting:done");
   });

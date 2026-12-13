@@ -45,6 +45,8 @@ const freeTier = (used: number, over: Partial<Quota> = {}): Quota =>
  * A client whose job is answering the workspace pause lookup, and the count
  * of the account's setup runs (onboarding_runs) for the pre-trial bound.
  */
+import { STALE_RUN_ERROR } from "@/lib/onboarding/events";
+
 function client(
   paused: { status: string; paused_until: string | null } | null = null,
   setupRuns: number | Record<string, unknown>[] = 0,
@@ -322,6 +324,19 @@ describe("a trial-gated account spends on setup and nothing after it", () => {
     });
     // Four outages and nothing else: two excused, two counted.
     expect(await canSpend(client(null, [outage, outage, outage, outage]), "a", { action: "setup" })).toMatchObject({ allowed: false });
+  });
+
+  it("does not count one run that stopped responding and was closed with nothing made", async () => {
+    // A worker that died is ours: with one retry that failed for any other
+    // reason, it left the person no setup run and no article.
+    getQuota.mockResolvedValue(gated(0));
+    const hung = { status: "error", error: STALE_RUN_ERROR, phases: [{ phase: "pages", status: "active" }] };
+    const before = { ...hung, error: "This run stopped responding. Everything it finished is kept, and tonight's run picks up the rest." };
+    const failed = { status: "error", error: "The workspace no longer exists.", phases: [] };
+    expect(await canSpend(client(null, [hung, failed]), "a", { action: "setup" })).toMatchObject({ allowed: true });
+    expect(await canSpend(client(null, [before, failed]), "a", { action: "setup" })).toMatchObject({ allowed: true });
+    // One is excused, not every one: a site that hangs each run buys one more read.
+    expect(await canSpend(client(null, [hung, hung, failed]), "a", { action: "setup" })).toMatchObject({ allowed: false, message: TRIAL_SETUP_MESSAGE });
   });
 
   it("does not bound setup runs for an account that is not trial-gated", async () => {

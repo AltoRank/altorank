@@ -21,6 +21,7 @@ import {
 import { monthlyTarget, schedulePlan } from "@/lib/onboarding/plan";
 import { reapStaleRuns } from "@/lib/onboarding/run-store";
 import { retryProviderDownRuns } from "@/lib/onboarding/provider-retry";
+import { startLeftSetups } from "@/lib/onboarding/left-setup";
 import { recommendKeywords, pickNextKeyword } from "@/lib/seo/recommendations";
 import { topUpKeywords, type TopUpOutcome } from "@/lib/keyword-research/top-up";
 import { PAID_DEFAULT_PACE } from "@/lib/content/pace";
@@ -95,6 +96,14 @@ async function run(request: Request) {
   // balance is empty; reading that balance is also the nightly low-balance check.
   const providerRetries = await retryProviderDownRuns(supabase, startedAt.getTime()).catch((err) => {
     console.error(`[cron.analyze] provider retries: ${err instanceof Error ? err.message : err}`);
+    return [];
+  });
+
+  // And the first looks nobody started: a signup who closed the tab while
+  // the site was being read has a finished read and no run, because the
+  // screen is what starts one (lib/onboarding/left-setup.ts).
+  const leftSetups = await startLeftSetups(supabase, startedAt.getTime()).catch((err) => {
+    console.error(`[cron.analyze] left setups: ${err instanceof Error ? err.message : err}`);
     return [];
   });
 
@@ -276,6 +285,7 @@ async function run(request: Request) {
   return NextResponse.json({
     staleRunsClosed: reaped.reaped,
     providerRetriesStarted: providerRetries.filter((r) => r.runId).length,
+    leftSetupsStarted: leftSetups.filter((r) => r.runId).length,
     pending: pending?.length ?? 0,
     refused: results.filter((r) => r.status === "skipped").length,
     analysed: results.filter((r) => r.status === "analysed").length,

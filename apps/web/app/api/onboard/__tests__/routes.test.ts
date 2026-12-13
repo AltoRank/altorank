@@ -55,6 +55,7 @@ vi.mock("@/lib/auth/impersonation", () => ({ refusedWhileViewingAs: async () => 
 import { POST as start } from "../start/route";
 import { POST as run } from "../run/route";
 import { GET as state } from "../state/route";
+import { RUN_STALE_MS, STALE_RUN_ERROR } from "@/lib/onboarding/events";
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   new NextRequest(`http://localhost${path}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
@@ -236,6 +237,16 @@ describe("GET /api/onboard/state", () => {
     expect(body.article).toBeNull();
     expect(body.stale).toBe(false);
     expect(body.now).toEqual(expect.any(Number));
+  });
+
+  it("closes a run that went quiet on the read that finds it so, and answers with the closed run", async () => {
+    // 2026-12-11: a screen opened on a stale run never asks for a start, so
+    // the row stayed `running` until the nightly pass.
+    Object.assign(db.tables.onboarding_runs[0], { updated_at: new Date(Date.now() - RUN_STALE_MS - 60_000).toISOString() });
+    const body = await (await state(get("/api/onboard/state?workspaceId=ws1"))).json();
+    expect(body.run).toMatchObject({ id: "r1", status: "error", error: STALE_RUN_ERROR });
+    expect(body.stale).toBe(false);
+    expect(db.tables.onboarding_runs[0]).toMatchObject({ status: "error", finished_at: expect.any(String) });
   });
 
   it("joins the draft once the row points at it", async () => {

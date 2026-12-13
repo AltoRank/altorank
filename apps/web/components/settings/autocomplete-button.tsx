@@ -25,6 +25,7 @@ const FAILURE: Record<string, string> = {
   no_model: "No model is configured on this install, so nothing can be proposed.",
   unreadable: "Could not read enough of the site to propose anything. It may be built with JavaScript or block crawlers.",
   model_failed: "The site was read but the proposal failed. Try again in a moment.",
+  timed_out: "Reading the site took too long. Try again in a moment.",
 };
 
 /**
