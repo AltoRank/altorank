@@ -1,7 +1,7 @@
 "use client";
 
 import type { BusinessProfile } from "@/lib/onboarding/business-profile";
-import { LANGUAGE_OPTIONS, MARKET_OPTIONS, GLOBAL_MARKET } from "@/lib/onboarding/locale";
+import { LANGUAGE_OPTIONS, MARKET_OPTIONS, GLOBAL_MARKET, researchMarket } from "@/lib/onboarding/locale";
 import { Field, inputClass } from "./fields";
 
 /** The language select's id, for the wizard's "Change" link beside the language and market line. */
@@ -21,13 +21,25 @@ export function BusinessFields({
   profile: BusinessProfile;
   patch: (p: Partial<BusinessProfile>) => void;
 }) {
-  const market = MARKET_OPTIONS.find((m) => m.label === profile.country);
-  const knownLanguage = LANGUAGE_OPTIONS.find((o) => o.label.toLowerCase() === profile.language.toLowerCase());
+  // What will be saved, not what the profile says: a language or a country
+  // we have nothing for showed as selected ("Croatian") beside "Global
+  // (English)", and saving stored English and whichever country the language
+  // defaults to (2026-12-11). The selects show the stand-in and the note
+  // above them names it.
+  const research = researchMarket(profile.language, profile.country);
+  const market = MARKET_OPTIONS.find((m) => m.label === profile.country) ?? MARKET_OPTIONS.find((m) => m.label === research.country);
+  const knownLanguage =
+    LANGUAGE_OPTIONS.find((o) => o.label.toLowerCase() === profile.language.toLowerCase()) ?? LANGUAGE_OPTIONS.find((o) => o.label === research.language);
   return (
     <div className="flex flex-col gap-4">
       <Field label="Business name">
         <input className={inputClass} value={profile.name} onChange={(e) => patch({ name: e.target.value })} placeholder="Acme" />
       </Field>
+      {research.note && (
+        <p role="status" className="m-0 rounded-[8px] bg-warn-soft px-3 py-2 text-[12.5px] leading-[1.5] text-warn-ink">
+          {research.note}
+        </p>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Language">
           <select id={LANGUAGE_SELECT_ID} className={inputClass} value={knownLanguage?.label ?? profile.language} onChange={(e) => patch({ language: e.target.value })}>

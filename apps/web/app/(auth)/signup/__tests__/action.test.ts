@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { noticeQuery } from "@/lib/auth/notice";
 import type { ReactElement, ReactNode } from "react";
 
 /**
@@ -154,7 +155,7 @@ describe("an email no code can reach", () => {
   it("is asked again on the email step, the site kept, with nothing created", async () => {
     // `me@gmail` passes the browser's own check.
     const url = await submit({ ...BASE, email: "me@gmail", ...SOURCE });
-    expect(url).toBe("/signup?error=" + encodeURIComponent(EMAIL_SHAPE_MESSAGE) + "&domain=acme.com&step=email" + CARRY);
+    expect(url).toBe("/signup?" + noticeQuery(EMAIL_SHAPE_MESSAGE) + "&domain=acme.com&step=email" + CARRY);
     expect(mocks.sendSignupConfirmation).not.toHaveBeenCalled();
     expect(admin.inserts).toEqual([]);
   });
@@ -223,7 +224,7 @@ describe("every error redirect back to /signup keeps the source", () => {
   it("a domain that is not a domain", async () => {
     const url = await submit({ ...BASE, ...SOURCE, domain: "not a domain" });
     expect(url).toBe(
-      "/signup?error=" + encodeURIComponent("Enter your website as a domain, like acme.com.") + CARRY,
+      "/signup?" + noticeQuery("Enter your website as a domain, like acme.com.") + CARRY,
     );
     expect(mocks.sendSignupConfirmation).not.toHaveBeenCalled();
   });
@@ -231,7 +232,7 @@ describe("every error redirect back to /signup keeps the source", () => {
   it("a domain with no DNS", async () => {
     mocks.checkDomainReachable.mockResolvedValue({ ok: false, reason: "No such site." });
     const url = await submit({ ...BASE, ...SOURCE });
-    expect(url).toBe("/signup?error=" + encodeURIComponent("No such site.") + "&domain=acme.com" + CARRY);
+    expect(url).toBe("/signup?" + noticeQuery("No such site.") + "&domain=acme.com" + CARRY);
   });
 
   it("an address that already has an account: a sign-in code is offered, the address kept out of the URL", async () => {
@@ -255,7 +256,7 @@ describe("every error redirect back to /signup keeps the source", () => {
     admin = fakeAdmin({ accounts: { data: null, error: { message: "db down", code: "XX000" } } });
     const url = await submit({ ...BASE, ...SOURCE });
 
-    expect(url).toBe("/signup?error=" + encodeURIComponent("Could not set up your workspace: db down") + CARRY);
+    expect(url).toBe("/signup?" + noticeQuery("Could not set up your workspace: db down") + CARRY);
     expect(mocks.recordEvent).toHaveBeenCalledOnce();
     expect(mocks.recordEvent.mock.calls[0][0]).toMatchObject({
       level: "error",
@@ -272,7 +273,7 @@ describe("every error redirect back to /signup keeps the source", () => {
     const url = await submit({ ...BASE, ...SOURCE });
 
     expect(url).toBe(
-      "/signup?error=" + encodeURIComponent("Could not finish setting up your account: fk") + CARRY,
+      "/signup?" + noticeQuery("Could not finish setting up your account: fk") + CARRY,
     );
     expect(mocks.recordEvent).toHaveBeenCalledOnce();
     expect(mocks.recordEvent.mock.calls[0][0]).toMatchObject({

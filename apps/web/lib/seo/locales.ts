@@ -50,6 +50,37 @@ export const LOCALES: Record<string, LocaleEntry> = {
   ms: { label: "Malay", languageCode: "ms", locationCode: 2458, country: "Malaysia" },
   he: { label: "Hebrew", languageCode: "he", locationCode: 2376, country: "Israel" },
   uk: { label: "Ukrainian", languageCode: "uk", locationCode: 2804, country: "Ukraine" },
+  // Markets a site could name and research could not use (2026-12-11): a
+  // Colombian bakery was researched on Spain's results and a Croatian winery
+  // on the United States', while the screen said Colombia and Croatia. Every
+  // pair below is one the search-data provider lists for its keyword data.
+  // Added after the rest, so a language's plain label ("Spanish", "German")
+  // still resolves to the entry it always did.
+  hr: { label: "Croatian", languageCode: "hr", locationCode: 2191, country: "Croatia" },
+  bg: { label: "Bulgarian", languageCode: "bg", locationCode: 2100, country: "Bulgaria" },
+  sk: { label: "Slovak", languageCode: "sk", locationCode: 2703, country: "Slovakia" },
+  sl: { label: "Slovenian", languageCode: "sl", locationCode: 2705, country: "Slovenia" },
+  sr: { label: "Serbian", languageCode: "sr", locationCode: 2688, country: "Serbia" },
+  lt: { label: "Lithuanian", languageCode: "lt", locationCode: 2440, country: "Lithuania" },
+  lv: { label: "Latvian", languageCode: "lv", locationCode: 2428, country: "Latvia" },
+  et: { label: "Estonian", languageCode: "et", locationCode: 2233, country: "Estonia" },
+  "es-co": { label: "Spanish (CO)", languageCode: "es", locationCode: 2170, country: "Colombia" },
+  "es-ar": { label: "Spanish (AR)", languageCode: "es", locationCode: 2032, country: "Argentina" },
+  "es-cl": { label: "Spanish (CL)", languageCode: "es", locationCode: 2152, country: "Chile" },
+  "es-pe": { label: "Spanish (PE)", languageCode: "es", locationCode: 2604, country: "Peru" },
+  "de-ch": { label: "German (CH)", languageCode: "de", locationCode: 2756, country: "Switzerland" },
+  "fr-ch": { label: "French (CH)", languageCode: "fr", locationCode: 2756, country: "Switzerland" },
+  "de-at": { label: "German (AT)", languageCode: "de", locationCode: 2040, country: "Austria" },
+  "nl-be": { label: "Dutch (BE)", languageCode: "nl", locationCode: 2056, country: "Belgium" },
+  "fr-be": { label: "French (BE)", languageCode: "fr", locationCode: 2056, country: "Belgium" },
+  "fr-ca": { label: "French (CA)", languageCode: "fr", locationCode: 2124, country: "Canada" },
+  "en-ie": { label: "English (IE)", languageCode: "en", locationCode: 2372, country: "Ireland" },
+  "en-nz": { label: "English (NZ)", languageCode: "en", locationCode: 2554, country: "New Zealand" },
+  "en-za": { label: "English (ZA)", languageCode: "en", locationCode: 2710, country: "South Africa" },
+  "en-sg": { label: "English (SG)", languageCode: "en", locationCode: 2702, country: "Singapore" },
+  "en-ae": { label: "English (AE)", languageCode: "en", locationCode: 2784, country: "United Arab Emirates" },
+  "en-ph": { label: "English (PH)", languageCode: "en", locationCode: 2608, country: "Philippines" },
+  "en-ng": { label: "English (NG)", languageCode: "en", locationCode: 2566, country: "Nigeria" },
 };
 
 /** Get locale entry, defaulting to English/US. */

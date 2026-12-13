@@ -10,6 +10,7 @@
 //
 // Never used for anything that sends data. Never the first attempt.
 
+import { resolveHost } from "./resolve-host";
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
 
@@ -25,10 +26,16 @@ import { request as httpRequest } from "node:http";
 // private address, so a private address is refused before any request goes
 // out - here, because this is the one door every crawler already uses.
 //
-// Literal addresses and local names only. A public hostname that resolves to
-// a private address (DNS rebinding) is not caught; that needs the resolver
-// hook that `fetch()` does not offer. ALTORANK_ALLOW_PRIVATE_FETCH=1 lifts
-// the guard for a self-hosted install crawling its own LAN.
+// Two checks. The URL's own words: literal addresses and local names
+// (`assertPublicUrl`). And what the name resolves to (`assertPublicAddress`):
+// a public hostname whose DNS answers with a private address, which a
+// signup could type as its "website" and have read from inside the
+// deployment (2026-12-11). The second is asked before the request, by a
+// lookup of its own, because `fetch()` offers no hook on the one it makes; a
+// name that changes its answer between the two is not caught here (the
+// public tools' fetch, lib/public-tools/safe-fetch.ts, pins the address and
+// is). ALTORANK_ALLOW_PRIVATE_FETCH=1 lifts both for a self-hosted install
+// crawling its own LAN.
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"]);
 
@@ -107,6 +114,22 @@ export function assertPublicUrl(url: string): void {
   }
 }
 
+/**
+ * Throws when `url` names a host that resolves to a private or local
+ * address. Asked after `assertPublicUrl`, which has already refused the
+ * literal ones. A name that resolves to nothing passes: the fetch says so.
+ */
+export async function assertPublicAddress(url: string): Promise<void> {
+  if (process.env.ALTORANK_ALLOW_PRIVATE_FETCH === "1") return;
+  const host = new URL(url).hostname;
+  // A literal address was judged by its own digits.
+  if (host.startsWith("[") || ipv4Parts(host)) return;
+  const addresses = await resolveHost(host);
+  if (addresses.some((address) => isPrivateHost(address))) {
+    throw new Error(`${host} resolves to a private or local address, and only public websites are crawled`);
+  }
+}
+
 export interface LenientResponse {
   status: number;
   /** The URL the redirects ended on. */
@@ -137,10 +160,15 @@ export function fetchLenient(
 ): Promise<LenientResponse> {
   const redirects = opts.redirects ?? 5;
   const maxBytes = opts.maxBytes ?? 2_000_000;
-  return new Promise((resolve, reject) => {
-    // Every hop: the recursive call below re-enters here with the Location
-    // header, so a redirect to a private address is refused the same way.
+  // Every hop: the recursive call below re-enters here with the Location
+  // header, so a redirect to a private address, or to a name that resolves
+  // to one, is refused the same way.
+  try {
     assertPublicUrl(url);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  return assertPublicAddress(url).then(() => new Promise<LenientResponse>((resolve, reject) => {
     const u = new URL(url);
     const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(
       u,
@@ -176,7 +204,7 @@ export function fetchLenient(
     req.on("timeout", () => req.destroy(new Error("timed out")));
     req.on("error", reject);
     req.end();
-  });
+  }));
 }
 
 /**
@@ -193,12 +221,24 @@ export async function fetchSite(
   url: string,
   init: { headers?: Record<string, string>; signal?: AbortSignal; redirect?: RequestRedirect; timeoutMs?: number } = {},
 ): Promise<Response> {
-  // Before anything leaves. `fetch()` follows redirects on its own, so a
-  // public site that 302s to a private address is not caught here; the
-  // lenient path below checks every hop.
+  // Before anything leaves: the URL, then what its name resolves to.
   assertPublicUrl(url);
+  await assertPublicAddress(url);
   try {
-    return await fetch(url, { headers: init.headers, signal: init.signal, redirect: init.redirect ?? "follow" });
+    const res = await fetch(url, { headers: init.headers, signal: init.signal, redirect: init.redirect ?? "follow" });
+    // `fetch()` follows redirects on its own, so the hops in between are not
+    // seen. Where they ended is: a public site that redirects to a private
+    // address has its answer dropped here, not handed to whoever asked.
+    if (res.redirected && res.url) {
+      try {
+        assertPublicUrl(res.url);
+        await assertPublicAddress(res.url);
+      } catch (err) {
+        await res.body?.cancel().catch(() => undefined);
+        throw err;
+      }
+    }
+    return res;
   } catch (err) {
     if (!isTlsChainError(err)) throw err;
     const ua =

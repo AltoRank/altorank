@@ -12,6 +12,7 @@
 // added a site (2026-10-19). This is the domain question signup would have
 // asked, and the row it would have written, then the wizard.
 
+import { notice } from "@/lib/auth/notice";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
@@ -29,7 +30,7 @@ import { recordOnboardingStep } from "@/lib/onboarding/step-events";
 
 /** Back to the domain question with a sentence to show, the domain kept. */
 function back(error: string, domain: string): never {
-  const query = new URLSearchParams({ error, ...(domain ? { domain } : {}) });
+  const query = new URLSearchParams({ ...notice(error), ...(domain ? { domain } : {}) });
   redirect(`${FIRST_SITE_PATH}?${query}`);
 }
 

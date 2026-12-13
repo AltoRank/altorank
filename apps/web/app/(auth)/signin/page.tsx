@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { readNotice } from "@/lib/auth/notice";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { safeNextPath } from "@/lib/auth/next-path";
@@ -62,7 +63,7 @@ export default async function SignInPage(props: {
       <SignInForm
         next={next}
         initialMethod={signInMethod(searchParams?.method)}
-        error={searchParams?.error}
+        error={readNotice(searchParams) ?? undefined}
         source={signupSourceFields(source)}
         requestCode={requestSignInCode}
         signIn={signInWithPassword}

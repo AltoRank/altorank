@@ -27,7 +27,7 @@ const { generateArticle, getQuota, recommendKeywords, duePlannedKeyword, claim, 
 }));
 
 let workspaces: Record<string, unknown>[] = [];
-/** The site's latest onboarding run, as firstLookPlannedNothing reads it. */
+/** The site's latest onboarding run, as latestFirstLookStatus reads it. */
 let latestRun: { status: string } | null = null;
 function table(name: string) {
   const chain: Record<string, unknown> = {};
@@ -178,11 +178,48 @@ describe("cron/generate and a first look that planned nothing", () => {
     expect(generateArticle).not.toHaveBeenCalled();
   });
 
-  it("still writes the first article for an account before its trial whose first look did plan", async () => {
+  it("still writes the first article for an account before its trial whose first look did plan, and buys no research to do it", async () => {
+    getQuota.mockResolvedValue({ limit: 7, used: 0, remaining: 7, reason: "no-plan", plan: null, trialEligible: true });
+    latestRun = { status: "partial" };
+    duePlannedKeyword.mockResolvedValue({ entryId: "e1", term: GOOD.term });
+    const body = await (await GET(req())).json();
+    expect(body.generated).toBe(1);
+    expect(recommendKeywords).toHaveBeenCalledWith(expect.anything(), "ws-1", expect.objectContaining({ qualify: false }));
+  });
+
+  // 2026-12-11: about thirty results pages and as many model calls were
+  // bought, on each of the four daily runs, for accounts before their trial
+  // whose first look had hung or ended partway.
+  it("writes nothing from the live queue for a first look that ended before its article, when nothing it planned is due", async () => {
     getQuota.mockResolvedValue({ limit: 7, used: 0, remaining: 7, reason: "no-plan", plan: null, trialEligible: true });
     latestRun = { status: "partial" };
     const body = await (await GET(req())).json();
-    expect(body.generated).toBe(1);
+    expect(body.results[0]).toMatchObject({ status: "skipped", detail: expect.stringContaining("no research is bought before the trial") });
+    expect(body.results[0]).not.toHaveProperty("emailed");
+    expect(recommendKeywords).toHaveBeenCalledWith(expect.anything(), "ws-1", expect.objectContaining({ qualify: false }));
+    expect(generateArticle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["running", "still running"],
+    ["error", "its setup screen offers another try"],
+  ])("buys nothing for an account before its trial whose first look is %s", async (status, says) => {
+    getQuota.mockResolvedValue({ limit: 7, used: 0, remaining: 7, reason: "no-plan", plan: null, trialEligible: true });
+    latestRun = { status };
+    const body = await (await GET(req())).json();
+    expect(body.results[0]).toMatchObject({ status: "skipped", detail: expect.stringContaining(says) });
+    expect(recommendKeywords).not.toHaveBeenCalled();
+    expect(generateArticle).not.toHaveBeenCalled();
+  });
+
+  it("goes on as before for a first look that finished, and for a site that never had one", async () => {
+    getQuota.mockResolvedValue({ limit: 7, used: 0, remaining: 7, reason: "no-plan", plan: null, trialEligible: true });
+    for (const run of [{ status: "done" }, null]) {
+      latestRun = run;
+      recommendKeywords.mockClear();
+      await (await GET(req())).json();
+      expect(recommendKeywords).toHaveBeenCalledWith(expect.anything(), "ws-1", expect.objectContaining({ qualify: true }));
+    }
   });
 
   it("keeps writing for a trialing account whatever its first look said", async () => {

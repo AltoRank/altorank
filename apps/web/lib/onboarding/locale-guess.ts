@@ -76,10 +76,34 @@ const CC_TLD: Record<string, string> = {
   my: "ms",
   il: "he",
   ua: "uk",
+  // A German page on a .ch site was sent to Germany and a French one on a
+  // .be site to France (2026-12-11). `.co` is left out: it is sold as a
+  // general ending and most sites on it are not Colombian.
+  hr: "hr",
+  bg: "bg",
+  sk: "sk",
+  si: "sl",
+  rs: "sr",
+  lt: "lt",
+  lv: "lv",
+  ee: "et",
+  ar: "es-ar",
+  cl: "es-cl",
+  pe: "es-pe",
+  ch: "de-ch",
+  at: "de-at",
+  be: "nl-be",
+  ie: "en-ie",
+  nz: "en-nz",
+  za: "en-za",
+  sg: "en-sg",
+  ae: "en-ae",
+  ph: "en-ph",
+  ng: "en-ng",
 };
 
 /** BCP 47 regions to the same keys, for `lang="de-DE"` on a .com. */
-const REGION: Record<string, string> = { ...CC_TLD, gb: "en-gb", us: "en", se: "sv", dk: "da" };
+const REGION: Record<string, string> = { ...CC_TLD, gb: "en-gb", us: "en", se: "sv", dk: "da", co: "es-co" };
 
 /** The LOCALES key for a primary language subtag ("it" -> "it"), or null. */
 function languageKey(primary: string, region: string | null): string | null {

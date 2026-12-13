@@ -34,6 +34,7 @@
 
 import { promises as dns } from "node:dns";
 import { DOMAIN_PATTERN, normalizeDomain } from "./shape";
+import { isPrivateHost } from "@/lib/audit/lenient-fetch";
 
 export type DomainReachability =
   /**
@@ -118,9 +119,22 @@ export async function checkDomainReachable(input: string): Promise<DomainReachab
 
   const www = `www.${domain}`;
   let host = domain;
-  if (!(await resolves(domain))) {
+  // A public name that resolves to a private address is not a website
+  // anyone else can read, and reading it from here would be reading our own
+  // network (2026-12-11: a name that resolved to 127.0.0.1 passed signup and
+  // was fetched). Asked of each name before anything is sent to it.
+  const inside: DomainReachability = {
+    ok: false,
+    verdict: "no-dns",
+    reason: "That domain points at a private or local address, and only websites on the public internet can be set up.",
+  };
+  const bare = await resolution(domain);
+  if (bare === "inside") return inside;
+  if (bare === "none") {
     // The bare name has no address. A site served on www alone is still a site.
-    if (!(await resolves(www))) {
+    const viaWww = await resolution(www);
+    if (viaWww === "inside") return inside;
+    if (viaWww === "none") {
       return {
         ok: false,
         verdict: "no-dns",
@@ -137,7 +151,7 @@ export async function checkDomainReachable(input: string): Promise<DomainReachab
   // server, or a certificate made for www): asked once on www. A refusal is
   // an answer, and a firewall that turns us away does so on both names, so
   // that case costs no second wait.
-  if (answer === "silent" && host === domain && (await resolves(www))) {
+  if (answer === "silent" && host === domain && (await resolution(www)) === "public") {
     const viaWww = await answers(www, domain, ["GET"]);
     if (typeof viaWww === "object") {
       answer = viaWww;
@@ -157,13 +171,23 @@ export async function checkDomainReachable(input: string): Promise<DomainReachab
   };
 }
 
-async function resolves(host: string): Promise<boolean> {
+/**
+ * What `host` resolves to: nothing, an address on the public internet, or
+ * one inside a network (private, loopback, link-local). One of several
+ * answers being inside is enough. ALTORANK_ALLOW_PRIVATE_FETCH=1, a
+ * self-hosted install reading its own LAN, takes every address as public.
+ */
+async function resolution(host: string): Promise<"none" | "public" | "inside"> {
+  let found: string[];
   try {
     const records = await withTimeout(dns.lookup(host, { all: true }), DNS_TIMEOUT_MS, "DNS");
-    return records.length > 0;
+    found = records.map((r) => r.address);
   } catch {
-    return false;
+    return "none";
   }
+  if (!found.length) return "none";
+  if (process.env.ALTORANK_ALLOW_PRIVATE_FETCH !== "1" && found.some((address) => typeof address === "string" && isPrivateHost(address))) return "inside";
+  return "public";
 }
 
 /**

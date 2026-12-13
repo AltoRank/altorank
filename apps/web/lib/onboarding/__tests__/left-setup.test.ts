@@ -113,4 +113,21 @@ describe("startLeftSetups", () => {
     expect(await sweep()).toEqual([]);
     expect(db.tables.onboarding_runs).toHaveLength(0);
   });
+
+  it("starts nothing on a language or a country we have nothing for: the screen stops there too", async () => {
+    db = fakeDb({
+      workspaces: [site("bd"), site("ec")],
+      spend_door_uses: [
+        read("bd", 60, { profile: { ...PROFILE, language: "Bengali", country: "Bangladesh" }, reason: "ok", source: "homepage" }),
+        read("ec", 60, { profile: { ...PROFILE, language: "Spanish", country: "Ecuador" }, reason: "ok", source: "homepage" }),
+      ],
+    });
+    expect((await sweep()).sort((x, y) => x.workspaceId.localeCompare(y.workspaceId))).toEqual([
+      { workspaceId: "bd", skipped: "market not supported" },
+      { workspaceId: "ec", skipped: "market not supported" },
+    ]);
+    expect(db.tables.workspaces.every((w) => w.onboarded_at === null)).toBe(true);
+    expect(db.tables.onboarding_runs ?? []).toHaveLength(0);
+    expect(allowed).not.toHaveBeenCalled();
+  });
 });
