@@ -9,6 +9,8 @@ describe("hostKind", () => {
     for (const host of ["facebook.com", "m.facebook.com", "www.instagram.com", "linkedin.com"]) expect(hostKind(host), host).toBe("social");
     expect(hostKind("linktr.ee")).toBe("link_page");
     for (const host of ["etsy.com", "www.amazon.co.uk", "ebay.de", "google.com", "maps.app.goo.gl"]) expect(hostKind(host), host).toBe("marketplace");
+    // A free site on its builder's shared address: the site is a path there, and the root is the builder's.
+    for (const host of ["gardenrooms.wixsite.com", "sites.google.com"]) expect(hostKind(host), host).toBe("builder_address");
     // A site on a platform's own subdomain is a site, and so is a name that only contains a listed one.
     for (const host of ["acme.com", "acme.myshopify.com", "acme.wordpress.com", "notfacebook.com", "getsy.com", "amazonia-tours.example"]) expect(hostKind(host), host).toBeNull();
   });
@@ -59,6 +61,18 @@ describe("resolveOwnSite", () => {
     expect(profile.ok === false && profile.reason).toMatch(/not your website\. Enter your business's own site, like acme\.com/);
     expect(await resolveOwnSite("linktr.ee/gardenrooms", { fetch })).toMatchObject({ ok: false, kind: "link_page" });
     expect(await resolveOwnSite("https://www.etsy.com/shop/gardenrooms", { fetch })).toMatchObject({ ok: false, kind: "marketplace" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a site on its builder's shared address with what to do about it, not as somebody else's site", async () => {
+    // 2026-12-11: `name.wixsite.com/site` was stored as `name.wixsite.com`, which answers 404.
+    const fetch = vi.fn();
+    for (const typed of ["gardenrooms.wixsite.com/site", "https://gardenrooms.wixsite.com", "https://sites.google.com/view/gardenrooms"]) {
+      const r = await resolveOwnSite(typed, { fetch });
+      expect(r, typed).toMatchObject({ ok: false, kind: "builder_address" });
+      expect(r.ok === false && r.reason).toMatch(/Connect your domain to it in the builder's settings, then enter that domain here\./);
+      expect(r.ok === false && r.reason).not.toMatch(/not your website/);
+    }
     expect(fetch).not.toHaveBeenCalled();
   });
 });

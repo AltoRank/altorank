@@ -177,6 +177,18 @@ describe("a site the run cannot reach", () => {
     expect(html).not.toContain("Write my first article");
   });
 
+  it("offers a different website and a way out, where a retry changes nothing", () => {
+    // 2026-12-11: a mistyped address, or the wrong one of two domains, left
+    // the person on "Try again" for good.
+    const html = renderToStaticMarkup(<SiteUnreachable workspaceId="ws1" domain="paint.example" line="x" checking={false} onRetry={() => undefined} />);
+    expect(text(html)).toContain("Not the right address? Use a different website");
+    expect(html).toMatch(/<input[^>]*id="other-site"/);
+    expect(text(html)).toContain("Use this one");
+    expect(text(html)).toContain("Sign out");
+    // Still no business form: nothing typed into one gets a run past a site it cannot reach.
+    expect(text(html)).not.toContain("What you sell");
+  });
+
   it("holds the button while it asks", () => {
     const html = renderToStaticMarkup(<SiteUnreachable domain="paint.example" line="x" checking onRetry={() => undefined} />);
     expect(html).toContain("Checking…");

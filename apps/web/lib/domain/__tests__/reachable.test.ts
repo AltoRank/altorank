@@ -59,11 +59,51 @@ describe("checkDomainReachable", () => {
     // The judgement call that keeps real customers: blocking here would reject
     // every site behind Cloudflare that turns away unknown bots.
     lookup.mockResolvedValue([{ address: "1.2.3.4", family: 4 }]);
-    fetchMock.mockRejectedValue(new Error("403"));
+    fetchMock.mockResolvedValue({ ok: false, status: 403 });
     const r = await checkDomainReachable("shy.com");
-    expect(r).toMatchObject({ ok: true, verdict: "no-http" });
-    // HEAD then GET, then give up rather than hammer the origin.
+    expect(r).toEqual({ ok: true, verdict: "no-http", reason: expect.any(String) });
+    // HEAD then GET, then give up rather than hammer the origin: a refusal
+    // is an answer, so www is not asked for a second one.
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stores www when the bare name has no address and www does", async () => {
+    // 2026-12-11: a site served on www alone was told its domain "does not
+    // resolve", however it was typed.
+    lookup.mockImplementation(async (host: string) => {
+      if (host === "www.only.example.com") return [{ address: "1.2.3.4", family: 4 }];
+      throw new Error("ENOTFOUND");
+    });
+    fetchMock.mockResolvedValue({ ok: true, url: "https://www.only.example.com/" });
+    for (const typed of ["only.example.com", "https://www.only.example.com/about"]) {
+      expect(await checkDomainReachable(typed)).toEqual({ ok: true, verdict: "live", url: "https://www.only.example.com", host: "www.only.example.com" });
+    }
+    expect(fetchMock.mock.calls.every((c) => c[0] === "https://www.only.example.com")).toBe(true);
+  });
+
+  it("stores www when the bare name has an address with nothing behind it and www answers", async () => {
+    lookup.mockResolvedValue([{ address: "1.2.3.4", family: 4 }]);
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "https://www.cert.example.com") return { ok: true, url: "https://www.cert.example.com/" };
+      throw new Error("ERR_TLS_CERT_ALTNAME_INVALID");
+    });
+    expect(await checkDomainReachable("cert.example.com")).toEqual({ ok: true, verdict: "live", url: "https://www.cert.example.com", host: "www.cert.example.com" });
+    // HEAD and GET on the bare name, then one GET on www.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the bare name when neither it nor www answers", async () => {
+    lookup.mockResolvedValue([{ address: "1.2.3.4", family: 4 }]);
+    fetchMock.mockRejectedValue(new Error("ECONNRESET"));
+    expect(await checkDomainReachable("shy.com")).toEqual({ ok: true, verdict: "no-http", reason: expect.any(String) });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("takes an internationalised name the way DNS holds it", async () => {
+    lookup.mockResolvedValue([{ address: "1.2.3.4", family: 4 }]);
+    fetchMock.mockResolvedValue({ ok: true });
+    expect(await checkDomainReachable("Bücher.de")).toMatchObject({ verdict: "live", url: "https://xn--bcher-kva.de" });
+    expect(await checkDomainReachable("xn--e1afmkfd.xn--p1ai")).toMatchObject({ verdict: "live" });
   });
 
   it("falls back to GET when HEAD is refused", async () => {

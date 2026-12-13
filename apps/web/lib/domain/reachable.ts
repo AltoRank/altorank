@@ -25,12 +25,23 @@
 // Cheap enough to run on blur: one DNS lookup, then at most one HEAD and one
 // GET, all with a short timeout.
 
+// A site served on `www.` alone (2026-12-11): the form strips `www.`, the bare
+// name had no address, and the person was told their domain "does not
+// resolve" however they typed it. So when the bare name has no address, or
+// has one and nothing behind it, `www.` is asked the same questions, and when
+// it is the one that answers the verdict carries it as `host`: the name to
+// store, since every later read builds its address from the stored domain.
+
 import { promises as dns } from "node:dns";
+import { DOMAIN_PATTERN, normalizeDomain } from "./shape";
 
 export type DomainReachability =
-  /** `landed`: where the site's redirects ended, when that is another host (lib/domain/own-site.ts reads it). */
-  | { ok: true; verdict: "live"; url: string; landed?: string }
-  | { ok: true; verdict: "no-http"; reason: string }
+  /**
+   * `landed`: where the site's redirects ended, when that is another host (lib/domain/own-site.ts reads it).
+   * `host`: the name the site is served from when that is not the bare domain (`www.acme.com`). Store this one.
+   */
+  | { ok: true; verdict: "live"; url: string; landed?: string; host?: string }
+  | { ok: true; verdict: "no-http"; reason: string; host?: string }
   | { ok: false; verdict: "no-dns"; reason: string }
   | { ok: false; verdict: "invalid"; reason: string };
 
@@ -39,20 +50,14 @@ const DNS_TIMEOUT_MS = 3_000;
 const HTTP_TIMEOUT_MS = 5_000;
 
 /**
- * Hostname shape only. Deliberately the same rule as `createWorkspaceSchema`,
- * so a domain can never pass one check and fail the other.
+ * Hostname shape only. The same rule as `createWorkspaceSchema` and the
+ * signup form (lib/domain/shape.ts), so a domain can never pass one check
+ * and fail the other.
  */
-const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/;
+const HOSTNAME = DOMAIN_PATTERN;
 
 /** `https://www.Acme.com/pricing?x=1` -> `acme.com`. Same normalisation the schema applies. */
-export function normaliseDomain(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/[/?#].*$/, "");
-}
+export const normaliseDomain = normalizeDomain;
 
 /**
  * TLDs that are reserved and can never resolve (RFC 2606, RFC 6761). Checked
@@ -111,36 +116,36 @@ export async function checkDomainReachable(input: string): Promise<DomainReachab
     };
   }
 
-  try {
-    const records = await withTimeout(dns.lookup(domain, { all: true }), DNS_TIMEOUT_MS, "DNS");
-    if (!records.length) throw new Error("no records");
-  } catch {
-    return {
-      ok: false,
-      verdict: "no-dns",
-      reason: "That domain does not resolve. Check the spelling, or use the domain your site is served from.",
-    };
+  const www = `www.${domain}`;
+  let host = domain;
+  if (!(await resolves(domain))) {
+    // The bare name has no address. A site served on www alone is still a site.
+    if (!(await resolves(www))) {
+      return {
+        ok: false,
+        verdict: "no-dns",
+        reason: "That domain does not resolve. Check the spelling, or use the domain your site is served from.",
+      };
+    }
+    host = www;
   }
+  const served = (h: string) => (h === domain ? {} : { host: h });
 
   // It exists. Whether it answers us is a softer question - see the note above.
-  for (const method of ["HEAD", "GET"] as const) {
-    try {
-      const res = await withTimeout(
-        fetch(`https://${domain}`, {
-          method,
-          redirect: "follow",
-          headers: { "user-agent": "AltoRankBot/1.0 (+https://altorank.co)" },
-        }),
-        HTTP_TIMEOUT_MS,
-        method,
-      );
-      if (res.ok) {
-        const landed = landedHost(res.url, domain);
-        return { ok: true, verdict: "live", url: `https://${domain}`, ...(landed ? { landed } : {}) };
-      }
-    } catch {
-      // Try the next method, then fall through to the soft verdict.
+  let answer = await answers(host, domain, ["HEAD", "GET"]);
+  // The bare name has an address and nothing came back from it at all (no
+  // server, or a certificate made for www): asked once on www. A refusal is
+  // an answer, and a firewall that turns us away does so on both names, so
+  // that case costs no second wait.
+  if (answer === "silent" && host === domain && (await resolves(www))) {
+    const viaWww = await answers(www, domain, ["GET"]);
+    if (typeof viaWww === "object") {
+      answer = viaWww;
+      host = www;
     }
+  }
+  if (typeof answer === "object") {
+    return { ok: true, verdict: "live", url: `https://${host}`, ...(answer.landed ? { landed: answer.landed } : {}), ...served(host) };
   }
 
   return {
@@ -148,5 +153,42 @@ export async function checkDomainReachable(input: string): Promise<DomainReachab
     verdict: "no-http",
     reason:
       "The domain exists but did not answer us. If it is behind Cloudflare or a firewall that is expected, and setup will continue - but we may not be able to read the site.",
+    ...served(host),
   };
+}
+
+async function resolves(host: string): Promise<boolean> {
+  try {
+    const records = await withTimeout(dns.lookup(host, { all: true }), DNS_TIMEOUT_MS, "DNS");
+    return records.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What `host` said to a request: where it landed when it answered with a
+ * page, "refused" when it answered with anything else, "silent" when nothing
+ * came back.
+ */
+async function answers(host: string, domain: string, methods: readonly ("HEAD" | "GET")[]): Promise<{ landed: string | null } | "refused" | "silent"> {
+  let heard = false;
+  for (const method of methods) {
+    try {
+      const res = await withTimeout(
+        fetch(`https://${host}`, {
+          method,
+          redirect: "follow",
+          headers: { "user-agent": "AltoRankBot/1.0 (+https://altorank.co)" },
+        }),
+        HTTP_TIMEOUT_MS,
+        method,
+      );
+      if (res.ok) return { landed: landedHost(res.url, domain) };
+      heard = true;
+    } catch {
+      // Try the next method, then fall through to the soft verdict.
+    }
+  }
+  return heard ? "refused" : "silent";
 }

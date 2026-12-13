@@ -9,6 +9,7 @@ import { ADD_SITE_ROLE_MESSAGE, insertWorkspaceAsServer } from "@/lib/workspaces
 import { z } from "zod";
 import { generateIndexNowKey } from "@/lib/seo/indexing";
 import { checkDomainReachable } from "@/lib/domain/reachable";
+import { DOMAIN_PATTERN, normalizeDomain } from "@/lib/domain/shape";
 import { hostKind, landedAway, notOwnSiteMessage } from "@/lib/domain/own-site";
 import { getWorkspaceAllowance, workspaceLimitMessage } from "@/lib/billing/workspaces";
 import { MAX_PACE, monthlyFromPace, normalisePace, PAID_DEFAULT_PACE } from "@/lib/content/pace";
@@ -28,8 +29,8 @@ const createWorkspaceSchema = z.object({
   // "https://www.Acme.com/" and "acme.com" are the same workspace.
   domain: z
     .string()
-    .transform((d) => d.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, ""))
-    .pipe(z.string().regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/, "Enter a domain like acme.com")),
+    .transform(normalizeDomain)
+    .pipe(z.string().regex(DOMAIN_PATTERN, "Enter a domain like acme.com")),
   initials: z.string().max(2).default(""),
   color: z.string().default("av-c1"),
 });
@@ -94,6 +95,8 @@ export async function createWorkspace(formData: FormData): Promise<CreateWorkspa
   if (!reach.ok) return { ok: false, error: reach.reason };
   const away = reach.verdict === "live" ? landedAway(reach.landed) : null;
   if (away) return { ok: false, error: away.reason };
+  // Served on www alone: stored with it (lib/domain/reachable.ts `host`).
+  const domain = reach.host ?? parsed.data.domain;
 
   // Get or create user's account
   const { data: { user } } = await supabase.auth.getUser();
@@ -115,10 +118,10 @@ export async function createWorkspace(formData: FormData): Promise<CreateWorkspa
     .from("workspaces")
     .select("id, name")
     .eq("account_id", accountId)
-    .ilike("domain", parsed.data.domain)
+    .ilike("domain", domain)
     .maybeSingle();
   if (dup) {
-    return { ok: false, error: `${parsed.data.domain} is already the workspace "${dup.name}". One workspace per site.` };
+    return { ok: false, error: `${domain} is already the workspace "${dup.name}". One workspace per site.` };
   }
 
   // Written by the server, not the person's client (lib/workspaces/insert.ts,
@@ -126,12 +129,13 @@ export async function createWorkspace(formData: FormData): Promise<CreateWorkspa
   // client token could make straight to PostgREST skipped all of them.
   const inserted = await insertWorkspaceAsServer(supabase, user.id, accountId, {
     ...parsed.data,
+    domain,
     indexnow_key: generateIndexNowKey(),
   });
   if (!inserted.ok) return { ok: false, error: inserted.error };
   revalidatePath("/workspaces");
   revalidatePath("/dashboard");
-  return { ok: true, workspaceId: inserted.id, domain: parsed.data.domain };
+  return { ok: true, workspaceId: inserted.id, domain };
 }
 
 /**

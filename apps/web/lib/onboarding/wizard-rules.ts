@@ -11,8 +11,9 @@
 import type { BusinessProfile } from "./profile-shape";
 import type { CompetitorSuggestion } from "./competitor-suggestions";
 import type { SiteDetails } from "./output-settings";
+import { DOMAIN_PATTERN } from "@/lib/domain/shape";
 
-const DOMAIN_SHAPE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/;
+const DOMAIN_SHAPE = DOMAIN_PATTERN;
 const hostOf = (s: string) => s.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "").toLowerCase();
 
 /**

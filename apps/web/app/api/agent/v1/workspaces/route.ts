@@ -4,6 +4,7 @@ import { fail, ok } from "@/lib/agent/envelope";
 import { accountWorkspaces, workspaceInAccount } from "@/lib/agent/data";
 import { toAgentWorkspace } from "@/lib/agent/records";
 import { checkDomainReachable } from "@/lib/domain/reachable";
+import { DOMAIN_PATTERN, normalizeDomain } from "@/lib/domain/shape";
 import { getWorkspaceAllowance, workspaceLimitMessage } from "@/lib/billing/workspaces";
 import { insertWorkspaceAsServer } from "@/lib/workspaces/insert";
 import { generateIndexNowKey } from "@/lib/seo/indexing";
@@ -23,8 +24,8 @@ export const GET = withAgent(async (request, ctx) => {
 const createSchema = z.object({
   domain: z
     .string()
-    .transform((d) => d.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, ""))
-    .pipe(z.string().regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/, "Enter a domain like acme.com")),
+    .transform(normalizeDomain)
+    .pipe(z.string().regex(DOMAIN_PATTERN, "Enter a domain like acme.com")),
   name: z.string().trim().min(1).max(80).optional(),
 });
 
@@ -44,15 +45,17 @@ export const POST = withAgent(async (request, ctx) => {
   if (!body.success) {
     return fail("invalid_request", body.error.issues[0]?.message ?? "Check the domain.", "Send { domain: \"acme.com\", name?: \"Acme\" }.");
   }
-  const { domain } = body.data;
-  const name = body.data.name ?? domain;
+  const typed = body.data.domain;
 
   const { data: key } = await ctx.supabase.from("api_keys").select("created_by").eq("id", ctx.key.id).maybeSingle();
   const userId = (key?.created_by as string | null | undefined) ?? null;
   if (!userId) return fail("forbidden", "This key has no creator on record, so it cannot add a site.", "Ask the human to add the site in the dashboard, or to create a new key.");
 
-  const reach = await checkDomainReachable(domain);
+  const reach = await checkDomainReachable(typed);
   if (!reach.ok) return fail("invalid_request", reach.reason, "Check the domain with the human; do not retry with a guess.");
+  // Served on www alone: stored with it (lib/domain/reachable.ts `host`).
+  const domain = reach.host ?? typed;
+  const name = body.data.name ?? domain;
 
   const allowance = await getWorkspaceAllowance(ctx.supabase, ctx.accountId, null);
   if (allowance.remaining !== null && allowance.remaining <= 0) {
