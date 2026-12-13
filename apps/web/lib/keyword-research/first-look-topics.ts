@@ -463,14 +463,20 @@ export function describeScore(score: TopicScore, volume?: number | null): string
   return `${score.total}/100: fit ${score.fit.toFixed(2)}, ${demand}, reach ${score.reach.toFixed(2)}, page ${score.page.toFixed(2)}`;
 }
 
-/** Why the article was chosen, in the customer's words: the article's selection reasons. */
-export function selectionReasons(chosen: Pick<ChosenTopic, "topic" | "score" | "volume" | "page">): string[] {
+/**
+ * Why the article was chosen, in the customer's words: the article's selection reasons.
+ *
+ * `market` is the country the count was measured in ("Spain", "the United
+ * States"; lib/onboarding/locale.ts `marketName`). "In your market" over
+ * another country's figure read as the site's own (2026-12-11).
+ */
+export function selectionReasons(chosen: Pick<ChosenTopic, "topic" | "score" | "volume" | "page">, market?: string | null): string[] {
   const { topic, score, volume } = chosen;
   return [
     topic.why,
     score.demandMeasured
-      ? `About ${volume!.toLocaleString("en-US")} searches a month in your market.`
-      : "No search volume is reported for it in your market yet, so demand is unmeasured: it was chosen for how well it fits your readers.",
+      ? `About ${volume!.toLocaleString("en-US")} searches a month in ${market ?? "your market"}.`
+      : `No search volume is reported for it in ${market ?? "your market"} yet, so demand is unmeasured: it was chosen for how well it fits your readers.`,
     chosen.page.reading.type === "editorial" || chosen.page.reading.type === "mixed"
       ? "Articles are what rank for it today."
       : crowdedByProviders(chosen.page.reading)
@@ -547,7 +553,7 @@ export type FirstLookRung = NonNullable<Opportunity["rung"]>;
  */
 export function topicBrief(
   chosen: ChosenTopic,
-  ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date; borrowed?: BorrowedEvidence | null; rung?: FirstLookRung },
+  ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date; market?: string | null; borrowed?: BorrowedEvidence | null; rung?: FirstLookRung },
 ): Opportunity | null {
   const own = evidenceOf(chosen.page.reading).filter((url) => chosen.organicUrls.includes(url));
   // Articles that rank here and could not be opened: Google answers the first
@@ -578,13 +584,13 @@ export function topicBrief(
 }
 
 /** Everything a brief says but what it cites. */
-function briefFields(chosen: ChosenTopic, ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date }): Opportunity {
+function briefFields(chosen: ChosenTopic, ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date; market?: string | null }): Opportunity {
   // A headline the model dated is replaced, not a reason to plan nothing.
   const angle = validArticleAngle(chosen.topic.angle, chosen.topic.query) ? chosen.topic.angle : fallbackAngle(chosen.topic.query);
   const home = `https://${ctx.domain.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
   const demandLine = chosen.score.demandMeasured
-    ? `About ${chosen.volume!.toLocaleString("en-US")} searches a month.`
-    : "No search volume is reported for it in this market yet (unmeasured); chosen for fit.";
+    ? `About ${chosen.volume!.toLocaleString("en-US")} searches a month${ctx.market ? ` in ${ctx.market}` : ""}.`
+    : `No search volume is reported for it in ${ctx.market ?? "this market"} yet (unmeasured); chosen for fit.`;
   return {
     version: OPPORTUNITY_VERSION,
     context: ctx.fingerprint,
@@ -616,7 +622,7 @@ function briefFields(chosen: ChosenTopic, ctx: { fingerprint: string; domain: st
  * other's. What keeps a first look that knows the business from ending with
  * no article.
  */
-export function uncitedBrief(chosen: ChosenTopic, ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date }): Opportunity {
+export function uncitedBrief(chosen: ChosenTopic, ctx: { fingerprint: string; domain: string; conversionUrl?: string | null; now?: Date; market?: string | null }): Opportunity {
   const brief = briefFields(chosen, ctx);
   return {
     ...brief,

@@ -70,4 +70,20 @@ describe("guessing language and market when the site read fails", () => {
     expect(resolveLocale("Italian", "Italy")).toEqual({ language: "it", locationCode: 2380 });
     expect(resolveLocale("Turkish", "Turkey")).toEqual({ language: "tr", locationCode: 2792 });
   });
+
+  it("sends a site on a country's own ending to that country, in the page's language", () => {
+    expect(guessLocale({ domain: "acme.hr" })).toEqual({ language: "Croatian", country: "Croatia" });
+    expect(guessLocale({ htmlLang: "de", domain: "acme.ch" })).toEqual({ language: "German", country: "Switzerland" });
+    expect(guessLocale({ htmlLang: "fr", domain: "acme.ch" })).toEqual({ language: "French", country: "Switzerland" });
+    expect(guessLocale({ htmlLang: "fr", domain: "acme.be" })).toEqual({ language: "French", country: "Belgium" });
+    expect(guessLocale({ htmlLang: "de-AT", domain: "acme.com" })).toEqual({ language: "German (AT)", country: "Austria" });
+    expect(guessLocale({ htmlLang: "es-CO", domain: "acme.com" })).toEqual({ language: "Spanish (CO)", country: "Colombia" });
+    expect(guessLocale({ domain: "acme.ie" })).toEqual({ language: "English (IE)", country: "Ireland" });
+    // .co is sold as a general ending: it says nothing about Colombia.
+    expect(guessLocale({ htmlLang: "en", domain: "acme.co" })).toBeNull();
+
+    expect(resolveLocale("German", "Switzerland")).toEqual({ language: "de", locationCode: 2756 });
+    expect(resolveLocale("Spanish (CO)", "Colombia")).toEqual({ language: "es-co", locationCode: 2170 });
+    expect(resolveLocale("German (AT)", "Austria")).toEqual({ language: "de-at", locationCode: 2040 });
+  });
 });

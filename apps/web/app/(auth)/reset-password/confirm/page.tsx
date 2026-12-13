@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { noticeQuery, readNotice } from "@/lib/auth/notice";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { authErrorMessage } from "@/lib/auth/errors";
@@ -22,14 +23,12 @@ async function setNewPassword(formData: FormData) {
 
   if (!password || password.length < 8) {
     redirect(
-      "/reset-password/confirm?error=" +
-        encodeURIComponent("Use at least 8 characters."),
+      "/reset-password/confirm?" + noticeQuery("Use at least 8 characters."),
     );
   }
   if (password !== confirm) {
     redirect(
-      "/reset-password/confirm?error=" +
-        encodeURIComponent("The two passwords do not match."),
+      "/reset-password/confirm?" + noticeQuery("The two passwords do not match."),
     );
   }
 
@@ -40,8 +39,7 @@ async function setNewPassword(formData: FormData) {
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
     redirect(
-      "/reset-password/confirm?error=" +
-        encodeURIComponent(authErrorMessage(error.message)),
+      "/reset-password/confirm?" + noticeQuery(authErrorMessage(error.message)),
     );
   }
 
@@ -57,6 +55,8 @@ export default async function ConfirmResetPage(props: {
   searchParams: Promise<{ error?: string }>;
 }) {
   const searchParams = await props.searchParams;
+  // Only a sentence this app signed is shown (lib/auth/notice.ts).
+  const shownError = readNotice(searchParams);
 
   const supabase = await createClient();
   const {
@@ -67,8 +67,7 @@ export default async function ConfirmResetPage(props: {
     // Link expired, already used, or someone typed the URL. The request page
     // is the honest place to send them; an explanation beats a dead form.
     redirect(
-      "/reset-password?error=" +
-        encodeURIComponent(
+      "/reset-password?" + noticeQuery(
           "That reset link has expired or was already used. Request a new one.",
         ),
     );
@@ -82,9 +81,9 @@ export default async function ConfirmResetPage(props: {
       </div>
 
       <form action={setNewPassword} className="space-y-4">
-        {searchParams?.error && (
+        {shownError && (
           <div className="text-sm text-err-ink bg-err-soft px-3 py-2 rounded-lg">
-            {searchParams.error}
+            {shownError}
           </div>
         )}
         <div>

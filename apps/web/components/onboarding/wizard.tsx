@@ -70,7 +70,7 @@ import {
   type OnboardingState,
 } from "@/lib/onboarding/events";
 import { freeAllowanceClause, wizardNextLine } from "@/lib/onboarding/copy";
-import { businessLine, finishBlocker, localeLine, preTickRival, siteSummary, withPendingCompetitor } from "@/lib/onboarding/wizard-rules";
+import { businessLine, finishBlocker, localeLine, localeStandIn, preTickRival, siteSummary, withPendingCompetitor } from "@/lib/onboarding/wizard-rules";
 import { createDraftSaver } from "@/lib/onboarding/draft-saver";
 import { FirstLookReportView } from "@/components/onboarding/first-look-report";
 import type { FirstLookReport } from "@/lib/onboarding/first-look-report";
@@ -553,7 +553,10 @@ export function OnboardingWizard({
   const autoReady = autoEligible && !autoTried && !reading && profile !== null && readFailure === null && !rivalsLoading && discovery !== "pending" && reachKnown && !unreachable;
   useEffect(() => {
     if (!autoReady || !profile) return;
-    const blocked = finishBlocker(withPendingCompetitor(profile, competitorDraft.current)) !== null;
+    // A language or a country we have nothing for is not started on its
+    // stand-in unseen: the form opens on it and says which one (2026-12-11:
+    // "nothing to fill in", then research on another country's searches).
+    const blocked = finishBlocker(withPendingCompetitor(profile, competitorDraft.current)) !== null || localeStandIn(profile) !== null;
     // After this render, and only for the effect that is still current: in
     // development React mounts effects twice, and two finishes would be two
     // saves racing to start the run.
@@ -670,6 +673,9 @@ export function OnboardingWizard({
       )}
     </div>
   );
+  // Research and the writer would use something other than what the site
+  // names; the fields say what, in the open section (business-fields.tsx).
+  const standIn = localeStandIn(profile);
   const localeFooter = (open: () => void) => (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-ink-2">
       <span className="text-ink-3">Language and market:</span>
@@ -742,8 +748,8 @@ export function OnboardingWizard({
             <Section
               title="More about your business"
               line={businessLine(profile) || "Name and description. Optional."}
-              initialOpen={false}
-              state="optional"
+              initialOpen={standIn !== null}
+              state={standIn ? "attention" : "optional"}
               footer={localeFooter}
             >
               <BusinessFields profile={profile} patch={patch} />
@@ -757,8 +763,8 @@ export function OnboardingWizard({
           <Section
             title="About your business"
             line={businessLine(profile) || "Nothing read yet"}
-            initialOpen={readFailure !== null || !profile.name}
-            state={readFailure || !profile.name ? "attention" : "found"}
+            initialOpen={readFailure !== null || !profile.name || standIn !== null}
+            state={readFailure || !profile.name || standIn ? "attention" : "found"}
             footer={localeFooter}
           >
             {readFailure && <div className="mb-4">{failureBox}</div>}

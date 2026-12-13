@@ -4,6 +4,7 @@ import {
   competitorEntry,
   finishBlocker,
   localeLine,
+  localeStandIn,
   preTickRival,
   siteSummary,
   withExampleUrl,
@@ -70,6 +71,16 @@ describe("the collapsed lines", () => {
   it("always says the language and market", () => {
     expect(localeLine(profile({ language: "Italian", country: "Italy" }))).toBe("Italian · Italy");
     expect(localeLine(EMPTY_PROFILE)).toBe("English · Global (English)");
+  });
+
+  it("says the language and market research will use, not the ones the site names, and names the stand-in", () => {
+    // 2026-12-11: "Spanish · Ecuador" over research on Spain's results.
+    const p = profile({ language: "Spanish", country: "Ecuador" });
+    expect(localeLine(p)).toBe("Spanish · Spain");
+    expect(localeStandIn(p)).toMatch(/no search data for Ecuador yet, so research would use search data for Spain/);
+    expect(localeLine(profile({ language: "Bengali", country: "Bangladesh" }))).toBe("English · Global (English)");
+    expect(localeStandIn(profile({ language: "Croatian", country: "Croatia" }))).toBeNull();
+    expect(localeStandIn(EMPTY_PROFILE)).toBeNull();
   });
 
   it("calls a site with no blog optional and calm, never a warning", () => {

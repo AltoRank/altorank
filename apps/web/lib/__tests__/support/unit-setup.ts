@@ -16,7 +16,7 @@
 //    process except to a server the test started. A test that needs a real
 //    database is a *.db.test.ts, and one that is not named that way fails here
 //    rather than passing locally and skipping green in CI.
-import { afterAll } from "vitest";
+import { afterAll, vi } from "vitest";
 import { assertLocalEnv, DATABASE_URL_VARS, LOCAL_STACK_VARS } from "./local-db";
 import { assertNoRefusals, installNetworkGuard } from "./network-guard";
 
@@ -26,3 +26,9 @@ for (const name of new Set<string>([...DATABASE_URL_VARS, ...LOCAL_STACK_VARS]))
 }
 installNetworkGuard("own-servers");
 afterAll(assertNoRefusals);
+
+// DNS is the outside world too. Every crawler asks what a name resolves to
+// before it fetches (lib/audit/lenient-fetch.ts `assertPublicAddress`); here
+// a name resolves to nothing, which that check lets through, unless a test
+// says otherwise with `vi.mocked(resolveHost)`.
+vi.mock("@/lib/audit/resolve-host", () => ({ resolveHost: vi.fn(async () => [] as string[]) }));

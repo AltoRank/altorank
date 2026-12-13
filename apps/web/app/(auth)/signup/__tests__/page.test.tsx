@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { notice } from "@/lib/auth/notice";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // The request's headers: a Referer the page falls back to when the URL brings
@@ -45,12 +46,20 @@ describe("/signup carries the signup source into its form", () => {
   });
 
   it("keeps them on the page an error redirect lands on", async () => {
-    const html = await render({ error: "Enter your website as a domain, like acme.com.", src: "/check/", utm_medium: "email" });
+    const html = await render({ ...notice("Enter your website as a domain, like acme.com."), src: "/check/", utm_medium: "email" });
     expect(html).toContain("Enter your website as a domain");
     expect(hidden(html)).toEqual([
       ["src", "/check/"],
       ["utm_medium", "email"],
     ]);
+  });
+
+  // 2026-12-11: any text in ?error= was shown in the page's own alert.
+  it("shows no sentence of its own for an error nobody signed", async () => {
+    const html = await render({ error: "Your account is on hold. Email your card details to reactivate." });
+    expect(html).not.toContain("on hold");
+    expect(html).not.toContain("card details");
+    expect(html).toContain("That did not work. Try again.");
   });
 
   it("starts on the email when the homepage already gave the domain, and on the domain otherwise", async () => {

@@ -37,7 +37,7 @@ import {
   roomForAnother,
 } from "@/lib/content/generate-queue";
 import { observedCron } from "@/lib/observability/cron";
-import { firstLookPlannedNothing, setupFinishedElsewhere } from "@/lib/onboarding/setup-state";
+import { firstLookHold, firstLookPlannedOnly, latestFirstLookStatus, setupFinishedElsewhere } from "@/lib/onboarding/setup-state";
 import { sweepUnfinishedResumes } from "@/lib/plan/resume-sweep";
 import { DRAFT_INVOCATION_MS, DRAFT_RECORD_MS, NIGHTLY_RESEARCH_MS } from "@/lib/onboarding/time-limits";
 import { recordEvent } from "@/lib/observability/record";
@@ -309,23 +309,21 @@ async function run(request: Request) {
         results.push({ workspaceId, domain, status: "skipped", detail: blocked });
         continue;
       }
-      // An account before its trial whose first look planned nothing is
-      // waiting on a person, not on this job. Its setup screen said the team
-      // would write to it; the wizard had already switched auto_generate on,
-      // so this job used to re-judge the same pool every morning and, when
-      // every verdict was a rejection, email it "has run out of keywords ...
-      // Find more keywords" with a link to a page it cannot open before the
-      // trial (review, 2026-09-29). Nothing is bought and nothing is emailed;
-      // the trial, or a first look that plans something, lifts it.
-      if (trialGateApplies(quota) && (await firstLookPlannedNothing(supabase, workspaceId))) {
-        results.push({
-          workspaceId,
-          domain,
-          status: "skipped",
-          detail: "the first look planned nothing and the account is before its trial; a person follows up",
-        });
+      // An account before its trial whose first look planned nothing, is
+      // still running, or ended without finishing is waiting on a person or
+      // on that run, not on this job (lib/onboarding/setup-state.ts
+      // `firstLookHold`). Nothing is bought and nothing is emailed; the
+      // trial, or a first look that finishes, lifts it.
+      const firstLook = trialGateApplies(quota) ? await latestFirstLookStatus(supabase, workspaceId) : null;
+      const held = firstLookHold(firstLook);
+      if (held) {
+        results.push({ workspaceId, domain, status: "skipped", detail: held });
         continue;
       }
+      // A first look that planned and wrote nothing: today's planned article
+      // is written, from the brief that run already paid for, and no new
+      // verdicts are bought for an account that has not started a trial.
+      const plannedOnly = firstLookPlannedOnly(firstLook);
 
       // No vocabulary, no unattended article. With nothing to judge relevance
       // against, the queue is the provider's generic head terms, and the first
@@ -354,7 +352,7 @@ async function run(request: Request) {
       // A spend scope (lib/billing/spend-scope.ts), not a process-global
       // reporter: that one billed whatever else the process ran meanwhile.
       const recommendations = await withSpendScope({ workspaceId, db: supabase }, () =>
-        recommendKeywords(supabase, workspaceId, { limit: 1000, qualify: true, qualifyUntil: researchUntil }),
+        recommendKeywords(supabase, workspaceId, { limit: 1000, qualify: !plannedOnly, qualifyUntil: researchUntil }),
       );
       // The calendar is a promise. If the plan says today is "<term>", write
       // that, and fall back to the live queue only when nothing is due.
@@ -402,7 +400,17 @@ async function run(request: Request) {
       const plannedRec = due ? recommendations.find((r) => r.term === due.term) ?? null : null;
       const planned = plannedRec?.action === "write" ? plannedRec : null;
       const refusedPlan = due && plannedRec && !planned ? plannedRec : null;
-      const next = planned ?? pickNextKeyword(recommendations);
+      const next = planned ?? (plannedOnly ? null : pickNextKeyword(recommendations));
+      if (!next && plannedOnly) {
+        results.push({
+          workspaceId,
+          domain,
+          status: "skipped",
+          ...(due ? { keyword: due.term } : {}),
+          detail: "the first look ended before its article and nothing it planned can be written today; no research is bought before the trial",
+        });
+        continue;
+      }
 
       // Said out loud in the run log: a plan quietly overruled is the kind of
       // thing that is only ever noticed months later, from the calendar.

@@ -86,6 +86,10 @@ describe("the two emails", () => {
     expect(e.html).toContain("<strong>trigger finger treatment</strong>, searched about 4,400 times a month");
     // No count, no claim about it.
     expect(e.html).toContain("<strong>knee support for torn meniscus</strong></p>");
+    // The country the count was measured in, when it is known.
+    expect(renderGateFollowupTopics({ ...facts, market: "the United States" }, "owner@acme.example").html).toContain(
+      "<strong>trigger finger treatment</strong>, searched about 4,400 times a month in the United States",
+    );
     expect(e.html).toContain("A card is required, €0 is charged today, then €69/month");
     expect(e.html).not.toMatch(/\b(traffic|rank(s|ed|ing)?|visitors|guarantee[ds]?)\b/i);
     expect(e.html).toContain("/why?w=" + WS);

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { notice } from "@/lib/auth/notice";
 import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -104,6 +105,6 @@ describe("/signup?taken=1", () => {
     mocks.jar.set(TAKEN_SIGNUP_COOKIE, "owner@example.com");
     mocks.emailSignInCode.mockRejectedValueOnce(new Error("provider down"));
     const action = formAction((await render({ taken: "1" })).tree);
-    expect(await redirectOf(action!())).toBe("/signin?error=The+code+could+not+be+sent.+Try+again+in+a+minute.");
+    expect(await redirectOf(action!())).toBe(`/signin?${new URLSearchParams(notice("The code could not be sent. Try again in a minute."))}`);
   });
 });

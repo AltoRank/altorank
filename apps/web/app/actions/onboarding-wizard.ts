@@ -40,7 +40,7 @@ import { classifyRivalSize, suggestCompetitors as findCompetitorSuggestions, typ
 import { fetchBulkAuthority } from "@/lib/seo/domain-metrics";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
 import { e2eStubsEnabled, stubSuggestCompetitors } from "@/lib/e2e/stubs";
-import { resolveLocale } from "@/lib/onboarding/locale";
+import { resolveLocale, researchMarket } from "@/lib/onboarding/locale";
 import { guessLocale } from "@/lib/onboarding/locale-guess";
 import { isOutOfTime, within } from "@/lib/onboarding/deadline";
 import { SITE_READ_DEADLINE_MS } from "@/lib/onboarding/time-limits";
@@ -295,6 +295,13 @@ export async function saveProfile(
 ): Promise<void> {
   const { supabase, workspace } = await assertWorkspace(workspaceId);
   const locale = resolveLocale(profile.language, profile.country);
+  // One source for the language and the market. A profile that named a
+  // language or a country we have nothing for kept its own words, the
+  // columns got the stand-in, and one run asked for topics in Croatian,
+  // measured them in English and wrote in English (2026-12-11). The profile
+  // now says what the columns say; the form said so before this was pressed.
+  const market = researchMarket(profile.language, profile.country);
+  if (!market.exact) profile = { ...profile, language: market.language, country: market.country };
   const { error } = await supabase
     .from("workspaces")
     .update({
