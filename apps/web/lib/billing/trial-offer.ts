@@ -34,6 +34,7 @@
 // Pure and client-safe: the gate renders it, the tests read it.
 
 import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
+import { monthlyFromPace, paceOnActivation, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { formatTrialDate } from "./trial";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,11 +45,59 @@ export interface TrialOfferFacts {
   endsAt: string;
   /** Checkout adds VAT (STRIPE_TAX_ENABLED). */
   taxAdded: boolean;
+  /** The site's pace today (workspaces.auto_generate_weekly_limit), which the plan may raise when the trial starts. */
+  weeklyPace?: number | null;
 }
 
 /** The facts for a trial started at `now`. */
-export function trialOfferFacts(now: Date, taxAdded: boolean): TrialOfferFacts {
-  return { endsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS).toISOString(), taxAdded };
+export function trialOfferFacts(now: Date, taxAdded: boolean, weeklyPace?: number | null): TrialOfferFacts {
+  return { endsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS).toISOString(), taxAdded, ...(weeklyPace === undefined ? {} : { weeklyPace }) };
+}
+
+/**
+ * The pace a site writes at once the trial has started: what activation
+ * raises it to (lib/billing/activate-checkout.ts, `paceOnActivation`), or the
+ * number its owner already set. 0 is a site its owner paused.
+ */
+export function paceInTrial(weeklyPace: number | null | undefined, plan: SelfServePlan = "starter"): number {
+  return Math.max(0, Math.floor(paceOnActivation(weeklyPace, plan) ?? weeklyPace ?? 0));
+}
+
+/**
+ * How many articles the trial writes, in the box that asks for the card.
+ *
+ * The offer named two topics and "Up to 100 articles a month" under a fold,
+ * and never said what the week being bought holds (2026-12-11). The week's
+ * number is the one the trial start is held to (TRIAL_WEEK_FLOOR, checked
+ * after checkout); "up to", because each article still needs a search worth
+ * writing for. Null for a site whose pace is 0.
+ */
+export function trialWeekLine(weeklyPace: number | null | undefined, plan: SelfServePlan = "starter"): string | null {
+  const after = paceInTrial(weeklyPace, plan);
+  if (after <= 0) return null;
+  const week = Math.min(TRIAL_WEEK_FLOOR, after);
+  const first = `In your trial week: up to ${week} ${week === 1 ? "article" : "articles"}${week === TRIAL_WEEK_FLOOR ? ", one a day" : ""}.`;
+  return `${first} After that, up to ${after} a week, or the pace you set.`;
+}
+
+/**
+ * What is said to "It costs too much", in place of a thank-you: what the
+ * price buys at this site's pace, per article, and the cheaper way to pay.
+ * Every number is computed from the plan's own (PLAN_PRICES,
+ * PLAN_ARTICLE_LIMITS) and the pace above; nothing is discounted here.
+ */
+export function priceAnswerLines(weeklyPace: number | null | undefined, plan: SelfServePlan = "starter"): string[] {
+  const after = paceInTrial(weeklyPace, plan);
+  const monthly = Math.min(PLAN_ARTICLE_LIMITS[plan] ?? Infinity, monthlyFromPace(after));
+  const each = monthly > 0 ? euros(PLAN_PRICES[plan]) / monthly : null;
+  const perArticle = each === null ? "" : `, about €${each.toFixed(2)} an article`;
+  return [
+    monthly > 0
+      ? `${PLAN_PRICES[plan]} a month is about ${monthly} articles at ${after} a week${perArticle}: each one researched for your site, written and fact-checked.`
+      : `${PLAN_PRICES[plan]} a month covers up to ${PLAN_ARTICLE_LIMITS[plan]} articles, each one researched for your site, written and fact-checked.`,
+    `Paying yearly is ${PLAN_YEARLY_PRICES[plan]}: two months free (save €${yearlySaving(plan).toLocaleString("en")}).`,
+    `Either way it is €0 today. ${CANCEL_LINE}`,
+  ];
 }
 
 /** "€69" to 69. */

@@ -45,6 +45,7 @@ import { EDITOR_FITS_QUERY, firstArticleReturn } from "@/lib/billing/checkout-re
 import { FirstArticleCardView, type PendingFirstArticle } from "./first-article-card";
 import { EmailMeArticle } from "./first-look-exits";
 import { GateQuestion } from "./gate-question";
+import { PriceAnswer } from "@/components/billing/trial-offer";
 import { SetupAsk } from "./setup-ask";
 import { TopicBriefs } from "./topic-briefs";
 import { useFirstArticleLive } from "./use-first-article-live";
@@ -280,7 +281,13 @@ export function GateTop({
       </div>
       {/* Why not, asked once the article is there to judge: one folded line,
           under the offer and quieter than everything in it. */}
-      {canBuy && hasArticle && written && <GateQuestion workspaceId={workspaceId} className="self-center" />}
+      {canBuy && hasArticle && written && (
+        <GateQuestion
+          workspaceId={workspaceId}
+          className="self-center"
+          priceAnswer={<PriceAnswer interval={interval} onInterval={setInterval} plan={plan} facts={offer} returnTo={afterCheckout} />}
+        />
+      )}
       {/* Under the offer, folded and quieter than it: as an h2 beside the
           offer, why this article outranked it (UX clarity audit 2026-10-18,
           #4); as a fold under it, it does not. */}

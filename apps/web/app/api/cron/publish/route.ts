@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sweepSignupReminders } from "@/lib/email/signup-reminders";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { createServiceClient } from "@/lib/supabase/server";
 import { publishArticleCore, PublishError } from "@/lib/publishing/core";
@@ -223,6 +224,11 @@ async function run(request: Request) {
     error: err instanceof Error ? err.message : "unknown error",
   }));
 
+  // Signups who left for the code and never confirmed: a new link about an
+  // hour later and once more a day later (lib/email/signup-reminders.ts).
+  // Here because this is the cron that runs every hour.
+  const signupReminders = await sweepSignupReminders(supabase, now);
+
   const published = results.filter((r) => r.status === "success").length;
   const errors = results.filter((r) => r.status === "error").length;
 
@@ -234,6 +240,7 @@ async function run(request: Request) {
     autoApprovals,
     heldDigests,
     setupFailed,
+    signupReminders,
     results,
   });
 }

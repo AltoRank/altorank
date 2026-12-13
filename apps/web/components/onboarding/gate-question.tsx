@@ -15,11 +15,20 @@ import { answerGate } from "@/app/actions/gate-answer";
 import { GATE_ANSWER_NOTE_MAX, GATE_REASON_LABELS } from "@/lib/onboarding/gate-answer";
 import { GATE_REASONS, type GateReason } from "@/lib/onboarding/step-props";
 
-export function GateQuestion({ workspaceId, className = "" }: { workspaceId: string; className?: string }) {
+export function GateQuestion({
+  workspaceId,
+  className = "",
+  priceAnswer = null,
+}: {
+  workspaceId: string;
+  className?: string;
+  /** Shown in place of the thank-you to "It costs too much": the answer to it (components/billing/trial-offer.tsx `PriceAnswer`). */
+  priceAnswer?: React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [other, setOther] = useState(false);
   const [note, setNote] = useState("");
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<GateReason | null>(null);
   const [failed, setFailed] = useState(false);
   const [pending, start] = useTransition();
 
@@ -28,20 +37,14 @@ export function GateQuestion({ workspaceId, className = "" }: { workspaceId: str
       setFailed(false);
       try {
         const out = await answerGate(workspaceId, reason, text);
-        if (out.ok) setDone(true);
+        if (out.ok) setDone(reason);
         else setFailed(true);
       } catch {
         setFailed(true);
       }
     });
 
-  if (done) {
-    return (
-      <p role="status" className={`m-0 text-[12.5px] leading-[1.5] text-ink-2 ${className}`}>
-        Thank you. That is what we needed to know.
-      </p>
-    );
-  }
+  if (done) return <GateAnswered reason={done} priceAnswer={priceAnswer} className={className} />;
   if (!open) {
     return (
       <button
@@ -98,5 +101,15 @@ export function GateQuestion({ workspaceId, className = "" }: { workspaceId: str
         </p>
       )}
     </div>
+  );
+}
+
+/** What is said once the question is answered: the answer to an objection that has one, a thank-you to the rest. */
+export function GateAnswered({ reason, priceAnswer = null, className = "" }: { reason: GateReason; priceAnswer?: React.ReactNode; className?: string }) {
+  if (reason === "price" && priceAnswer) return <div className={`w-full ${className}`}>{priceAnswer}</div>;
+  return (
+    <p role="status" className={`m-0 text-[12.5px] leading-[1.5] text-ink-2 ${className}`}>
+      Thank you. That is what we needed to know.
+    </p>
   );
 }

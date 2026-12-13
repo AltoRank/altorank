@@ -19,7 +19,7 @@ vi.mock("@/lib/hooks/use-media-query", async (real) => {
   return { useMediaQuery: (query: string) => screen.wide ?? actual.useMediaQuery(query) };
 });
 
-import { INLINE_CHECKOUT_QUERY, TrialOffer, TrialPriceBox } from "../trial-offer";
+import { INLINE_CHECKOUT_QUERY, PriceAnswer, TrialOffer, TrialPriceBox } from "../trial-offer";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
@@ -76,5 +76,34 @@ describe("TrialPriceBox: one checkout at a time", () => {
     screen.wide = null;
     box();
     expect(buttons[0]).toMatchObject({ embed: "sheet" });
+  });
+});
+
+// 2026-12-11: the box named two topics and never said how many articles the
+// trial week holds; "It costs too much" was answered with a thank-you.
+describe("what the trial buys, by number", () => {
+  const FACTS = { endsAt: "2026-10-19T09:30:00.000Z", taxAdded: false, weeklyPace: 7 };
+
+  it("says the trial week's articles in the box, above the price", () => {
+    const html = text(renderToStaticMarkup(<TrialPriceBox canBuy interval="month" onInterval={() => undefined} facts={FACTS} nextArticles={["one topic"]} />));
+    expect(html).toContain("In your trial week: up to 7 articles, one a day. After that, up to 14 a week, or the pace you set.");
+    expect(html.indexOf("In your trial week")).toBeLessThan(html.indexOf("Card required"));
+  });
+
+  it("says nothing about the week when the pace is not known, or the site is paused", () => {
+    const unknown = renderToStaticMarkup(<TrialPriceBox canBuy interval="month" onInterval={() => undefined} facts={{ endsAt: FACTS.endsAt, taxAdded: false }} />);
+    const paused = renderToStaticMarkup(<TrialPriceBox canBuy interval="month" onInterval={() => undefined} facts={{ ...FACTS, weeklyPace: 0 }} />);
+    expect(unknown).not.toContain("In your trial week");
+    expect(paused).not.toContain("In your trial week");
+  });
+
+  it("answers the price objection with the numbers, the yearly price in the open, and the trial button", () => {
+    buttons.length = 0;
+    const html = text(renderToStaticMarkup(<PriceAnswer interval="month" onInterval={() => undefined} facts={FACTS} returnTo="/articles/a1" />));
+    expect(html).toContain("€69 a month is about 61 articles at 14 a week, about €1.13 an article");
+    expect(html).toContain("Paying yearly is €690: two months free (save €138).");
+    expect(html).toContain("Either way it is €0 today.");
+    expect(html).toContain("Or pay yearly: €690/year");
+    expect(buttons[0]).toMatchObject({ plan: "starter", interval: "month", surface: "price_answer", returnTo: "/articles/a1" });
   });
 });

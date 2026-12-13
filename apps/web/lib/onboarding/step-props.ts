@@ -50,7 +50,7 @@ export const TRIAL_INTERVALS = ["month", "year"] as const;
  * quiet box when there is no article to show, the Articles page's offer, or
  * a plan card on Billing that opens the trial.
  */
-export const TRIAL_SURFACES = ["price_box", "sticky_bar", "quiet_box", "articles", "billing"] as const;
+export const TRIAL_SURFACES = ["price_box", "sticky_bar", "quiet_box", "articles", "billing", "price_answer"] as const;
 export type TrialSurface = (typeof TRIAL_SURFACES)[number];
 /** How a checkout form was left without paying: the inline "Not now", the sheet's Close, Escape, its backdrop. */
 export const CHECKOUT_CLOSES = ["not_now", "close", "escape", "backdrop"] as const;

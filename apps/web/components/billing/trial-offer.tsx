@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "./start-trial-button";
 import { PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
-import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, otherPlanLine, planDetails, priceLine, reassuranceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
+import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, reassuranceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { observeSeenOnce } from "@/lib/onboarding/seen-once";
 import type { TrialSurface } from "@/lib/onboarding/step-props";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
@@ -103,6 +103,7 @@ export function TrialPriceBox({
   if (!canBuy) return <p className="m-0 rounded-[10px] border border-line bg-panel p-5 text-[13px] leading-[1.6] text-ink-2">{MEMBER_CANNOT_BUY}</p>;
   const other: BillingInterval = interval === "month" ? "year" : "month";
   const named = nextArticles.slice(0, NEXT_ARTICLES_SHOWN);
+  const weekLine = facts.weeklyPace === undefined ? null : trialWeekLine(facts.weeklyPace, plan);
   return (
     <section ref={box} aria-labelledby="trial-offer-heading" className="rounded-[10px] border border-line bg-panel p-5">
       {/* The plan's name means nothing yet to someone on their first visit,
@@ -130,6 +131,12 @@ export function TrialPriceBox({
         </>
       )}
       <p className="m-0 mt-3 text-[13px] leading-[1.55] text-ink-2">{nextArticlesLine(named.length > 0)}</p>
+      {/* What the week being bought holds, by number (lib/billing/trial-offer.ts). */}
+      {weekLine && (
+        <p className="m-0 mt-1.5 text-[13px] leading-[1.55] text-ink-2" data-testid="trial-week-line">
+          {weekLine}
+        </p>
+      )}
       {/* The price, directly above the button it is the price of. */}
       <p className="m-0 mt-4 text-[13.5px] font-medium leading-[1.5] text-ink" data-testid="trial-charge-line">
         {priceLine(interval, facts, plan)}
@@ -197,5 +204,66 @@ export function TrialPriceBox({
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * What "It costs too much" is answered with, under the offer
+ * (components/onboarding/gate-question.tsx): what the price buys at this
+ * site's pace, the yearly price, and the same trial button. It was a
+ * thank-you and nothing else, with the yearly price folded away above it
+ * (2026-12-11).
+ */
+export function PriceAnswer({
+  interval,
+  onInterval,
+  plan = "starter",
+  facts,
+  returnTo = "/dashboard",
+}: {
+  interval: BillingInterval;
+  onInterval: (next: BillingInterval) => void;
+  plan?: SelfServePlan;
+  facts: TrialOfferFacts;
+  returnTo?: string;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const other: BillingInterval = interval === "month" ? "year" : "month";
+  return (
+    <div role="status" className="rounded-[10px] border border-line bg-panel p-3">
+      <p className="m-0 text-[12.5px] font-medium text-ink">Thank you. Here is what that price is for.</p>
+      {priceAnswerLines(facts.weeklyPace, plan).map((line) => (
+        <p key={line} className="m-0 mt-1.5 text-[12.5px] leading-[1.55] text-ink-2">
+          {line}
+        </p>
+      ))}
+      <div className="mt-2.5">
+        <StartTrialButton
+          plan={plan}
+          interval={interval}
+          returnTo={returnTo}
+          onError={setError}
+          surface="price_answer"
+          label={`Start ${TRIAL_DAYS}-day trial${interval === "year" ? ", paid yearly" : ""}`}
+          variant="default"
+          className="w-full justify-center"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() => {
+          onInterval(other);
+          setError(null);
+        }}
+        className="mt-2 block text-left text-[12.5px] text-ink-3 underline decoration-line underline-offset-[3px] hover:text-ink-2"
+      >
+        {otherIntervalLine(interval, plan)}
+      </button>
+      {error && (
+        <p role="alert" className="m-0 mt-2 text-[12.5px] text-err-ink">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

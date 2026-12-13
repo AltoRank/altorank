@@ -62,7 +62,7 @@ import {
   recordUnclaimedFailure,
 } from "@/lib/plan/draft-claim";
 import { MAX_FAN_OUT, selfInvocation, selfInvoke, type SelfInvokeDeps } from "@/lib/content/fan-out";
-import { FREE_TIER_PACE, PAID_DEFAULT_PACE } from "@/lib/content/pace";
+import { FREE_TIER_PACE, PAID_DEFAULT_PACE, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { recordEvent } from "@/lib/observability/record";
 
 const DAY_MS = 86_400_000;
@@ -173,11 +173,11 @@ function emptyOutcome(workspaceId: string): WeekOutcome {
 }
 
 /**
- * The fewest articles a trial's first week should hold, from today on: one a
- * day, or the site's own pace when that is lower. Below it the trial is thin
- * (`thinWeek`), and an operator is told while the week can still be filled.
+ * The fewest articles a trial's first week should hold: below it the trial is
+ * thin (`thinWeek`), and an operator is told while the week can still be
+ * filled. Defined beside the paces (lib/content/pace.ts).
  */
-export const TRIAL_WEEK_FLOOR = 7;
+export { TRIAL_WEEK_FLOOR };
 
 /**
  * How short of that floor the trial's first seven days are: null when the

@@ -219,6 +219,26 @@ export async function sendSignupConfirmation(opts: {
 }
 
 /**
+ * A fresh confirmation link for an address that signed up and never
+ * confirmed, for the reminder (./signup-reminders.ts); null when the address
+ * has been confirmed since. Sends nothing and never removes the user.
+ *
+ * `generateLink({ type: "signup" })` answers for an existing unconfirmed
+ * user as it does for a new one; the password it is given is the random one
+ * signup already uses, which nobody has seen.
+ */
+export async function signupLinkFor(email: string, next: string): Promise<{ url: string; beforeTrial: boolean } | null> {
+  const admin = createServiceClient();
+  const { data, error } = await admin.auth.admin.generateLink({ type: "signup", email, password: randomPassword() });
+  if (error && isAddressTakenRefusal(error)) return null;
+  if (error || !data.properties?.hashed_token) throw new Error(error?.message ?? "Supabase returned a signup link without a token hash");
+  return {
+    url: authLink("signup", data.properties.hashed_token, next),
+    beforeTrial: billingEnabled && process.env.TRIAL_GATE_DISABLED !== "1" && !trialGateBypassed(email),
+  };
+}
+
+/**
  * Delete an auth user whose confirmation email was never sent, unless they
  * already hold a membership. `generateLink({type:"signup"})` also returns an
  * existing *unconfirmed* user, and one with an account was set up on an
