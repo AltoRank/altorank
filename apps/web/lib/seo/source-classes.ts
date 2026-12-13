@@ -34,6 +34,7 @@
 // `high_risk` in the fact check.
 
 import { stripTags } from "@/lib/audit/html-utils";
+import { DOMAIN_PATTERN } from "@/lib/domain/shape";
 import type { SourceFigure } from "./source-figures";
 
 export type SourceClass =
@@ -157,7 +158,7 @@ export function brandLabel(host: string): string {
 }
 
 /** A typed competitor name, or a domain, as a host when it is one. */
-const DOMAIN_SHAPE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/;
+const DOMAIN_SHAPE = DOMAIN_PATTERN;
 function rivalDomain(entry: string): string | null {
   const host = bareHost(entry);
   return host && DOMAIN_SHAPE.test(host) ? host : null;

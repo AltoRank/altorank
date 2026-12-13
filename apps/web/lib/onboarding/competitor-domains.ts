@@ -15,11 +15,12 @@
 // with somebody else's market.
 
 import { checkDomainReachable } from "@/lib/domain/reachable";
+import { DOMAIN_PATTERN } from "@/lib/domain/shape";
 import { fetchAdvancedSerp } from "@/lib/seo/brief-data";
 import { resultHostname } from "@/lib/seo/google-redirect";
 import { brandAliases } from "@/lib/keyword-research/seeds";
 
-const DOMAIN_SHAPE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/;
+const DOMAIN_SHAPE = DOMAIN_PATTERN;
 
 /** Hosts that rank for every brand name and every category: never the brand, never a rival. */
 export const NOT_A_RIVAL = /(^|\.)(g2|capterra|getapp|trustpilot|trustradius|softwareadvice|wikipedia|linkedin|facebook|instagram|youtube|x|twitter|reddit|crunchbase|producthunt|apple|google|amazon|appvizer|alternativeto|pinterest|tiktok|quora|medium)\.[a-z.]+$/;

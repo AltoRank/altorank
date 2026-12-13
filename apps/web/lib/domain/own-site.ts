@@ -22,13 +22,19 @@
 // a blogging platform) are sites and pass: only hosts where a business is a
 // path on someone else's site are listed.
 //
+// A site builder's shared address is the same case with a real site behind
+// it: a free Wix site is `name.wixsite.com/site` and a Google Site is
+// `sites.google.com/view/name`. The path was dropped, the builder's own root
+// was stored (it answers 404) and the first look read nothing (2026-12-11).
+// Refused with what to do about it, rather than as "not your website".
+//
 // Only listed shortener hosts are ever requested, and only for their
 // redirect header: the address a link points at is read, never fetched, so
 // nothing typed here can make the server call a host of the typist's choice.
 
 import { DOMAIN_PATTERN, normalizeDomain } from "./shape";
 
-export type NotOwnSite = "shortener" | "social" | "link_page" | "marketplace";
+export type NotOwnSite = "shortener" | "social" | "link_page" | "marketplace" | "builder_address";
 
 const SHORTENERS = [
   "share.google", "g.co", "goo.gl", "g.page", "bit.ly", "bitly.com", "tinyurl.com", "t.co", "ow.ly", "buff.ly", "is.gd", "v.gd", "rebrand.ly",
@@ -46,6 +52,9 @@ const MARKETPLACES = [
 /** Marketplaces with a site per country: any ending. */
 const MARKETPLACE_ANYWHERE = /(^|\.)(amazon|ebay|airbnb|tripadvisor)\.(com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/;
 
+/** Site builders whose free sites are a path on the builder's own host. */
+const BUILDER_ADDRESSES = ["wixsite.com", "sites.google.com"];
+
 const onHost = (host: string, list: readonly string[]) => list.some((h) => host === h || host.endsWith(`.${h}`));
 
 /** What a host is when it is not a business's own site; null when it may be one. */
@@ -57,8 +66,9 @@ export function hostKind(rawHost: string): NotOwnSite | null {
   if (onHost(host, SHORTENERS)) return "shortener";
   if (onHost(host, LINK_PAGES)) return "link_page";
   if (onHost(host, SOCIAL)) return "social";
+  if (onHost(host, BUILDER_ADDRESSES)) return "builder_address";
   // A site built on a platform's own subdomain is a site.
-  if (host === "sites.google.com" || host === "business.site" || host.endsWith(".business.site")) return host === "sites.google.com" ? "marketplace" : null;
+  if (host === "business.site" || host.endsWith(".business.site")) return null;
   if (onHost(host, MARKETPLACES) || MARKETPLACE_ANYWHERE.test(host)) return "marketplace";
   return null;
 }
@@ -68,10 +78,14 @@ const WHAT: Record<NotOwnSite, string> = {
   social: "a social media profile",
   link_page: "a link-in-bio page",
   marketplace: "a listing on someone else's site",
+  builder_address: "a site on its builder's shared address",
 };
 
 /** The sentence at the field: what it is, and what to enter instead. */
 export function notOwnSiteMessage(kind: NotOwnSite): string {
+  if (kind === "builder_address") {
+    return "That site is on its builder's shared address (like name.wixsite.com/site or sites.google.com/view/name), and we can only read a site on a domain of its own. Connect your domain to it in the builder's settings, then enter that domain here.";
+  }
   return `That is ${WHAT[kind]}, not your website. Enter your business's own site, like acme.com: we read it to plan and write your articles.`;
 }
 

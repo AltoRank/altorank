@@ -452,6 +452,17 @@ const VERDICTS: readonly OnboardingArticle["verdict"][] = ["clean", "review", "h
  * live run did. `ready` is the row having left `running`; the article is
  * whatever `article_id` points at, which is set only once the draft is saved.
  */
+/**
+ * Whether an article row is something a run wrote or is writing. A draft that
+ * failed leaves its row behind (`error`, no words), and for the hour a run
+ * counts as recent that row was read as the run's draft: "Your first article
+ * is written", its title, and the trial offer, over an article that does not
+ * exist (2026-12-11).
+ */
+export function isRunDraft(article: { status: string }): boolean {
+  return article.status !== "error" && article.status !== "archived";
+}
+
 function toOnboardingArticle(article: OnboardingRunArticle): OnboardingArticle {
   // Still being written: an outlined first draft (or any draft mid-write)
   // has no fact check to report, and "review" would claim one.
@@ -494,10 +505,10 @@ export function stateFromRun(
     return step;
   });
   const draft: OnboardingArticle | null =
-    article && run.article_id === article.id ? toOnboardingArticle(article) : null;
+    article && run.article_id === article.id && isRunDraft(article) ? toOnboardingArticle(article) : null;
   // The first draft leads even when the list is read from the table, and a
   // run whose caller did not fetch the list still shows the one it knows.
-  const listed = (opts.drafts ?? []).map(toOnboardingArticle);
+  const listed = (opts.drafts ?? []).filter(isRunDraft).map(toOnboardingArticle);
   const drafts = draft && !listed.some((d) => d.id === draft.id) ? [draft, ...listed] : listed;
   // A stale row that had already planned nothing, cleanly, reads the way the
   // reaper will settle it (run-store.ts `closeRun`): nothing planned, not a

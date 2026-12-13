@@ -257,6 +257,18 @@ describe("stateFromRun: the drafts the trial step lists", () => {
     expect(s.drafts[1]).toMatchObject({ title: "Second", keyword: "two", wordCount: 1100, verdict: "high_risk" });
   });
 
+  it("never reads a draft that failed as the run's article", () => {
+    // 2026-12-11: the draft ran out of time, its row stayed (`error`, no
+    // words), and for an hour the gate said "Your first article is written".
+    const failed = { id: "a-1", title: "How it works", keyword: "one", word_count: 0, fact_check_verdict: null, status: "error" };
+    const s = stateFromRun(run, failed, { drafts: [failed] });
+    expect(s.article).toBeNull();
+    expect(s.drafts).toEqual([]);
+    // One still being written is the run's draft, and a written one beside a failed one is listed alone.
+    expect(stateFromRun(run, { ...failed, status: "drafting" }, { drafts: [] }).article).toMatchObject({ id: "a-1", outlined: true });
+    expect(stateFromRun(run, failed, { drafts: [failed, second] }).drafts.map((d) => d.id)).toEqual(["a-2"]);
+  });
+
   it("still lists the first draft when the caller fetched no list", () => {
     expect(stateFromRun(run, first).drafts.map((d) => d.id)).toEqual(["a-1"]);
   });

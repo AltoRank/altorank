@@ -84,6 +84,7 @@ import { nextArticles } from "@/lib/onboarding/next-articles";
 import { WhatWeUnderstood } from "@/components/onboarding/what-we-understood";
 import { Fold } from "@/components/onboarding/fold";
 import { signOut } from "@/app/actions/auth";
+import { replaceSetupSite } from "@/app/actions/first-site";
 import { TRIAL_DAYS } from "@/lib/stripe";
 import type { TrialOfferFacts } from "@/lib/billing/trial-offer";
 import posthog from "posthog-js";
@@ -626,7 +627,7 @@ export function OnboardingWizard({
     );
   }
 
-  if (unreachable && !editing) return <SiteUnreachable domain={domain} line={unreachable.line} checking={rechecking} onRetry={recheckReach} />;
+  if (unreachable && !editing) return <SiteUnreachable workspaceId={workspaceId} domain={domain} line={unreachable.line} checking={rechecking} onRetry={recheckReach} />;
 
   if (reading || !profile || autoWaiting) return <ReadingSite domain={domain} autoStart={autoEligible} />;
 
@@ -960,18 +961,88 @@ export function SectionBadge({ state }: { state: SectionState }) {
 
 /**
  * The homepage gave the run nothing, so no run was started: the reason, what
- * the owner can do about it, and one button that asks again. No form, since
- * nothing typed into one gets a run past a site it cannot reach.
+ * the owner can do about it, and a button that asks again. No business form,
+ * since nothing typed into one gets a run past a site it cannot reach.
+ *
+ * "Try again" was the only way off this screen, and it changes nothing for a
+ * mistyped address or the wrong one of two domains (2026-12-11). So the
+ * address can be changed here, while nothing has been made for the site
+ * (app/actions/first-site.ts `replaceSetupSite`), and the person can sign out.
  */
-export function SiteUnreachable({ domain, line, checking, onRetry }: { domain: string; line: string; checking: boolean; onRetry: () => void }) {
+export function SiteUnreachable({
+  workspaceId,
+  domain,
+  line,
+  checking,
+  onRetry,
+}: {
+  workspaceId?: string;
+  domain: string;
+  line: string;
+  checking: boolean;
+  onRetry: () => void;
+}) {
+  const [other, setOther] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [changing, startChange] = useTransition();
+  function change() {
+    if (!workspaceId || !other.trim()) return;
+    setError(null);
+    startChange(async () => {
+      const r = await replaceSetupSite(workspaceId, other).catch(() => ({ ok: false as const, error: "That did not go through. Try again in a moment." }));
+      if (!r.ok) return setError(r.error);
+      // A full load: everything on this screen was read for the old address.
+      window.location.assign("/onboarding");
+    });
+  }
   return (
     <div className="grid min-h-screen place-items-center bg-bg px-4 sm:px-6">
       <div className="w-full max-w-[560px] text-center">
         <h1 className="mb-2 text-[22px] font-semibold">We can’t reach {domain}</h1>
         <p className="mx-auto mb-5 max-w-[460px] text-[13.5px] leading-[1.6] text-ink-2">{line}</p>
-        <Button variant="accent" onClick={onRetry} disabled={checking}>
+        <Button variant="accent" onClick={onRetry} disabled={checking || changing}>
           {checking ? "Checking…" : "Try again"}
         </Button>
+        {workspaceId && (
+          <form
+            className="mx-auto mt-8 max-w-[420px] border-t border-line pt-6 text-left"
+            onSubmit={(e) => {
+              e.preventDefault();
+              change();
+            }}
+          >
+            <label htmlFor="other-site" className="mb-1.5 block text-[12.5px] font-medium text-ink-2">
+              Not the right address? Use a different website
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="other-site"
+                type="text"
+                inputMode="url"
+                autoComplete="url"
+                value={other}
+                onChange={(e) => setOther(e.target.value)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "other-site-error" : undefined}
+                placeholder="yourbusiness.com"
+                className="w-full rounded-[7px] border border-line bg-bg px-3 py-2.5 text-base focus:border-accent focus:outline-0 focus:ring-[3px] focus:ring-accent-soft sm:text-[14px]"
+              />
+              <Button type="submit" disabled={changing || !other.trim()} className="shrink-0 justify-center">
+                {changing ? "Checking…" : "Use this one"}
+              </Button>
+            </div>
+            {error && (
+              <p id="other-site-error" role="alert" className="mt-1.5 text-[12px] text-err-ink">
+                {error}
+              </p>
+            )}
+          </form>
+        )}
+        <form action={signOut} className="mt-6 text-[12.5px] text-ink-3">
+          <button type="submit" className="underline decoration-line underline-offset-[3px] hover:text-ink">
+            Sign out
+          </button>
+        </form>
       </div>
     </div>
   );

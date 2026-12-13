@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { DOMAIN_PATTERN, normalizeDomain } from "@/lib/domain/shape";
 import { hostKind, notOwnSiteMessage } from "@/lib/domain/own-site";
+import { EMAIL_INPUT_PATTERN, EMAIL_SHAPE_MESSAGE } from "@/lib/auth/email-shape";
 import { SubmitButton } from "./submit-button";
 
 const INPUT =
@@ -129,6 +130,8 @@ export function SignupSteps({ prefilledDomain, startOnDomain = false }: { prefil
               name="email"
               type="email"
               required
+              pattern={EMAIL_INPUT_PATTERN}
+              title={EMAIL_SHAPE_MESSAGE}
               autoComplete="email"
               className={INPUT}
               placeholder="you@yourbusiness.com"

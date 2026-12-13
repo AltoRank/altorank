@@ -9,9 +9,10 @@ import { firstSiteRow } from "@/lib/workspaces/first-site";
 import { accountNameFromDomain } from "@/lib/domain/account-name";
 import { normalizeDomain, DOMAIN_PATTERN } from "@/lib/growth-plan/build";
 import { checkDomainReachable } from "@/lib/domain/reachable";
+import { EMAIL_SHAPE_MESSAGE, emailLooksDeliverable } from "@/lib/auth/email-shape";
 import { landedAway, resolveOwnSite } from "@/lib/domain/own-site";
 import { SignupSteps } from "@/components/auth/signup-steps";
-import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_MAX_AGE, TAKEN_SIGNUP_COOKIE, TAKEN_SIGNUP_MAX_AGE } from "@/lib/auth/pending-signup";
+import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_MAX_AGE, PENDING_SIGNUP_USER_COOKIE, TAKEN_SIGNUP_COOKIE, TAKEN_SIGNUP_MAX_AGE } from "@/lib/auth/pending-signup";
 import { isAddressTaken } from "@/lib/auth/address-taken";
 import { emailSignInCode } from "@/lib/auth/code-signin";
 import { DEFAULT_AFTER_SIGN_IN } from "@/lib/auth/next-path";
@@ -59,10 +60,10 @@ async function signUp(formData: FormData) {
   if (!own.ok) {
     redirect("/signup?error=" + encodeURIComponent(own.reason) + carry);
   }
-  const domain = own.domain;
+  const typed = own.domain;
   // Without a workspace there is nothing to onboard, and the wizard would
   // bounce the new account to an empty "Your sites" page. Refuse up front.
-  if (!DOMAIN_PATTERN.test(domain)) {
+  if (!DOMAIN_PATTERN.test(typed)) {
     redirect("/signup?error=" + encodeURIComponent("Enter your website as a domain, like acme.com.") + carry);
   }
 
@@ -71,10 +72,13 @@ async function signUp(formData: FormData) {
   // phase - keywords, page check, plan, first draft - runs against a site that
   // is not there. Blocked here rather than discovered thirty articles later.
   // Only a name with no DNS at all is refused; see lib/domain/reachable.ts.
-  const reach = await checkDomainReachable(domain);
+  const reach = await checkDomainReachable(typed);
   if (!reach.ok) {
-    redirect("/signup?error=" + encodeURIComponent(reach.reason) + "&domain=" + encodeURIComponent(domain) + carry);
+    redirect("/signup?error=" + encodeURIComponent(reach.reason) + "&domain=" + encodeURIComponent(typed) + carry);
   }
+  // A site served on www alone is stored with it: every later read builds
+  // its address from this (lib/domain/reachable.ts `host`).
+  const domain = reach.host ?? typed;
   // A domain of their own that only forwards to a profile or a listing.
   const away = reach.verdict === "live" ? landedAway(reach.landed) : null;
   if (away) {
@@ -87,6 +91,12 @@ async function signUp(formData: FormData) {
   // anything else is asked, and the form comes back on the email.
   if (!email?.trim()) {
     redirect("/signup?domain=" + encodeURIComponent(domain) + carry);
+  }
+  // `me@gmail` passes the browser's own check, the code was sent to an
+  // address that cannot receive one, and the next page said "We sent a code"
+  // (2026-12-11). Asked again on the email step, the site kept.
+  if (!emailLooksDeliverable(email)) {
+    redirect("/signup?error=" + encodeURIComponent(EMAIL_SHAPE_MESSAGE) + "&domain=" + encodeURIComponent(domain) + "&step=email" + carry);
   }
 
   // The account's name, from the domain, because asking for both is asking
@@ -252,13 +262,16 @@ async function signUp(formData: FormData) {
   // The code is in their inbox; the page that takes it knows the address
   // from a short-lived cookie rather than the URL, so the address is not in
   // history, logs or a Referer.
-  (await cookies()).set(PENDING_SIGNUP_COOKIE, email, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/signup",
-    maxAge: PENDING_SIGNUP_MAX_AGE,
-  });
+  const jar = await cookies();
+  for (const [name, value] of [[PENDING_SIGNUP_COOKIE, email], [PENDING_SIGNUP_USER_COOKIE, userId]] as const) {
+    jar.set(name, value, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/signup",
+      maxAge: PENDING_SIGNUP_MAX_AGE,
+    });
+  }
   redirect("/signup/verify");
 }
 
@@ -284,7 +297,7 @@ async function emailCodeToTakenAddress() {
 }
 
 export default async function SignUpPage(props: {
-  searchParams: Promise<{ error?: string; success?: string; domain?: string; taken?: string }>;
+  searchParams: Promise<{ error?: string; success?: string; domain?: string; taken?: string; step?: string }>;
 }) {
   const searchParams = await props.searchParams;
   const domain = normalizeDomain(searchParams?.domain ?? "");
@@ -363,7 +376,7 @@ export default async function SignUpPage(props: {
         )}
         {/* The domain, then the email, then a code typed on the next page:
             no password, and no leaving the tab to click a link. */}
-        <SignupSteps prefilledDomain={prefilled} startOnDomain={Boolean(searchParams?.error)} />
+        <SignupSteps prefilledDomain={prefilled} startOnDomain={Boolean(searchParams?.error) && searchParams?.step !== "email"} />
       </form>
 
       <p className="text-center text-sm text-ink-3">

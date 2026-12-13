@@ -16,6 +16,7 @@ import { DEFAULT_AFTER_SIGN_IN, safeNextPath } from "@/lib/auth/next-path";
 import { normalizeCode } from "@/lib/auth/pending-signup";
 import { PENDING_SIGNIN_COOKIE } from "@/lib/auth/pending-signin";
 import { emailSignInCode } from "@/lib/auth/code-signin";
+import { EMAIL_SHAPE_MESSAGE, emailLooksDeliverable } from "@/lib/auth/email-shape";
 import { CODE_NOT_SENT, signinPath } from "@/lib/auth/signin-path";
 import { recordSignIn } from "@/lib/auth/signin-event";
 import { parseSignupSource, signupSourceFields } from "@/lib/auth/signup-source";
@@ -33,6 +34,9 @@ export async function requestSignInCode(formData: FormData) {
   const source = parseSignupSource(formData);
   const carry = Object.fromEntries(signupSourceFields(source));
   if (!email.includes("@")) redirect(signinPath("/signin", next, { error: "Enter your email address.", ...carry }));
+  // This door makes the account when the address has none, so `me@gmail`
+  // would make one no code can reach (lib/auth/email-shape.ts).
+  if (!emailLooksDeliverable(email)) redirect(signinPath("/signin", next, { error: EMAIL_SHAPE_MESSAGE, ...carry }));
   try {
     await emailSignInCode(email, next ?? DEFAULT_AFTER_SIGN_IN, source);
   } catch (e) {

@@ -85,6 +85,9 @@ export async function latestRun(
     .select(ARTICLE_COLUMNS)
     .eq("workspace_id", workspaceId)
     .gte("created_at", run.started_at)
+    // A draft that failed is not one the run wrote (events.ts `isRunDraft`).
+    .neq("status", "error")
+    .neq("status", "archived")
     .order("created_at", { ascending: true })
     .limit(MAX_LISTED_DRAFTS);
   const drafts = (rows as OnboardingRunArticle[] | null) ?? [];

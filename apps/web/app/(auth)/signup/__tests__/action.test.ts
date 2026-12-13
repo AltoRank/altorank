@@ -40,7 +40,8 @@ vi.mock("@/lib/auth/signup-reuse", () => ({ existingSignup: mocks.existingSignup
 
 import SignUpPage from "../page";
 import { AddressTakenError } from "@/lib/auth/address-taken";
-import { TAKEN_SIGNUP_COOKIE } from "@/lib/auth/pending-signup";
+import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_USER_COOKIE, TAKEN_SIGNUP_COOKIE } from "@/lib/auth/pending-signup";
+import { EMAIL_SHAPE_MESSAGE } from "@/lib/auth/email-shape";
 
 type Result = { data?: unknown; error: { message: string; code?: string } | null };
 
@@ -131,6 +132,40 @@ describe("the domain step on its own", () => {
     expect(url).toBe("/signup?domain=acme.com" + CARRY);
     expect(mocks.checkDomainReachable).toHaveBeenCalledWith("acme.com");
     expect(mocks.sendSignupConfirmation).not.toHaveBeenCalled();
+  });
+});
+
+describe("a site served on www alone", () => {
+  // 2026-12-11: the bare name had no address, so the signup was refused
+  // however the domain was typed (lib/domain/reachable.ts `host`).
+  it("is stored with www, and the email step keeps it", async () => {
+    mocks.checkDomainReachable.mockResolvedValue({ ok: true, verdict: "live", url: "https://www.acme.com", host: "www.acme.com" });
+    expect(await submit({ domain: "www.acme.com" })).toBe("/signup?domain=www.acme.com");
+    await submit(BASE);
+    expect(mocks.checkDomainReachable).toHaveBeenLastCalledWith("acme.com");
+    const site = admin.inserts.find((i) => i.table === "workspaces")?.row as { domain: string; name: string };
+    expect(site).toMatchObject({ domain: "www.acme.com", name: "www.acme.com" });
+    // The account is still named after the business, not after "www".
+    expect(admin.inserts.find((i) => i.table === "accounts")?.row).toMatchObject({ name: "Acme" });
+  });
+});
+
+describe("an email no code can reach", () => {
+  it("is asked again on the email step, the site kept, with nothing created", async () => {
+    // `me@gmail` passes the browser's own check.
+    const url = await submit({ ...BASE, email: "me@gmail", ...SOURCE });
+    expect(url).toBe("/signup?error=" + encodeURIComponent(EMAIL_SHAPE_MESSAGE) + "&domain=acme.com&step=email" + CARRY);
+    expect(mocks.sendSignupConfirmation).not.toHaveBeenCalled();
+    expect(admin.inserts).toEqual([]);
+  });
+});
+
+describe("the code page's cookies", () => {
+  it("holds the address and the user signup made, so the page can tell a confirmation made elsewhere", async () => {
+    await submit(BASE);
+    const opts = expect.objectContaining({ httpOnly: true, path: "/signup" });
+    expect(mocks.cookieSet).toHaveBeenCalledWith(PENDING_SIGNUP_COOKIE, "owner@acme.com", opts);
+    expect(mocks.cookieSet).toHaveBeenCalledWith(PENDING_SIGNUP_USER_COOKIE, "user-1", opts);
   });
 });
 
