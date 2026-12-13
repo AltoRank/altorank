@@ -211,7 +211,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
       otherSites={otherSites}
       // When a trial started now would end, on the server's clock, and
       // whether checkout adds VAT: the two facts the price box states.
-      offer={trialOfferFacts(new Date(), stripeTaxEnabled)}
+      offer={trialOfferFacts(new Date(), stripeTaxEnabled, workspace.auto_generate_weekly_limit ?? FREE_TIER_PACE)}
       // The run starts as soon as the site read lands, with what was read
       // shown beside it (components/onboarding/what-we-understood.tsx). On
       // unless ONBOARDING_AUTOSTART=0 puts the check screen back first.

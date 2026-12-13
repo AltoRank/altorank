@@ -24,6 +24,14 @@
 // describing a setting that did not exist.
 
 export const FREE_TIER_PACE = 7;
+
+/**
+ * The fewest articles a trial's first week should hold, from today on: one a
+ * day, or the site's own pace when that is lower (lib/plan/resume-week.ts
+ * `thinWeek`). Here, with the paces, so the offer can say the number it is
+ * held to (lib/billing/trial-offer.ts `trialWeekLine`).
+ */
+export const TRIAL_WEEK_FLOOR = 7;
 export const PAID_DEFAULT_PACE = 7;
 
 /**
