@@ -118,4 +118,33 @@ describe("checkDomainReachable", () => {
     });
     await expect(checkDomainReachable("acme.com")).resolves.toMatchObject({ ok: false });
   });
+
+  // 2026-12-11: a name that resolved to 127.0.0.1 passed signup and was read.
+  it.each([["127.0.0.1"], ["169.254.169.254"], ["10.1.2.3"], ["::1"]])("refuses a name that resolves inside a network (%s), and sends it nothing", async (address) => {
+    lookup.mockResolvedValue([{ address, family: address.includes(":") ? 6 : 4 }]);
+    const r = await checkDomainReachable("inside-name.com");
+    expect(r).toMatchObject({ ok: false, verdict: "no-dns" });
+    expect(r.ok === false && r.reason).toContain("private or local address");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a www-only site whose www resolves inside a network", async () => {
+    lookup.mockImplementation(async (host: string) => {
+      if (host === "www.inside-name.com") return [{ address: "192.168.0.4", family: 4 }];
+      throw new Error("ENOTFOUND");
+    });
+    expect(await checkDomainReachable("inside-name.com")).toMatchObject({ ok: false, verdict: "no-dns", reason: expect.stringContaining("private or local") });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("takes a private address as a site on an install that reads its own network", async () => {
+    process.env.ALTORANK_ALLOW_PRIVATE_FETCH = "1";
+    try {
+      lookup.mockResolvedValue([{ address: "10.1.2.3", family: 4 }]);
+      fetchMock.mockResolvedValue(new Response("", { status: 200 }));
+      expect(await checkDomainReachable("intranet-name.com")).toMatchObject({ ok: true, verdict: "live" });
+    } finally {
+      delete process.env.ALTORANK_ALLOW_PRIVATE_FETCH;
+    }
+  });
 });

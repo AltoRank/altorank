@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notice, readNotice } from "@/lib/auth/notice";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
@@ -31,7 +32,7 @@ async function joinWithInvite(formData: FormData) {
   if (lookup.status !== "open") redirect(invitePath(token));
   const { invite } = lookup;
 
-  if (password.length < 8) redirect(back({ error: "Use at least 8 characters for your password." }));
+  if (password.length < 8) redirect(back(notice("Use at least 8 characters for your password.")));
 
   try {
     await sendSignupConfirmation({
@@ -45,9 +46,9 @@ async function joinWithInvite(formData: FormData) {
     const message = e instanceof Error ? e.message : "Could not create your login";
     // The address already has a login: the way in is sign-in, not a second account.
     if (/already (been )?registered|already exists/i.test(message)) {
-      redirect(back({ error: "This address already has a login. Sign in to accept the invitation." }));
+      redirect(back(notice("This address already has a login. Sign in to accept the invitation.")));
     }
-    redirect(back({ error: authErrorMessage(message) }));
+    redirect(back(notice(authErrorMessage(message))));
   }
 
   redirect(back({ sent: "1" }));
@@ -59,6 +60,8 @@ export default async function JoinPage(props: {
 }) {
   const { token } = await props.params;
   const searchParams = await props.searchParams;
+  // Only a sentence this app signed is shown (lib/auth/notice.ts).
+  const shownError = readNotice(searchParams);
 
   // Somebody already signed in accepts from the invite page itself.
   const supabase = await createClient();
@@ -94,8 +97,8 @@ export default async function JoinPage(props: {
 
       <form action={joinWithInvite} className="space-y-4">
         <input type="hidden" name="token" value={token} />
-        {searchParams?.error && (
-          <div className="text-sm text-err-ink bg-err-soft px-3 py-2 rounded-lg">{searchParams.error}</div>
+        {shownError && (
+          <div className="text-sm text-err-ink bg-err-soft px-3 py-2 rounded-lg">{shownError}</div>
         )}
         <div>
           <label className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-ink-3 mb-1.5 block">

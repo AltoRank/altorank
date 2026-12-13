@@ -23,6 +23,7 @@
 // Run from the generate cron, beside the other things the schedule has to
 // say out loud (./schedule-events.ts). Neither can fail the run.
 
+import { marketName } from "@/lib/onboarding/locale";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountRecipients } from "./account-recipients";
 import { emailHeader, esc, trialGateUrl } from "./article-emails";
@@ -81,13 +82,15 @@ export interface GateFollowupFacts {
   /** The owner put the first article on their own site (lib/found-on-site). */
   live: boolean;
   topics: NextTopic[];
+  /** The country the counts were measured in, as it reads after "in" (lib/onboarding/locale.ts `marketName`). */
+  market?: string | null;
 }
 
 const link = (href: string, text: string) => `<a href="${esc(href)}" style="color:${EMAIL_INK_2};">${esc(text)}</a>`;
 
 /** "searched about 4,400 times a month", or nothing when the count is unknown or zero. */
-function searched(volume: number | null): string {
-  return volume && volume > 0 ? `, searched about ${volume.toLocaleString("en")} times a month` : "";
+function searched(volume: number | null, market?: string | null): string {
+  return volume && volume > 0 ? `, searched about ${volume.toLocaleString("en")} times a month${market ? ` in ${market}` : ""}` : "";
 }
 
 /** A day after the gate: what the trial would write next, by name. */
@@ -105,7 +108,7 @@ export function renderGateFollowupTopics(a: GateFollowupFacts, recipient: string
           (a.live ? ` You put it on your site, so it can already be found.` : ""),
       ) +
       emailParagraph(`One article gets found for one search. A site gets found by adding one every week. These are ready to write next:`) +
-      a.topics.map((t) => emailParagraph(`<strong>${esc(t.term)}</strong>${esc(searched(t.volume))}`)).join("") +
+      a.topics.map((t) => emailParagraph(`<strong>${esc(t.term)}</strong>${esc(searched(t.volume, a.market))}`)).join("") +
       emailParagraph(`The ${TRIAL_DAYS}-day trial writes them. A card is required, €0 is charged today, then ${esc(priceLabel("month"))} unless you cancel first.`) +
       emailButton(trialGateUrl(), "See your next articles") +
       (why ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:${EMAIL_INK_3};">Not for you? ${link(why, "Tell us what stopped you")}. It takes one click.</p>` : ""),
@@ -140,7 +143,10 @@ export async function gateFollowupFacts(supabase: SupabaseClient, workspaceId: s
   if (!run || !article?.title || article.status === "error" || !(article.word_count && article.word_count > 0)) return null;
   const names = nextArticles(run.planned ?? [], held?.topics, article.keyword);
   let volumes = new Map<string, number | null>();
+  let market: string | null = null;
   if (names.length) {
+    const { data: site } = await supabase.from("workspaces").select("location_code").eq("id", workspaceId).maybeSingle();
+    market = marketName((site?.location_code as number | null | undefined) ?? null);
     const { data } = await supabase.from("keywords").select("term, volume").eq("workspace_id", workspaceId).in("term", names);
     volumes = new Map((data ?? []).map((k) => [(k.term as string).trim().toLowerCase(), (k.volume as number | null) ?? null]));
   }
@@ -150,6 +156,7 @@ export async function gateFollowupFacts(supabase: SupabaseClient, workspaceId: s
     title: article.title,
     live: article.status === "live",
     topics: names.map((term) => ({ term, volume: volumes.get(term.trim().toLowerCase()) ?? null })),
+    market,
   };
 }
 

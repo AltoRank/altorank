@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { noticeQuery, readNotice } from "@/lib/auth/notice";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
@@ -17,7 +18,7 @@ export const metadata: Metadata = { title: "Reset password" };
 async function requestReset(formData: FormData) {
   "use server";
   const email = (formData.get("email") as string)?.trim();
-  if (!email) redirect("/reset-password?error=" + encodeURIComponent("Enter your email."));
+  if (!email) redirect("/reset-password?" + noticeQuery("Enter your email."));
 
   // Sent by us (lib/email/auth-emails.ts), not by Supabase's mailer, so the
   // template lives in the repo. The link goes to /callback?token_hash=…, which
@@ -55,6 +56,8 @@ export default async function ResetPasswordPage(props: {
   searchParams: Promise<{ sent?: string; error?: string }>;
 }) {
   const searchParams = await props.searchParams;
+  // Only a sentence this app signed is shown (lib/auth/notice.ts).
+  const shownError = readNotice(searchParams);
 
   return (
     <div className="space-y-6">
@@ -71,9 +74,9 @@ export default async function ResetPasswordPage(props: {
             If that account exists, a reset link is on its way. Check your inbox.
           </div>
         )}
-        {searchParams?.error && (
+        {shownError && (
           <div className="text-sm text-err-ink bg-err-soft px-3 py-2 rounded-lg">
-            {searchParams.error}
+            {shownError}
           </div>
         )}
         <div>

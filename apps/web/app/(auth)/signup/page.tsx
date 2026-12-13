@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notice, noticeQuery, readNotice } from "@/lib/auth/notice";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
@@ -58,13 +59,13 @@ async function signUp(formData: FormData) {
   // "website", and the first look read the shortener's own page.
   const own = await resolveOwnSite((formData.get("domain") as string | null) ?? "");
   if (!own.ok) {
-    redirect("/signup?error=" + encodeURIComponent(own.reason) + carry);
+    redirect("/signup?" + noticeQuery(own.reason) + carry);
   }
   const typed = own.domain;
   // Without a workspace there is nothing to onboard, and the wizard would
   // bounce the new account to an empty "Your sites" page. Refuse up front.
   if (!DOMAIN_PATTERN.test(typed)) {
-    redirect("/signup?error=" + encodeURIComponent("Enter your website as a domain, like acme.com.") + carry);
+    redirect("/signup?" + noticeQuery("Enter your website as a domain, like acme.com.") + carry);
   }
 
   // The pattern above is shape only, and a name that resolves to nothing still
@@ -74,7 +75,7 @@ async function signUp(formData: FormData) {
   // Only a name with no DNS at all is refused; see lib/domain/reachable.ts.
   const reach = await checkDomainReachable(typed);
   if (!reach.ok) {
-    redirect("/signup?error=" + encodeURIComponent(reach.reason) + "&domain=" + encodeURIComponent(typed) + carry);
+    redirect("/signup?" + noticeQuery(reach.reason) + "&domain=" + encodeURIComponent(typed) + carry);
   }
   // A site served on www alone is stored with it: every later read builds
   // its address from this (lib/domain/reachable.ts `host`).
@@ -82,7 +83,7 @@ async function signUp(formData: FormData) {
   // A domain of their own that only forwards to a profile or a listing.
   const away = reach.verdict === "live" ? landedAway(reach.landed) : null;
   if (away) {
-    redirect("/signup?error=" + encodeURIComponent(away.reason) + carry);
+    redirect("/signup?" + noticeQuery(away.reason) + carry);
   }
 
   // The domain step on its own: the form asks one question at a time, and
@@ -96,7 +97,7 @@ async function signUp(formData: FormData) {
   // address that cannot receive one, and the next page said "We sent a code"
   // (2026-12-11). Asked again on the email step, the site kept.
   if (!emailLooksDeliverable(email)) {
-    redirect("/signup?error=" + encodeURIComponent(EMAIL_SHAPE_MESSAGE) + "&domain=" + encodeURIComponent(domain) + "&step=email" + carry);
+    redirect("/signup?" + noticeQuery(EMAIL_SHAPE_MESSAGE) + "&domain=" + encodeURIComponent(domain) + "&step=email" + carry);
   }
 
   // The account's name, from the domain, because asking for both is asking
@@ -128,8 +129,7 @@ async function signUp(formData: FormData) {
       redirect("/signup?taken=1" + carry);
     }
     redirect(
-      "/signup?error=" +
-        encodeURIComponent(authErrorMessage(e instanceof Error ? e.message : "Could not create the account")) +
+      "/signup?" + noticeQuery(authErrorMessage(e instanceof Error ? e.message : "Could not create the account")) +
         carry,
     );
   }
@@ -195,7 +195,7 @@ async function signUp(formData: FormData) {
         message: `The account row could not be created, so the user has no account: ${lastError}`,
         context: { stage: "account", userId: data.user.id, domain, ...attribution },
       });
-      redirect("/signup?error=" + encodeURIComponent(`Could not set up your workspace: ${lastError}`) + carry);
+      redirect("/signup?" + noticeQuery(`Could not set up your workspace: ${lastError}`) + carry);
     }
 
     const { error: memberError } = alreadyMember
@@ -214,8 +214,7 @@ async function signUp(formData: FormData) {
         context: { stage: "member", userId: data.user.id, domain, ...attribution },
       });
       redirect(
-        "/signup?error=" +
-          encodeURIComponent(`Could not finish setting up your account: ${memberError.message}`) +
+        "/signup?" + noticeQuery(`Could not finish setting up your account: ${memberError.message}`) +
           carry,
       );
     }
@@ -290,16 +289,18 @@ async function emailCodeToTakenAddress() {
     await emailSignInCode(email, DEFAULT_AFTER_SIGN_IN);
   } catch (e) {
     console.error(`[signup] sign-in code for a taken address failed: ${e instanceof Error ? e.message : String(e)}`);
-    redirect(signinPath("/signin", null, { error: CODE_NOT_SENT }));
+    redirect(signinPath("/signin", null, notice(CODE_NOT_SENT)));
   }
   jar.delete({ name: TAKEN_SIGNUP_COOKIE, path: "/signup" });
   redirect(signinPath("/signin/code", null, { step: "code" }));
 }
 
 export default async function SignUpPage(props: {
-  searchParams: Promise<{ error?: string; success?: string; domain?: string; taken?: string; step?: string }>;
+  searchParams: Promise<{ error?: string; nk?: string; success?: string; domain?: string; taken?: string; step?: string }>;
 }) {
   const searchParams = await props.searchParams;
+  // Only a sentence this app signed is shown (lib/auth/notice.ts).
+  const shownError = readNotice(searchParams);
   const domain = normalizeDomain(searchParams?.domain ?? "");
   const prefilled = DOMAIN_PATTERN.test(domain) ? domain : null;
   // Read the same way the action reads them, so only values that pass the
@@ -369,9 +370,9 @@ export default async function SignUpPage(props: {
             {searchParams.success}
           </div>
         )}
-        {searchParams?.error && (
+        {shownError && (
           <div role="alert" className="text-sm text-err-ink bg-err-soft px-3 py-2 rounded-lg">
-            {searchParams.error}
+            {shownError}
           </div>
         )}
         {/* The domain, then the email, then a code typed on the next page:

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { readNotice } from "@/lib/auth/notice";
 import { redirect } from "next/navigation";
 import AuthFrame from "@/app/(auth)/layout";
 import { addFirstSite } from "@/app/actions/first-site";
@@ -29,6 +30,8 @@ export default async function FirstSitePage(props: {
   searchParams: Promise<{ error?: string; domain?: string }>;
 }) {
   const searchParams = await props.searchParams;
+  // Only a sentence this app signed is shown (lib/auth/notice.ts).
+  const shownError = readNotice(searchParams);
   if (await getScopedWorkspaceId()) redirect("/onboarding");
 
   const supabase = await createClient();
@@ -61,9 +64,9 @@ export default async function FirstSitePage(props: {
         </div>
 
         <form action={addFirstSite} className="space-y-4">
-          {searchParams?.error && (
+          {shownError && (
             <div role="alert" className="text-sm text-err-ink bg-err-soft px-3 py-2 rounded-lg">
-              {searchParams.error}
+              {shownError}
             </div>
           )}
           <div>

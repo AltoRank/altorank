@@ -68,18 +68,8 @@ export async function setupFinishedElsewhere(
   return (count ?? 0) > 0;
 }
 
-/**
- * Whether this site's latest first look planned nothing (`nothing_planned`,
- * lib/onboarding/events.ts).
- *
- * The generate cron asks it before it buys qualification or emails "has run
- * out of keywords ... Find more keywords" to an account before its trial: the
- * setup screen has just told that person a member of the team will write to
- * them, and the Keywords page the email links to is behind the trial they
- * have not started (review, 2026-09-29). A failed read answers false: the
- * cron then does what it did before this existed.
- */
-export async function firstLookPlannedNothing(supabase: SupabaseClient, workspaceId: string): Promise<boolean> {
+/** The status of this site's latest first look, or null when it has none or the read failed. */
+export async function latestFirstLookStatus(supabase: SupabaseClient, workspaceId: string): Promise<string | null> {
   const { data, error } = await supabase
     .from("onboarding_runs")
     .select("status")
@@ -89,7 +79,36 @@ export async function firstLookPlannedNothing(supabase: SupabaseClient, workspac
     .maybeSingle();
   if (error) {
     console.error(`[onboarding] latest run for ${workspaceId}: ${error.message}`);
-    return false;
+    return null;
   }
-  return (data as { status?: string } | null)?.status === "nothing_planned";
+  return (data as { status?: string } | null)?.status ?? null;
 }
+
+/**
+ * Why the generate cron leaves an account before its trial alone, or null
+ * when it may go on: the latest first look is still running, failed, or
+ * planned nothing.
+ *
+ * Until 2026-12-11 only `nothing_planned` held it. A first look that hung
+ * passed, and the cron bought about thirty results pages and as many model
+ * calls for that account on each of its four daily runs, for an account that
+ * had not started a trial and whose own setup screen was already offering it
+ * another try. The one that planned nothing had been told a member of the
+ * team would write to it, and was emailed "has run out of keywords ... Find
+ * more keywords" with a link to a page behind the trial it had not started
+ * (review, 2026-09-29).
+ *
+ * `partial` is not held: that first look planned articles and wrote none,
+ * and the cron writes the one it planned for today. It buys no research to
+ * do it (`firstLookPlannedOnly`). A site with no first look answers null:
+ * the cron does what it did before.
+ */
+export function firstLookHold(status: string | null): string | null {
+  if (status === "nothing_planned") return "the first look planned nothing and the account is before its trial; a person follows up";
+  if (status === "running") return "the first look is still running and the account is before its trial; nothing is researched beside it";
+  if (status === "error") return "the first look failed and the account is before its trial; its setup screen offers another try";
+  return null;
+}
+
+/** A first look that planned articles and wrote none: the cron writes what it planned, and judges nothing new. */
+export const firstLookPlannedOnly = (status: string | null): boolean => status === "partial";

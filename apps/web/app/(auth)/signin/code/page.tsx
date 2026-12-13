@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notice, readNotice } from "@/lib/auth/notice";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -22,12 +23,15 @@ export default async function SignInCodePage(props: {
   searchParams: Promise<{ step?: string; error?: string; next?: string } & Record<string, string | string[] | undefined>>;
 }) {
   const searchParams = await props.searchParams;
-  const { step, error, next: rawNext } = searchParams;
+  const { step, next: rawNext } = searchParams;
+  // Only a sentence this app signed is shown, here or on the page this one
+  // forwards to (lib/auth/notice.ts).
+  const error = readNotice(searchParams);
   const next = safeNextPath(rawNext);
   const email = (await cookies()).get(PENDING_SIGNIN_COOKIE)?.value ?? null;
   if (step !== "code" || email === null) {
     const carry = Object.fromEntries(signupSourceFields(parseSignupSource(searchParams)));
-    redirect(signinPath("/signin", next, { ...(error ? { error } : {}), ...carry }));
+    redirect(signinPath("/signin", next, { ...(error ? notice(error) : {}), ...carry }));
   }
 
   return (

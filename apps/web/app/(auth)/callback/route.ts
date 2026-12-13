@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { notice, noticeQuery } from "@/lib/auth/notice";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { sendWelcome } from "@/lib/auth/welcome";
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
     }
     // To the code form, still holding where the link was going: a code is
     // the way in that needs nothing the person may not have.
-    return NextResponse.redirect(`${origin}${signinPath("/signin", requestedNext, { error: EXPIRED_LINK_MESSAGE })}`);
+    return NextResponse.redirect(`${origin}${signinPath("/signin", requestedNext, notice(EXPIRED_LINK_MESSAGE))}`);
   }
 
   if (code) {
@@ -62,5 +63,5 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.redirect(`${origin}/signin?error=Could+not+authenticate`);
+  return NextResponse.redirect(`${origin}/signin?${noticeQuery("Could not authenticate")}`);
 }

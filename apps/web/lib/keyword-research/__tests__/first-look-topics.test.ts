@@ -205,6 +205,16 @@ describe("the brief", () => {
     expect(selectionReasons(c)[1]).toMatch(/demand is unmeasured/);
   });
 
+  it("names the country a search count was measured in", () => {
+    const c = chosen([article(1, "housing grant"), article(2, "housing grant"), article(3, "housing grant")]);
+    expect(selectionReasons(c, "Spain")[1]).toBe("No search volume is reported for it in Spain yet, so demand is unmeasured: it was chosen for how well it fits your readers.");
+    const measured = { ...c, volume: 1300, score: { ...c.score, demandMeasured: true } };
+    expect(selectionReasons(measured, "the United States")[1]).toBe("About 1,300 searches a month in the United States.");
+    expect(selectionReasons(measured)[1]).toBe("About 1,300 searches a month in your market.");
+    const brief = topicBrief(measured, { fingerprint, domain: "relief.example", market: "the United States" })!;
+    expect(brief.reason).toContain("About 1,300 searches a month in the United States.");
+  });
+
   it("is lower confidence on one article, and still passes the check", () => {
     const c = chosen([article(1, "housing grant"), provider(2), provider(3)], 480);
     const brief = topicBrief(c, { fingerprint, domain: "relief.example" })!;

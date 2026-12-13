@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notice, noticeQuery, readNotice } from "@/lib/auth/notice";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -32,9 +33,9 @@ function forgetPending(jar: Awaited<ReturnType<typeof cookies>>) {
 async function verify(formData: FormData) {
   "use server";
   const email = (await cookies()).get(PENDING_SIGNUP_COOKIE)?.value;
-  if (!email) redirect("/signup?error=" + encodeURIComponent("That code page expired. Enter your email again for a new code."));
+  if (!email) redirect("/signup?" + noticeQuery("That code page expired. Enter your email again for a new code."));
   const token = normalizeCode(formData.get("code"));
-  if (!token) redirect("/signup/verify?error=" + encodeURIComponent("Enter the code from the email: six digits."));
+  if (!token) redirect("/signup/verify?" + noticeQuery("Enter the code from the email: six digits."));
 
   const supabase = await createClient();
   // `email` is the current name for a signup code; `signup` is the older one
@@ -45,7 +46,7 @@ async function verify(formData: FormData) {
     // The link in the same email was opened somewhere else: the code is used
     // up and the account is fine.
     if (await confirmedElsewhere((await cookies()).get(PENDING_SIGNUP_USER_COOKIE)?.value)) redirect("/signup/verify?confirmed=1");
-    redirect("/signup/verify?error=" + encodeURIComponent("That code did not work. It may have expired: check the newest email, or send a new code."));
+    redirect("/signup/verify?" + noticeQuery("That code did not work. It may have expired: check the newest email, or send a new code."));
   }
   await sendWelcome(data.user.id);
   forgetPending(await cookies());
@@ -62,7 +63,7 @@ async function resend() {
     // A confirmed address is refused a signup code, every time: waiting a
     // minute changes nothing.
     if (isAddressTaken(e)) redirect("/signup/verify?confirmed=1");
-    redirect("/signup/verify?error=" + encodeURIComponent("A new code could not be sent. Wait a minute and try again."));
+    redirect("/signup/verify?" + noticeQuery("A new code could not be sent. Wait a minute and try again."));
   }
   redirect("/signup/verify?sent=1");
 }
@@ -80,14 +81,17 @@ async function signInHere() {
     await emailSignInCode(email, AFTER);
   } catch (e) {
     console.error(`[signup] sign-in code for an address confirmed elsewhere failed: ${e instanceof Error ? e.message : String(e)}`);
-    redirect(signinPath("/signin", AFTER, { error: CODE_NOT_SENT }));
+    redirect(signinPath("/signin", AFTER, { ...notice(CODE_NOT_SENT) }));
   }
   forgetPending(jar);
   redirect(signinPath("/signin/code", AFTER, { step: "code" }));
 }
 
-export default async function VerifySignupPage(props: { searchParams: Promise<{ error?: string; sent?: string; confirmed?: string }> }) {
-  const { error, sent, confirmed } = await props.searchParams;
+export default async function VerifySignupPage(props: { searchParams: Promise<{ error?: string; nk?: string; sent?: string; confirmed?: string }> }) {
+  const searchParams = await props.searchParams;
+  const { sent, confirmed } = searchParams;
+  // Only a sentence this app signed is shown (lib/auth/notice.ts).
+  const error = readNotice(searchParams);
   const jar = await cookies();
   const email = jar.get(PENDING_SIGNUP_COOKIE)?.value;
   if (!email) redirect("/signup");

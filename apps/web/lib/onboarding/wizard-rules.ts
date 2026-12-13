@@ -12,6 +12,7 @@ import type { BusinessProfile } from "./profile-shape";
 import type { CompetitorSuggestion } from "./competitor-suggestions";
 import type { SiteDetails } from "./output-settings";
 import { DOMAIN_PATTERN } from "@/lib/domain/shape";
+import { researchMarket } from "./locale";
 
 const DOMAIN_SHAPE = DOMAIN_PATTERN;
 const hostOf = (s: string) => s.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "").toLowerCase();
@@ -80,9 +81,19 @@ export function businessLine(profile: Pick<BusinessProfile, "name" | "descriptio
   return [name, first].filter(Boolean).join(" · ");
 }
 
-/** "Italian · Italy": always on screen, because these two decide the market every search is read in. */
+/**
+ * "Italian · Italy": always on screen, because these two decide the market
+ * every search is read in. What research will use, not what the profile
+ * says, when those differ (lib/onboarding/locale.ts `researchMarket`).
+ */
 export function localeLine(profile: Pick<BusinessProfile, "language" | "country">): string {
-  return [profile.language.trim() || "English", profile.country.trim() || "Global (English)"].join(" · ");
+  const market = researchMarket(profile.language, profile.country);
+  return [market.language, market.country].join(" · ");
+}
+
+/** The stand-in a profile's language or country would get, in a sentence; null when it gets none. */
+export function localeStandIn(profile: Pick<BusinessProfile, "language" | "country">): string | null {
+  return researchMarket(profile.language, profile.country).note;
 }
 
 /** The first sentence of a description, for a collapsed line. */

@@ -105,6 +105,7 @@ import { fetchAdvancedSerp, type SerpData } from "@/lib/seo/brief-data";
 import { hasDataForSEOCredentials } from "@/lib/seo/client";
 import { classifyIntent } from "@/lib/seo/intent";
 import { looksLikePost, readSiteUrls } from "@/lib/seo/site-urls";
+import { localeLabels, marketName } from "./locale";
 import { decoratePlannedKeywords, type PlannedEntry } from "./plan";
 import { nextOpenDates, PLAN_MAX_ENTRIES } from "./plan-limits";
 import { timed } from "./timings";
@@ -319,6 +320,14 @@ export async function planFirstLook(
   const business = (workspace.business_profile ?? null) as (FitProfile & { conversionUrl?: string | null }) | null;
   const languageCode = languageCodeOf(workspace.language);
   const locale = { languageCode, locationCode: workspace.location_code ?? 2840 };
+  // The language topics are asked for is the one they are measured and
+  // written in: the saved column, by name. The profile's own word was used
+  // here, and a profile that said "Croatian" over a column that said English
+  // got Croatian searches measured as English and an English article
+  // (2026-12-11).
+  const writtenIn = localeLabels(workspace.language, locale.locationCode).language;
+  // The country every count below was measured in, for the sentences that quote one.
+  const market = marketName(locale.locationCode);
   // The context the writer checks the brief under (lib/content/generate.ts
   // `assertAutonomousTopic`): the same four facts, so the brief written here
   // is the one it reads back, not a pending verdict it judges again.
@@ -367,7 +376,7 @@ export async function planFirstLook(
     const prompt = suggestTopicsPrompt({
       business: business ?? { name: domain },
       domain,
-      language: business?.language || workspace.language || "English",
+      language: writtenIn,
       pages,
       pageSlugs: own.slugs,
       pageQuestions: own.questions,
@@ -437,7 +446,7 @@ export async function planFirstLook(
   const serpOf = opts.serp ?? ((term: string, at: typeof locale) => fetchAdvancedSerp(term, at, { rich: true }));
   const briefFor = (c: Candidate, how: { rung: FirstLookRung; borrowed?: BorrowedEvidence | null }): Opportunity | null => {
     const chosen: ChosenTopic = { topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages };
-    return topicBrief(chosen, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now, ...how });
+    return topicBrief(chosen, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now, market, ...how });
   };
   const accepted: Candidate[] = [];
   // Removed as providers' pages, read and scored all the same: the floor's choice.
@@ -545,7 +554,7 @@ export async function planFirstLook(
     const prompt = secondAskPrompt({
       business: business ?? { name: domain },
       domain,
-      language: business?.language || workspace.language || "English",
+      language: writtenIn,
       tried: [...seen],
     });
     summary.modelCalls++;
@@ -606,7 +615,7 @@ export async function planFirstLook(
     // list of them.
     if (!accepted.length && floorPool.length) {
       const c = floorPool[0];
-      c.brief = uncitedBrief({ topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages }, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now });
+      c.brief = uncitedBrief({ topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages }, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now, market });
       c.rung = "uncited";
       accepted.push(c);
     }
@@ -698,7 +707,7 @@ export async function planFirstLook(
 
   for (const c of picks.slice(0, plan.length)) {
     selection.set(c.topic.query, {
-      reasons: selectionReasons({ topic: c.topic, score: c.score, volume: c.volume, page: c.page! }),
+      reasons: selectionReasons({ topic: c.topic, score: c.score, volume: c.volume, page: c.page! }, market),
       score: c.score.total,
       volume: c.volume,
       difficulty: c.difficulty,

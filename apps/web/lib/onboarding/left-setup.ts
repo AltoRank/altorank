@@ -26,7 +26,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { recordEvent } from "@/lib/observability/record";
 import type { BusinessProfile } from "./profile-shape";
 import { finishBlocker } from "./wizard-rules";
-import { resolveLocale } from "./locale";
+import { resolveLocale, researchMarket } from "./locale";
 import { startRun } from "./run-store";
 import { dispatchWorker } from "./run-dispatch";
 import { providerRetryAllowed } from "./provider-retry-gate";
@@ -125,6 +125,13 @@ export async function startLeftSetups(
     const profile = startable(draft) ? draft : read;
     if (!startable(profile)) {
       out.push({ workspaceId, skipped: "nothing to write about" });
+      continue;
+    }
+    // A language or a country we have nothing for: the screen stops on the
+    // form and says which stand-in research would use. Nobody is there to
+    // read that, so nothing is bought on a market the person never chose.
+    if (!researchMarket(profile.language, profile.country).exact) {
+      out.push({ workspaceId, skipped: "market not supported" });
       continue;
     }
     if (!(await allowed(supabase, site.account_id, workspaceId).catch(() => false))) {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { notice } from "@/lib/auth/notice";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -105,7 +106,7 @@ describe("/signin", () => {
   });
 
   it("announces an error", async () => {
-    const html = await page({ error: "That link has expired. We can email you a new code." });
+    const html = await page(notice("That link has expired. We can email you a new code."));
     expect(html).toMatch(/<div role="alert"[^>]*>That link has expired\. We can email you a new code\.<\/div>/);
   });
 });
@@ -129,9 +130,9 @@ describe("the sign-in actions", () => {
   });
 
   it("keeps a code request's error on /signin, where the form is", async () => {
-    expect(await redirectOf(requestSignInCode(form({ email: "nope", next: "/dashboard" })))).toBe("/signin?error=Enter+your+email+address.&next=%2Fdashboard");
+    expect(await redirectOf(requestSignInCode(form({ email: "nope", next: "/dashboard" })))).toBe(`/signin?${new URLSearchParams({ ...notice("Enter your email address."), next: "/dashboard" })}`);
     mocks.sendSignInCode.mockRejectedValueOnce(new Error("provider down"));
-    expect(await redirectOf(requestSignInCode(form({ email: "owner@example.com" })))).toBe("/signin?error=The+code+could+not+be+sent.+Try+again+in+a+minute.");
+    expect(await redirectOf(requestSignInCode(form({ email: "owner@example.com" })))).toBe(`/signin?${new URLSearchParams(notice("The code could not be sent. Try again in a minute."))}`);
   });
 
   it("signs in with the typed code, says how, and goes where the email was going", async () => {
@@ -143,7 +144,7 @@ describe("the sign-in actions", () => {
   });
 
   it("sends a code page whose address is gone back to /signin to ask again", async () => {
-    expect(await redirectOf(verifySignInCode(form({ code: "123456", next: "/dashboard" })))).toBe("/signin?error=That+code+page+expired.+Ask+for+a+new+code.&next=%2Fdashboard");
+    expect(await redirectOf(verifySignInCode(form({ code: "123456", next: "/dashboard" })))).toBe(`/signin?${new URLSearchParams({ ...notice("That code page expired. Ask for a new code."), next: "/dashboard" })}`);
   });
 
   it("returns a wrong password to the password form with next, in words that point at the code", async () => {
@@ -174,8 +175,8 @@ describe("/signin/code", () => {
 
   it("sends anyone without a code on its way to /signin's form, keeping next and the error", async () => {
     expect(await redirectOf(SignInCodePage({ searchParams: Promise.resolve({ next: "/articles?status=review" }) }))).toBe("/signin?next=%2Farticles%3Fstatus%3Dreview");
-    expect(await redirectOf(SignInCodePage({ searchParams: Promise.resolve({ step: "code", error: "Enter the code from the email." }) }))).toBe(
-      "/signin?error=Enter+the+code+from+the+email.",
+    expect(await redirectOf(SignInCodePage({ searchParams: Promise.resolve({ step: "code", ...notice("Enter the code from the email.") }) }))).toBe(
+      `/signin?${new URLSearchParams(notice("Enter the code from the email."))}`,
     );
   });
 });
