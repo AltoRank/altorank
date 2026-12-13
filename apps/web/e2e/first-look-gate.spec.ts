@@ -84,7 +84,13 @@ test("one clock to the gate, a price box that sells, a bar on the same plan, and
   await expect(page.getByRole("group", { name: "What stopped you" })).toHaveCount(0);
   await page.getByRole("button", { name: "Not starting the trial? Tell us what stopped you" }).click();
   await page.getByRole("group", { name: "What stopped you" }).getByRole("button", { name: "It costs too much" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Thank you. That is what we needed to know." })).toBeVisible();
+  // "It costs too much" is answered, not thanked: what the price is for, on
+  // the plan the box is on, and the trial button again.
+  const answer = page.getByRole("status").filter({ hasText: "Thank you. Here is what that price is for." });
+  await expect(answer).toBeVisible();
+  await expect(answer).toContainText(/€69 a month is about \d+ articles at \d+ a week/);
+  await expect(answer).toContainText("Paying yearly is €690: two months free (save €138).");
+  await expect(answer.getByRole("button", { name: "Start 7-day trial, paid yearly" })).toBeVisible();
   const { data: answers } = await admin().from("system_events").select("context").eq("account_id", signedIn.accountId).eq("source", "onboarding.step").eq("context->>step", "gate_answer");
   expect((answers ?? []).map((a) => a.context)).toEqual([expect.objectContaining({ reason: "price", via: "gate" })]);
 
