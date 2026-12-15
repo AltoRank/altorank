@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   auth: { user: { id: "u1", email: "Owner@Acme-Shop.example" }, accountId: "acc1", role: "owner" },
   gate: "gated" as "gated" | "open" | "bypassed",
   unsubscribed: [] as string[],
+  unavailable: false,
   article: { id: "a1", title: "Acme kits", state: "written" } as { id: string; title: string; state: "outlined" | "written" } | null,
   send: vi.fn(),
 }));
@@ -16,7 +17,10 @@ vi.mock("@/lib/auth/require-auth", () => ({ requireAuth: async () => m.auth }));
 vi.mock("@/lib/queries/quota", () => ({ getRequestQuota: async () => ({ reason: "no-plan", trialEligible: true }) }));
 vi.mock("@/lib/billing/trial", () => ({ trialGateState: () => m.gate }));
 vi.mock("@/lib/dev/simulation", () => ({ getSimulation: async () => null }));
-vi.mock("@/lib/email/preferences", () => ({ readUnsubscribed: async () => m.unsubscribed }));
+vi.mock("@/lib/email/preferences", () => ({ readUnsubscribed: async () => {
+  if (m.unavailable) throw new Error("unavailable");
+  return m.unsubscribed;
+} }));
 vi.mock("@/lib/onboarding/first-article", () => ({ loadFirstArticle: async () => ({ article: m.article, writing: false }) }));
 vi.mock("@/lib/email/first-look-exits", () => ({ sendFirstArticleLink: m.send }));
 vi.mock("@/lib/supabase/server", () => ({
@@ -30,6 +34,7 @@ beforeEach(() => {
   m.auth = { user: { id: "u1", email: "Owner@Acme-Shop.example" }, accountId: "acc1", role: "owner" };
   m.gate = "gated";
   m.unsubscribed = [];
+  m.unavailable = false;
   m.article = { id: "a1", title: "Acme kits", state: "written" };
   m.send.mockReset();
   m.send.mockResolvedValue({ sent: 1, skipped: 0, failed: 0 });
@@ -84,6 +89,13 @@ describe("Email me this article", () => {
 });
 
 describe("Email me when it's ready", () => {
+  it("neither promises nor sends email on a failed preference lookup", async () => {
+    m.unavailable = true;
+    expect(await emailWhenReady("ws1")).toMatchObject({ ok: false, retry: true });
+    expect(await emailFirstArticle("ws1")).toMatchObject({ ok: false, retry: true });
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
   it("promises the written-article email only to an owner who gets draft emails", async () => {
     expect(await emailWhenReady("ws1")).toEqual({ ok: true, email: "owner@acme-shop.example" });
     m.unsubscribed = ["all"];

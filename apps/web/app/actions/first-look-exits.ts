@@ -50,18 +50,21 @@ async function ownerBeforeTrial(workspaceId: string) {
   return { ok: true as const, email, accountId };
 }
 
-async function wantsDraftEmails(email: string): Promise<boolean> {
-  // A preferences table that cannot be read must not silence the mail: the
-  // same default `sendOnce` takes.
-  const unsubscribed = await readUnsubscribed(createServiceClient(), email).catch(() => [] as string[]);
-  return wantsCategory(unsubscribed, "drafts");
+async function draftEmailProblem(email: string): Promise<ExitAnswer | null> {
+  try {
+    const preferences = await readUnsubscribed(createServiceClient(), email);
+    return wantsCategory(preferences, "drafts") ? null : { ok: false, message: OPTED_OUT };
+  } catch {
+    return { ok: false, message: "We couldn’t check your email settings. Try again in a minute.", retry: true };
+  }
 }
 
 /** "Email me this article": the title and a link back, to the owner, once. */
 export async function emailFirstArticle(workspaceId: string): Promise<ExitAnswer> {
   const who = await ownerBeforeTrial(workspaceId);
   if (!who.ok) return who;
-  if (!(await wantsDraftEmails(who.email))) return { ok: false, message: OPTED_OUT };
+  const problem = await draftEmailProblem(who.email);
+  if (problem) return problem;
   const supabase = await createClient();
   const { data: site } = await supabase.from("workspaces").select("domain").eq("id", workspaceId).maybeSingle();
   const domain = (site?.domain as string | null | undefined) ?? null;
@@ -88,6 +91,7 @@ export async function emailFirstArticle(workspaceId: string): Promise<ExitAnswer
 export async function emailWhenReady(workspaceId: string): Promise<ExitAnswer> {
   const who = await ownerBeforeTrial(workspaceId);
   if (!who.ok) return who;
-  if (!(await wantsDraftEmails(who.email))) return { ok: false, message: OPTED_OUT };
+  const problem = await draftEmailProblem(who.email);
+  if (problem) return problem;
   return { ok: true, email: who.email };
 }

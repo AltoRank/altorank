@@ -135,7 +135,12 @@ test("with auto-start on, the run starts by itself and shows what it read beside
   await expect(page.getByText("about 3 minutes in all")).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Check what we found" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "What we understood" })).toBeVisible();
+  await expect(page.getByText("Draft emails are on.", { exact: false })).toBeVisible();
+  const details = page.getByText("Setup details", { exact: true });
+  await expect(page.getByRole("list", { name: "What setup is doing" })).toBeHidden();
   await shot(page, "v2-build-1280");
+  await details.click();
+  await expect(page.getByRole("list", { name: "What setup is doing" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Your first article is (written|being written)/ })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("aside[aria-label='Your trial']")).toBeVisible();
 });

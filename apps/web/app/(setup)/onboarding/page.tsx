@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { readUnsubscribed } from "@/lib/email/preferences";
+import { wantsCategory } from "@/lib/email/categories";
 import { getSimulation } from "@/lib/dev/simulation";
 import { loadFirstLookReport } from "@/lib/onboarding/first-look-report";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
@@ -96,7 +98,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   // attempted - a first draft that failed after its research was bought
   // keeps its claim, and the screen offered a "Run setup again" the server
   // refused every time (round-5 review).
-  const [firstArticle, otherSites, preTrialSetup] = preTrial
+  const [firstArticle, otherSites, preTrialSetup, draftEmails] = preTrial
     ? await Promise.all([
         loadFirstArticle(supabase, workspace.id, workspace.domain),
         // A person who also belongs to an account the gate lets them into is
@@ -107,8 +109,15 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
           workspaceId: workspace.id as string,
           action: "setup",
         }).then((gate): PreTrialSetup => ({ setupAllowed: gate.allowed, firstAttempted: quota.used >= PRE_TRIAL_DRAFTS })),
+        // A refresh can happen while a run is in progress, even after the
+        // profile is saved. Check the owner's settings alongside that run.
+        auth.role === "owner" && auth.user.email
+          ? readUnsubscribed(createServiceClient(), auth.user.email)
+              .then((prefs) => wantsCategory(prefs, "drafts"))
+              .catch(() => null)
+          : undefined,
       ])
-    : [null, [], OPEN_SETUP];
+    : [null, [], OPEN_SETUP, undefined];
 
   // What the gate screen shows behind its lock: the month this account
   // already had planned for it, and the analysis already run on its site.
@@ -167,6 +176,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     {status === "cancelled" && <TrackStep step="checkout_cancelled" workspaceId={workspace.id as string} />}
     {status === "cancelled" && !welcomeShown && <p role="status" className="p-4 text-center text-sm">Checkout was cancelled. Nothing was charged, and your first article and plan are saved. Start the trial below whenever you are ready.</p>}
     <OnboardingWizard
+      draftEmails={draftEmails}
       canBuy={auth.role === "owner"}
       workspaceId={workspace.id}
       userId={auth.user.id}

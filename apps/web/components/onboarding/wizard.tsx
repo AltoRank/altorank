@@ -96,6 +96,7 @@ export function OnboardingWizard({
   workspaceId,
   userId,
   userEmail,
+  draftEmails,
   userProfileName,
   domain,
   freeDrafts,
@@ -133,6 +134,7 @@ export function OnboardingWizard({
   workspaceId: string;
   userId: string;
   userEmail?: string;
+  draftEmails?: boolean | null;
   userProfileName?: string;
   domain: string;
   weeklyLimit: number;
@@ -609,6 +611,7 @@ export function OnboardingWizard({
   if (running) {
     return (
       <RunScreen
+        draftEmails={draftEmails}
         key={runKey}
         onEdit={preTrialSetup.setupAllowed ? reopen : undefined}
         canBuy={canBuy}
@@ -637,14 +640,8 @@ export function OnboardingWizard({
   // Which sections open, decided once, when the screen first shows: a
   // section never opens or closes itself from what is being typed (the first
   // character of a sitemap URL used to snap its section shut and drop focus
-  // to the page). Fixed by field, not by a confidence the model reports
-  // about itself: on the two live runs that decided this, it was confident
-  // about Semrush as a rival of an open-source SEO tool and about a
-  // description of AltoRank with no "open source" in it. Offerings and
-  // competitors are always open, because both seed keyword research and both
-  // are what it gets wrong most; the rest collapse to one line of their actual
-  // content, so a wrong answer is still glanceable rather than hidden behind
-  // a tick. "Where your content lives" is optional and stays closed.
+  // to the page). Keep offerings visible. Optional competitors show their
+  // selections in the summary, so a wrong suggestion can still be corrected.
   // Reopened over a finished setup, the site is not looked at again.
   const looking = discovery === "pending" && !alreadyOnboarded;
   const siteLine = siteSummary(site, looking, domain);
@@ -710,8 +707,8 @@ export function OnboardingWizard({
               : readFailure === "needs_plan"
               ? "This needs a plan."
               : initialProfile
-                ? `Here is what we have for ${domain}. Check the two lists below; the rest only needs a glance.`
-                : "Based on your website, we've filled this in. Check the two lists below; the rest only needs a glance."}
+                ? `Here is what we have for ${domain}. Check what you sell and who buys it. Competitors are optional.`
+                : "Based on your website, we've filled this in. Check what you sell and who buys it. Competitors are optional."}
           </p>
           <p aria-live="polite" className="m-0 mt-1 min-h-[1.25rem] text-[11.5px] text-ink-3">
             {draftSaved ? "Your answers are saved as you go." : ""}
@@ -771,11 +768,27 @@ export function OnboardingWizard({
             <BusinessFields profile={profile} patch={patch} />
           </Section>
 
-          {/* The two that cost money when wrong. Always open, no tick. */}
+          {/* Offerings seed the first search. */}
           <div className="rounded-[10px] border border-accent/40 bg-panel p-4 sm:p-5">
             <OfferingList profile={profile} patch={patch} inputId={OFFERINGS_INPUT_ID} />
           </div>
-          <div className="rounded-[10px] border border-accent/40 bg-panel p-4 sm:p-5">
+          {/* Empty is not found. An audience list the model returned nothing
+              for opens, and says so, rather than sitting closed under a tick. */}
+          <Section
+            title="Target audiences"
+            line={audienceLine}
+            initialOpen={profile.audiences.length === 0}
+            state={profile.audiences.length ? "found" : "attention"}
+          >
+            <AudienceList profile={profile} patch={patch} heading={false} />
+          </Section>
+
+          <Section
+            title="Competitors"
+            line={[...profile.competitors, ...(profile.competitorNames ?? [])].join(", ") || "We can find similar sites for you"}
+            state="optional"
+            initialOpen={false}
+          >
             <CompetitorStep
               chosen={profile.competitors}
               names={profile.competitorNames ?? []}
@@ -793,17 +806,6 @@ export function OnboardingWizard({
               }}
               resolve={(entry) => resolveCompetitor(workspaceId, entry, ownAuthority)}
             />
-          </div>
-
-          {/* Empty is not found. An audience list the model returned nothing
-              for opens, and says so, rather than sitting closed under a tick. */}
-          <Section
-            title="Target audiences"
-            line={audienceLine}
-            initialOpen={profile.audiences.length === 0}
-            state={profile.audiences.length ? "found" : "attention"}
-          >
-            <AudienceList profile={profile} patch={patch} heading={false} />
           </Section>
 
           <Section title="Where your content lives" line={siteLine.line} initialOpen={false} state={siteLine.badge}>
@@ -1460,6 +1462,7 @@ function RunScreen({
   initialHtml = null,
   preTrialSetup,
   userEmail,
+  draftEmails,
   otherSites = [],
   offer,
   profile = null,
@@ -1481,6 +1484,7 @@ function RunScreen({
   firstArticleWriting: boolean;
   preTrialSetup: PreTrialSetup;
   userEmail?: string;
+  draftEmails?: boolean | null;
   otherSites?: OtherSite[];
 }) {
   const router = useRouter();
@@ -1688,6 +1692,7 @@ function RunScreen({
             onStartedAt={setRunStartedAt}
             onRun={onRun}
             understood={understood}
+            draftEmails={draftEmails}
             articleExists={firstArticle?.state === "written"}
             foldsInto={trialStep ? railNode : null}
           />

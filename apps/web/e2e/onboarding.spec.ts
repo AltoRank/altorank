@@ -3,8 +3,7 @@ import { admin, signIn, todayUtc } from "./fixtures/account";
 
 /**
  * The whole first session, on fixtures: a new account is sent to the wizard,
- * the one screen shows what was read with the two lists that feed keywords
- * open, the button saves it all and runs the pipeline, and the plan it
+ * the screen shows the offerings and summarizes optional competitors, the button saves it all and runs the pipeline, and the plan it
  * produces is the one the calendar then shows.
  */
 test("a new account is walked from /dashboard to five qualified topics and one draft", async ({ page, account }) => {
@@ -28,21 +27,15 @@ test("a new account is walked from /dashboard to five qualified topics and one d
   await expect(page).toHaveURL(/\/onboarding$/);
   await expect(page.getByText(`Reading ${ws.domain}…`)).toBeVisible();
 
-  // --- One screen: what was read, with the two lists that feed keywords open --
-  //
-  // Five steps until 2026-09-11. What a person actually needs to look at
-  // before money is spent is the offerings and the competitors - both seed
-  // keyword research, and both are what the model gets wrong most - so those
-  // are open. Business, audiences and the blog are collapsed to one line each
-  // and open on a click. Article settings live in Settings with their
-  // defaults; the question about the person moved to the trial ask.
+  // Check the offerings and leave optional details folded.
   await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
   await expect(page.getByText("Based on your website, we've filled this in.", { exact: false })).toBeVisible();
 
-  // Open by default: the two lists that seed keyword research.
   // Exact: the help line under the list quotes the first one as its example.
   await expect(page.getByText("slow travel itineraries italy", { exact: true })).toBeVisible();
-  await expect(page.getByText("tripcraft.example")).toBeVisible();
+  const rivals = page.locator("summary").filter({ hasText: "Competitors" });
+  await expect(rivals).toContainText("tripcraft.example");
+  await expect(page.getByLabel("Add a business your customers compare you with")).toBeHidden();
 
   // Collapsed to a line, and the line carries the content rather than a tick:
   // a wrong description has to be glanceable, not hidden behind "ready".

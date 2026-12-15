@@ -80,9 +80,9 @@ function ExitButton({
 export function EmailWhenReady({ workspaceId, className }: { workspaceId: string; className?: string }) {
   return (
     <ExitButton
-      label="Email me when it's ready"
+      label="Check draft email settings"
       run={() => emailWhenReady(workspaceId)}
-      sentLine={(email) => `We will email ${email} when your first article is written. You can close this page.`}
+      sentLine={(email) => `Draft emails are on for ${email}. You can close this page.`}
       className={className}
     />
   );
