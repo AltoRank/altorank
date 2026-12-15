@@ -13,6 +13,8 @@ import { signupEventsByUser, userOrigin, type SignupEventRow } from "./user-orig
 import {
   accountActivity,
   buildJourney,
+  draftEvidence,
+  type FunnelArticle,
   firstStepsByUser,
   isInternalEmail,
   type FunnelAccount,
@@ -35,7 +37,6 @@ export async function listAllUsers(admin: SupabaseClient): Promise<User[]> {
 
 type MemberRow = { user_id: string; account_id: string; role: string; created_at: string };
 type WorkspaceRow = { id: string; account_id: string; domain: string | null; created_at: string };
-type ArticleRow = { workspace_id: string; created_at: string };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -58,31 +59,32 @@ export async function readJourneys(admin: SupabaseClient, { includeInternal = fa
     all<MemberRow>("account_members", "user_id, account_id, role, created_at"),
     all<FunnelAccount>("accounts", "plan_status, attribution_source"),
     all<WorkspaceRow>("workspaces", "account_id, domain, created_at"),
-    all<ArticleRow>("articles", "workspace_id, created_at"),
-    all<FunnelRun>("onboarding_runs", "account_id, status, started_at, finished_at, article_id, keywords_found, phases, error"),
+    all<FunnelArticle>("articles", "workspace_id, created_at, status, word_count"),
+    all<FunnelRun>("onboarding_runs", "account_id, workspace_id, status, started_at, finished_at, article_id, keywords_found, phases, error"),
     events<SignupEventRow>("signup"),
     events<FunnelStepEvent>(STEP_EVENT_SOURCE),
   ]);
 
   const signupOf = signupEventsByUser(signupEvents);
-  const stepsOf = firstStepsByUser(stepEvents);
   const activity = accountActivity(stepEvents);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const memberOf = new Map<string, MemberRow>();
   for (const m of [...members].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
     if (!memberOf.has(m.user_id)) memberOf.set(m.user_id, m);
   }
+  const stepsOf = firstStepsByUser(stepEvents, (id) => memberOf.get(id)?.account_id);
   const sitesOf = new Map<string, WorkspaceRow[]>();
   for (const w of [...workspaces].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
     sitesOf.set(w.account_id, [...(sitesOf.get(w.account_id) ?? []), w]);
   }
   const accountOfWorkspace = new Map(workspaces.map((w) => [w.id, w.account_id]));
-  const firstArticleOf = new Map<string, string>();
-  for (const a of articles) {
-    const accountId = accountOfWorkspace.get(a.workspace_id);
+  const articlesOf = new Map<string, FunnelArticle[]>();
+  for (const article of articles) {
+    const accountId = accountOfWorkspace.get(article.workspace_id);
     if (!accountId) continue;
-    const seen = firstArticleOf.get(accountId);
-    if (!seen || a.created_at < seen) firstArticleOf.set(accountId, a.created_at);
+    const list = articlesOf.get(accountId) ?? [];
+    list.push(article);
+    articlesOf.set(accountId, list);
   }
   const runsOf = new Map<string, FunnelRun[]>();
   for (const r of runs) runsOf.set(r.account_id, [...(runsOf.get(r.account_id) ?? []), r]);
@@ -106,8 +108,7 @@ export async function readJourneys(admin: SupabaseClient, { includeInternal = fa
         site: accountId ? (sitesOf.get(accountId)?.[0]?.domain ?? null) : null,
         steps: stepsOf.get(u.id),
         activity: accountId ? activity.get(accountId) : undefined,
-        runs: accountId ? (runsOf.get(accountId) ?? []) : [],
-        firstArticleAt: accountId ? (firstArticleOf.get(accountId) ?? null) : null,
+        ...draftEvidence(accountId ? articlesOf.get(accountId) ?? [] : [], accountId ? runsOf.get(accountId) ?? [] : []),
       });
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
