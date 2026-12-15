@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { lastCopyFormat, rememberCopyFormat, subscribeToCopyFormat } from "@/lib/editor/copy-format";
+import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Icons } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
@@ -14,25 +15,31 @@ import type { CopyFormat, CopySurface } from "@/lib/onboarding/step-props";
 // Export: Markdown, clipboard, file
 // ---------------------------------------------------------------------------
 //
-// Markdown is rendered on the server by renderMarkdownAction, which goes
+// Clipboard writes use the editor’s synchronous converter so the user
+// gesture is still active. File downloads use renderMarkdownAction, which goes
 // through lib/publishing/export.ts and so through the same converter the git
 // adapter commits with. HTML is what the editor holds. Neither reads the
 // database for the body: they export what is on screen, unsaved edits
 // included, because that is what the person is looking at.
 
 export function ExportMenu({
+  workspaceId,
   articleId,
   getHtml,
+  getMarkdown,
   title,
   metaDescription,
   featuredImageUrl,
 }: {
+  workspaceId: string;
   articleId: string;
+  getMarkdown: () => string;
   getHtml: () => string;
   title: string;
   metaDescription: string | null;
   featuredImageUrl: string | null;
 }) {
+  const last = useSyncExternalStore(subscribeToCopyFormat, () => lastCopyFormat(workspaceId), () => null);
   const [preview, setPreview] = useState<{ markdown: string; filename: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -51,6 +58,7 @@ export function ExportMenu({
     try {
       await navigator.clipboard.writeText(text);
       toast.success(done);
+      rememberCopyFormat(workspaceId, format);
       trackArticleCopied(articleId, format, surface);
     } catch {
       toast.error("Could not reach the clipboard. Click into the page and try again.");
@@ -69,6 +77,17 @@ export function ExportMenu({
   const guard = (fn: () => Promise<void>) => () =>
     fn().catch((err) => toast.error(err instanceof Error ? err.message : "Export failed"));
 
+  const html = {
+    id: "copy-html",
+    label: last === "html" ? "Copy HTML again" : "Copy HTML",
+    onSelect: guard(() => copy(getHtml(), "Copied the article as HTML.", "html", "export_menu")),
+  };
+  const md = {
+    id: "copy-md",
+    label: last === "markdown" ? "Copy Markdown again" : "Copy Markdown",
+    onSelect: guard(() => copy(getMarkdown(), "Copied the article as Markdown, front matter included.", "markdown", "export_menu")),
+  };
+
   return (
     <>
       <DropMenu
@@ -77,25 +96,13 @@ export function ExportMenu({
         disabled={busy}
         align="right"
         items={[
+          ...(last === "markdown" ? [md, html] : [html, md]),
           {
             id: "md",
-            label: "Export as Markdown",
+            label: "Preview Markdown",
             onSelect: guard(async () => {
               const r = await markdown();
               setPreview({ markdown: r.markdown, filename: r.filename });
-            }),
-          },
-          {
-            id: "copy-html",
-            label: "Copy to clipboard: HTML",
-            onSelect: guard(() => copy(getHtml(), "Copied the article as HTML.", "html", "export_menu")),
-          },
-          {
-            id: "copy-md",
-            label: "Copy to clipboard: Markdown",
-            onSelect: guard(async () => {
-              const r = await markdown();
-              await copy(r.markdown, "Copied the article as Markdown, front matter included.", "markdown", "export_menu");
             }),
           },
           {
@@ -112,7 +119,7 @@ export function ExportMenu({
         open={preview !== null}
         onOpenChange={(o) => !o && setPreview(null)}
         title="Markdown export"
-        description="Front matter included: this is the file a git publish would commit."
+        description="Includes the article metadata used for Git publishing."
         className="max-w-[720px]"
       >
         {preview && (

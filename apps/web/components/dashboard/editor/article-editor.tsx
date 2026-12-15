@@ -44,6 +44,7 @@ import { FeaturedImage, ImageNodeView } from "@/components/dashboard/editor/imag
 import { SelectionBar } from "@/components/dashboard/editor/selection-bar";
 import { LinkPopover } from "@/components/dashboard/editor/link-popover";
 import { RewritePanel } from "@/components/dashboard/editor/rewrite-panel";
+import { rememberCopyFormat } from "@/lib/editor/copy-format";
 import { ExportMenu } from "@/components/dashboard/editor/export-menu";
 import { trackArticleCopied, trackArticleOpened } from "@/lib/onboarding/article-events";
 import { FoundOnSiteNotice, FoundOnSiteBlindNote } from "@/components/dashboard/editor/found-on-site-notice";
@@ -167,7 +168,6 @@ export function ArticleEditor({
     setConnectOpen(true);
   }
   const [generating, setGenerating] = useState(false);
-  const [streamHtml, setStreamHtml] = useState("");
   // Generation now has phases before any text appears. Without this the button
   // reads "Generating…" through a SERP round trip with nothing on screen.
   const [phase, setPhase] = useState<"idle" | "researching" | "writing" | "checking">("idle");
@@ -381,7 +381,6 @@ export function ArticleEditor({
 
   const handleAskAI = useCallback(async () => {
     setGenerating(true);
-    setStreamHtml("");
 
     try {
       const res = await fetch("/api/generate", {
@@ -435,7 +434,6 @@ export function ArticleEditor({
             } else if (data.type === "chunk") {
               setPhase("writing");
               accumulated += data.html;
-              setStreamHtml(accumulated);
               // Feed into editor.
               //
               // `emitUpdate: false` matters: setContent fires Tiptap's
@@ -560,19 +558,20 @@ export function ArticleEditor({
     try {
       await navigator.clipboard.writeText(text);
       setManualError(done);
+      rememberCopyFormat(workspace.id, format);
       trackArticleCopied(article.id, format, "publish_panel");
     } catch {
       // Clipboard access needs a focused, permitted document; when it is
       // refused, say so rather than claiming a copy that did not happen.
       setManualError("Could not reach the clipboard. Click into the page and try again.");
     }
-  }, [article.id]);
+  }, [article.id, workspace.id]);
   const copyHtml = useCallback(
     () => copyToClipboard(editor?.getHTML() ?? "", "Copied the article as HTML.", "html"),
     [editor, copyToClipboard],
   );
-  const copyMarkdown = useCallback(() => {
-    const markdown = renderArticleMarkdown(
+  const getMarkdown = useCallback(() => {
+    return renderArticleMarkdown(
       {
         title,
         slug: article.slug,
@@ -584,8 +583,8 @@ export function ArticleEditor({
       },
       `https://${workspace.domain}`,
     );
-    return copyToClipboard(markdown, "Copied the article as Markdown, front matter included.", "markdown");
-  }, [editor, article, title, meta, featured, workspace.domain, copyToClipboard]);
+  }, [editor, article, title, meta, featured, workspace.domain]);
+  const copyMarkdown = () => copyToClipboard(getMarkdown(), "Copied the article as Markdown, front matter included.", "markdown");
 
   /**
    * The two ways out for a site we cannot post to. Rendered both before and
@@ -710,6 +709,7 @@ export function ArticleEditor({
       workspace.domain,
       workspace.language,
       linkableArticles,
+      knownPages,
       linkTargets,
     ],
   );
@@ -843,6 +843,8 @@ export function ArticleEditor({
             </Button>
           )}
           <ExportMenu
+            workspaceId={workspace.id}
+            getMarkdown={getMarkdown}
             articleId={article.id}
             getHtml={getHtml}
             title={title}

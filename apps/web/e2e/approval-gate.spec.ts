@@ -66,7 +66,13 @@ test("a draft in review cannot be published before it is approved", async ({ pag
   await expect(document).not.toContainText("Temporary edit");
   await page.getByRole("tab", { name: "Review" }).click();
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: /clipboard: HTML/ })).toBeInViewport();
+  await expect(page.getByRole("menuitem", { name: "Copy HTML" })).toBeInViewport();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("menuitem", { name: "Copy Markdown" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(title);
+  await page.reload();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("menuitem").first()).toHaveText("Copy Markdown again");
   await page.keyboard.press("Escape");
   await panels.getByText("Rewrite").click();
   await expect(page.locator(".ProseMirror").first()).toBeHidden();
