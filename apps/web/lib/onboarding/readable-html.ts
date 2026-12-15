@@ -133,14 +133,9 @@ function attributesFor(tag: string, raw: string): string {
       if (/^\d{1,3}$/.test(value.trim())) out.push(`${name}="${value.trim()}"`);
     }
   }
-  // A source opens in a new tab, so a click never leaves the gate mid-pitch,
-  // and sits outside the tab order, so a keyboard reaches the trial button
-  // in one Tab rather than after every citation. Still a link to a screen
-  // reader, which follows it from its own list of links (UX audit
-  // 2026-10-12). Plain text would have thrown the citations away, and they
-  // are the article's evidence.
+  // Keep the native tab order for citations. External sources open separately.
   const href = out.find((a) => a.startsWith("href="));
-  if (tag === "a" && href) out.push(href.startsWith('href="#') ? 'tabindex="-1"' : 'rel="nofollow noopener noreferrer" target="_blank" tabindex="-1"');
+  if (tag === "a" && href && !href.startsWith('href="#')) out.push('rel="nofollow noopener noreferrer" target="_blank"');
   return out.length ? ` ${out.join(" ")}` : "";
 }
 
