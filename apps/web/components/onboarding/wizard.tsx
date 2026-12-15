@@ -92,6 +92,16 @@ import { firstArticleReturn } from "@/lib/billing/checkout-return";
 
 export type Destination = { id: string; name: string; description: string | null };
 
+// A different site or abandoned correction must discard the previous
+// wizard's client state. A router refresh preserves that state. Drop a
+// one-time checkout notice before reading the saved setup again.
+function reloadSetup() {
+  if (window.location.search || window.location.hash) {
+    window.history.replaceState(null, "", "/onboarding");
+  }
+  window.location.reload();
+}
+
 export function OnboardingWizard({
   workspaceId,
   userId,
@@ -272,7 +282,7 @@ export function OnboardingWizard({
    */
   const leaveEditing = () => {
     if (editFrom === "run") {
-      window.location.assign("/onboarding");
+      reloadSetup();
       return;
     }
     if (beforeEdit.current) {
@@ -1000,7 +1010,7 @@ export function SiteUnreachable({
       const r = await replaceSetupSite(workspaceId, other).catch(() => ({ ok: false as const, error: "That did not go through. Try again in a moment." }));
       if (!r.ok) return setError(r.error);
       // A full load: everything on this screen was read for the old address.
-      window.location.assign("/onboarding");
+      reloadSetup();
     });
   }
   return (
@@ -1110,6 +1120,7 @@ function sameTerm(a: string, b: string): boolean {
  * signing out is always here.
  */
 function SignOutLine({ email, otherSites = [] }: { email?: string; otherSites?: OtherSite[] }) {
+  const router = useRouter();
   return (
     <>
     {otherSites.length > 0 && (
@@ -1125,7 +1136,8 @@ function SignOutLine({ email, otherSites = [] }: { email?: string; otherSites?: 
                 // The same cookie the dashboard's switcher writes; the
                 // dashboard then scopes to that site and its account.
                 document.cookie = `active_workspace=${site.id};path=/;max-age=${60 * 60 * 24 * 365};samesite=lax`;
-                window.location.assign("/dashboard");
+                router.push("/dashboard");
+                router.refresh();
               }}
             >
               {site.label}
