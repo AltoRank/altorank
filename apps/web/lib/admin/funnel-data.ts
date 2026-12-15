@@ -11,6 +11,7 @@ import { STEP_EVENT_SOURCE } from "@/lib/onboarding/step-names";
 import { isAdminEmail } from "@/lib/auth/admin";
 import { signupEventsByUser, userOrigin, type SignupEventRow } from "./user-origin";
 import {
+  accountActivity,
   buildJourney,
   firstStepsByUser,
   isInternalEmail,
@@ -49,8 +50,8 @@ export async function readJourneys(admin: SupabaseClient, { includeInternal = fa
     );
   const events = <T,>(source: string) =>
     readAllPages<T>("system_events", (from, to, count) =>
-      admin.from("system_events").select("id, context, created_at", { count }).eq("source", source).order("id").range(from, to) as unknown as PromiseLike<PageResult<T>>,
-    ).catch(() => [] as T[]);
+      admin.from("system_events").select("id, account_id, context, created_at", { count }).eq("source", source).order("id").range(from, to) as unknown as PromiseLike<PageResult<T>>,
+    );
 
   const [users, members, accounts, workspaces, articles, runs, signupEvents, stepEvents] = await Promise.all([
     listAllUsers(admin),
@@ -65,6 +66,7 @@ export async function readJourneys(admin: SupabaseClient, { includeInternal = fa
 
   const signupOf = signupEventsByUser(signupEvents);
   const stepsOf = firstStepsByUser(stepEvents);
+  const activity = accountActivity(stepEvents);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const memberOf = new Map<string, MemberRow>();
   for (const m of [...members].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
@@ -103,6 +105,7 @@ export async function readJourneys(admin: SupabaseClient, { includeInternal = fa
         account: accountId ? accountById.get(accountId) : undefined,
         site: accountId ? (sitesOf.get(accountId)?.[0]?.domain ?? null) : null,
         steps: stepsOf.get(u.id),
+        activity: accountId ? activity.get(accountId) : undefined,
         runs: accountId ? (runsOf.get(accountId) ?? []) : [],
         firstArticleAt: accountId ? (firstArticleOf.get(accountId) ?? null) : null,
       });

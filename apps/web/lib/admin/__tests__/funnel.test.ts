@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   acquisitionRows,
+  accountActivity,
+  activationCounts,
   buildJourney,
   firstStepsByUser,
   funnelRows,
@@ -58,6 +60,40 @@ describe("firstStepsByUser", () => {
     expect(steps.get("u1")?.get("gate_shown")).toBe("2026-11-16T06:12:10Z");
     expect(steps.get("u2")?.size).toBe(1);
     expect(steps.size).toBe(2);
+  });
+});
+
+describe("activation", () => {
+  const signup = Date.parse("2026-11-16T06:11:41Z");
+  const hour = 3600000;
+  const time = (hours: number) => new Date(signup + hours * hour).toISOString();
+  const event = (step: string, offset: number, account_id = "a1") =>
+    ({ account_id, created_at: time(offset), context: { step } });
+
+  it("counts recovered runs separately from first drafts", () => {
+    const later = run({ article_id: "draft", started_at: time(1) });
+    expect(journey({ runs: [later, run()] }).firstRun).toBe("recovered");
+    expect(journey({ runs: [later] }).firstRun).toBe("wrote");
+    expect(journey({ runs: [run()] }).firstRun).toBe("missed");
+    expect(journey().firstRun).toBeNull();
+  });
+
+  it("uses the first webhook even after cancellation and counts overlapping actions once", () => {
+    const events = [
+      event("article_approved", 4), event("trial_started", 2), event("trial_started", 1),
+      event("article_opened", 0), event("article_opened", 25), event("article_opened", 2, "other"),
+      event("article_copied", 2), event("article_copied", 3),
+    ];
+    const j = journey({ activity: accountActivity(events).get("a1") });
+    expect(j.at.trial_started).toBe(time(1));
+    expect(activationCounts([j], new Date(time(192)))).toEqual({ mature: 1, trials: 1, opened: 0, copied: 1, approved: 1, used: 1 });
+    expect(activationCounts([j], new Date(time(191))).mature).toBe(0);
+  });
+
+  it("excludes plan-only timestamps and trials outside the seven-day window", () => {
+    const late = journey({ activity: accountActivity([event("trial_started", 168)]).get("a1") });
+    const undated = journey({ account: { id: "a1", plan_status: "active", attribution_source: null } });
+    expect(activationCounts([late, undated], new Date(time(300)))).toMatchObject({ mature: 2, trials: 0, used: 0 });
   });
 });
 
