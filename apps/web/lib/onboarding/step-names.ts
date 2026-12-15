@@ -30,6 +30,13 @@ export const ONBOARDING_STEPS = [
   "run_started",
   "gate_shown",
   "trial_clicked",
+  // An open Stripe session can be reused. One event per session at each
+  // boundary. A redirect is an attempt, never proof the Stripe page loaded.
+  "checkout_ready",
+  "checkout_redirecting",
+  "checkout_mounted",
+  "checkout_completed",
+  "checkout_expired",
   // What came of the click in the browser, when it was not a trial: the
   // form was left (and how), or it never opened. Stripe has the rest.
   "checkout_closed",
@@ -64,7 +71,7 @@ export function isOnboardingStep(value: unknown): value is OnboardingStepName {
  * started by /api/onboard/start or the overnight provider retry, a trial by
  * Stripe's webhook, an approval by lib/articles/approve.ts.
  */
-export const SERVER_ONLY_STEPS: readonly OnboardingStepName[] = ["site_added", "run_started", "trial_started", "article_approved"];
+export const SERVER_ONLY_STEPS: readonly OnboardingStepName[] = ["site_added", "run_started", "checkout_ready", "checkout_completed", "checkout_expired", "trial_started", "article_approved"];
 
 /** A step the browser may report (/api/onboard/step). */
 export function isClientStep(value: unknown): value is OnboardingStepName {

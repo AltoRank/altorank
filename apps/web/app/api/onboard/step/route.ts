@@ -93,6 +93,12 @@ export async function POST(request: NextRequest) {
   const service = createServiceClient();
   const checkoutId = CHECKOUT_STEPS.includes(body.step) ? await ownedCheckoutSession(service, workspace.account_id as string, body.checkoutId) : undefined;
 
+  // A close or a load failure can happen before a session exists. Opening
+  // Stripe is only counted when we verified the session for this account.
+  if (!checkoutId && (body.step === "checkout_redirecting" || body.step === "checkout_mounted")) {
+    return new NextResponse(null, { status: 204 });
+  }
+
   const signedUp = Date.parse(user.created_at ?? "");
   await recordOnboardingStep(service, {
     workspaceId: workspace.id as string,

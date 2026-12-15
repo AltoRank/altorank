@@ -11,6 +11,7 @@ import {
   FUNNEL_STAGES,
   acquisitionRows,
   activationCounts,
+  checkoutRows,
   funnelRows,
   runOutcomeRows,
   signupsByDay,
@@ -198,6 +199,21 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
               const group = attempts.filter((j) => j.firstRun === key);
               return [label, group.length, group.filter((j) => j.at.offer_seen).length, group.filter((j) => j.at.trial_clicked).length];
             })}
+          />
+        </Card>
+        <Card
+          className="shrink-0"
+          title="Stripe checkout attempts"
+          meta="Distinct sessions first recorded within seven days of signup. A handoff means a redirect began or the form mounted. Outcomes can overlap. A plan change can expire a session."
+          flush
+        >
+          <Table
+            head={["Checkout", "Ready", "Handoff", "Closed in app", "Failed after setup", "Completed", "Expired"]}
+            empty="No session starts recorded for these signups."
+            rows={checkoutRows(cohort).map((r) => [
+              r.ui === "hosted" ? "Hosted" : "Embedded", r.ready, r.handoff,
+              r.ui === "embedded" ? r.closed : "—", r.failed, r.completed, r.expired,
+            ])}
           />
         </Card>
         <Card

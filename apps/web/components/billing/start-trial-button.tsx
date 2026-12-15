@@ -73,6 +73,9 @@ export function StartTrialButton({
     session.current = undefined;
     if (surface) trackStep("trial_clicked", { props: { surface, plan, interval, checkout } });
   };
+  const handoff = (step: "checkout_mounted" | "checkout_redirecting", checkoutId?: string) => {
+    if (surface && checkoutId) trackStep(step, { checkoutId, props: { surface, viewport: currentViewport() } });
+  };
   const failed = (stage: CheckoutFailure) => {
     if (surface) trackStep("checkout_failed", { checkoutId: session.current, props: { stage, surface, viewport: currentViewport(), checkout } });
   };
@@ -90,7 +93,15 @@ export function StartTrialButton({
   if (checkout === "embedded") {
     const price = interval === "month" ? `${PLAN_PRICES[plan]} per month` : `${PLAN_YEARLY_PRICES[plan]} per year`;
     const form = (
-      <EmbeddedCheckoutForm key={`${plan}-${interval}`} plan={plan} interval={interval} returnTo={returnTo} onError={fail} onSession={(id) => (session.current = id)} />
+      <EmbeddedCheckoutForm
+        key={`${plan}-${interval}`}
+        plan={plan}
+        interval={interval}
+        returnTo={returnTo}
+        onError={fail}
+        onSession={(id) => (session.current = id)}
+        onMounted={() => handoff("checkout_mounted", session.current)}
+      />
     );
     if (embed === "inline" && open) {
       return (
@@ -153,6 +164,8 @@ export function StartTrialButton({
               toast.error(result.error);
               return;
             }
+            session.current = result.sessionId;
+            handoff("checkout_redirecting", result.sessionId);
             window.location.href = result.url;
           } catch {
             failed("create");

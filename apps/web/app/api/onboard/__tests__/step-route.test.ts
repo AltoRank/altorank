@@ -172,6 +172,18 @@ describe("POST /api/onboard/step", () => {
     expect(failed).toMatchObject({ step: "checkout_failed", checkoutId: null, props: { stage: "mount", surface: "sticky_bar" } });
   });
 
+  it("requires a verified account session for the handoff and reserves outcomes for Stripe", async () => {
+    for (const step of ["checkout_expired", "checkout_completed", "checkout_ready"]) {
+      expect((await post({ step, checkoutId: "cs_test_ours000000000000" })).status).toBe(400);
+    }
+    await post({ step: "checkout_mounted", checkoutId: "cs_test_other0000000000" });
+    expect(record).not.toHaveBeenCalled();
+    await post({ step: "checkout_redirecting", checkoutId: "cs_test_ours000000000000", props: { surface: "price_box", url: "private" } });
+    expect(record).toHaveBeenCalledWith({ service: true }, expect.objectContaining({
+      step: "checkout_redirecting", checkoutId: "cs_test_ours000000000000", props: { surface: "price_box" },
+    }));
+  });
+
   it("never reads a session for a step that is not about a checkout", async () => {
     await post({ step: "trial_clicked", checkoutId: "cs_test_ours000000000000", props: { surface: "articles", plan: "starter", interval: "month" } });
     expect(owned).not.toHaveBeenCalled();

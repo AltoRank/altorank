@@ -97,6 +97,7 @@ export interface Journey {
   runOutcome: string | null;
   runs: number;
   firstRun: "wrote" | "recovered" | "running" | "missed" | null;
+  checkouts: CheckoutAttempt[];
   /** Actions in the first 24h of a confirmed trial, independent of each other. */
   trialActions: { opened: boolean; copied: boolean; approved: boolean };
 }
@@ -122,17 +123,38 @@ export function firstStepsByUser(events: FunnelStepEvent[]): Map<string, Map<str
 }
 
 /** A webhook has an account but no user. Never attribute it by matching a click. */
-type AccountActivity = { trial?: string; actions: { step: string; at: number }[] };
+type CheckoutAttempt = {
+  ready?: string;
+  ui?: "hosted" | "embedded";
+  steps: Set<string>;
+};
+type AccountActivity = {
+  trial?: string;
+  actions: { step: string; at: number }[];
+  checkouts: Map<string, CheckoutAttempt>;
+};
 
 export function accountActivity(events: FunnelStepEvent[]) {
   const byAccount = new Map<string, AccountActivity>();
   for (const { account_id, created_at, context } of events) {
     if (!account_id || !context || typeof context !== "object") continue;
-    const step = str((context as Record<string, unknown>).step);
-    if (!step || !["trial_started", "article_opened", "article_copied", "article_approved"].includes(step)) continue;
-    const activity: AccountActivity = byAccount.get(account_id) ?? { actions: [] };
-    if (step === "trial_started") activity.trial = earliest(activity.trial, created_at);
-    else activity.actions.push({ step, at: Date.parse(created_at) });
+    const ctx = context as Record<string, unknown>;
+    const step = str(ctx.step);
+    if (!step) continue;
+    const activity: AccountActivity = byAccount.get(account_id) ?? { actions: [], checkouts: new Map() };
+    const id = str(ctx.checkoutId);
+    if (step.startsWith("checkout_") && id) {
+      const attempt: CheckoutAttempt = activity.checkouts.get(id) ?? { steps: new Set() };
+      attempt.steps.add(step);
+      if (step === "checkout_ready" && (ctx.checkout === "hosted" || ctx.checkout === "embedded")) {
+        attempt.ready = earliest(attempt.ready, created_at);
+        attempt.ui = ctx.checkout;
+      }
+      activity.checkouts.set(id, attempt);
+    } else if (step === "trial_started") activity.trial = earliest(activity.trial, created_at);
+    else if (["article_opened", "article_copied", "article_approved"].includes(step)) {
+      activity.actions.push({ step, at: Date.parse(created_at) });
+    } else continue;
     byAccount.set(account_id, activity);
   }
   return byAccount;
@@ -221,8 +243,28 @@ export function buildJourney(input: {
     runOutcome: at.draft_written ? null : runOutcome(runs[runs.length - 1]),
     runs: runs.length,
     firstRun: !runs.length ? null : runs[0].article_id ? "wrote" : wrote ? "recovered" : runs[0].status === "running" ? "running" : "missed",
+    checkouts: Array.from(input.activity?.checkouts.values() ?? []).filter(({ ready }) => {
+      if (!ready) return false;
+      const elapsed = Date.parse(ready) - Date.parse(user.createdAt);
+      return elapsed >= 0 && elapsed < 7 * 86_400_000;
+    }),
     trialActions: { opened: inDay("article_opened"), copied: inDay("article_copied"), approved: inDay("article_approved") },
   };
+}
+
+/** Outcomes can overlap. A reopened session may have been closed before it completed. */
+export function checkoutRows(journeys: Journey[]) {
+  const sessions = new Set(journeys.flatMap((j) => j.checkouts));
+  return (["hosted", "embedded"] as const).flatMap((ui) => {
+    const group = Array.from(sessions).filter((s) => s.ui === ui);
+    const count = (step: string) => group.filter((s) => s.steps.has(step)).length;
+    return group.length ? [{
+      ui, ready: group.length,
+      handoff: count(ui === "hosted" ? "checkout_redirecting" : "checkout_mounted"),
+      closed: count("checkout_closed"), failed: count("checkout_failed"),
+      completed: count("checkout_completed"), expired: count("checkout_expired"),
+    }] : [];
+  });
 }
 
 /** Allow seven days to start plus one day to act. Plan-only dates cannot time a trial. */

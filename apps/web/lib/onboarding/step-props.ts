@@ -94,6 +94,9 @@ const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string
   trial_started: { plan: TRIAL_PLANS },
   next_up_clicked: { target: NEXT_UP_TARGETS },
   trial_clicked: { surface: TRIAL_SURFACES, plan: TRIAL_PLANS, interval: TRIAL_INTERVALS, checkout: CHECKOUT_UIS },
+  checkout_ready: { plan: TRIAL_PLANS, interval: TRIAL_INTERVALS, checkout: CHECKOUT_UIS },
+  checkout_redirecting: { surface: TRIAL_SURFACES, viewport: VIEWPORTS },
+  checkout_mounted: { surface: TRIAL_SURFACES, viewport: VIEWPORTS },
   checkout_closed: { how: CHECKOUT_CLOSES, surface: TRIAL_SURFACES, viewport: VIEWPORTS },
   checkout_failed: { stage: CHECKOUT_FAILURES, surface: TRIAL_SURFACES, viewport: VIEWPORTS, checkout: CHECKOUT_UIS },
 };
@@ -134,7 +137,7 @@ export function stepProps(step: OnboardingStepName, raw: unknown): StepProps {
 }
 
 /** Steps about one checkout form: the Stripe session's id rides along once there is one. */
-export const CHECKOUT_STEPS: readonly OnboardingStepName[] = ["checkout_closed", "checkout_failed"];
+export const CHECKOUT_STEPS: readonly OnboardingStepName[] = ["checkout_closed", "checkout_failed", "checkout_redirecting", "checkout_mounted"];
 
 /** Steps about one article: the article's id is part of the event, and the workspace is the article's. */
 export const ARTICLE_STEPS: readonly OnboardingStepName[] = ["article_opened", "article_copied", "article_approved", "next_up_clicked"];
@@ -178,6 +181,12 @@ export function stepKey(step: OnboardingStepName, input: { articleId?: string | 
   switch (step) {
     case "trial_clicked":
       return p.surface ? [p.surface, p.plan ?? "", p.interval ?? "", p.checkout ?? ""].join(":") : "";
+    case "checkout_ready":
+    case "checkout_mounted":
+    case "checkout_redirecting":
+    case "checkout_expired":
+    case "checkout_completed":
+      return input.checkoutId ?? "";
     case "checkout_closed":
       return [input.checkoutId ?? "", p.surface ?? "", p.how ?? ""].join(":");
     case "checkout_failed":

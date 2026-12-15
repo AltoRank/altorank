@@ -3,6 +3,7 @@ import {
   acquisitionRows,
   accountActivity,
   activationCounts,
+  checkoutRows,
   buildJourney,
   firstStepsByUser,
   funnelRows,
@@ -69,6 +70,22 @@ describe("activation", () => {
   const time = (hours: number) => new Date(signup + hours * hour).toISOString();
   const event = (step: string, offset: number, account_id = "a1") =>
     ({ account_id, created_at: time(offset), context: { step } });
+
+  it("joins unordered checkout signals by account and session, even on a retry", () => {
+    const attempt = (step: string, checkoutId: string, offset = 1, account = "a1") => ({
+      ...event(step, offset, account), context: { step, checkoutId, checkout: "embedded" },
+    });
+    const activity = accountActivity([
+      attempt("checkout_completed", "second"), attempt("checkout_mounted", "second"),
+      attempt("checkout_ready", "first"), attempt("checkout_ready", "second"),
+      attempt("checkout_ready", "second"), attempt("checkout_expired", "first"),
+      attempt("checkout_closed", "second"), attempt("checkout_failed", "first", 1, "other"),
+      attempt("checkout_ready", "late", 168), attempt("checkout_mounted", "unknown"),
+    ]).get("a1");
+    const j = journey({ activity });
+    expect(checkoutRows([j, j])).toEqual([{ ui: "embedded", ready: 2, handoff: 1, closed: 1, failed: 0, completed: 1, expired: 1 }]);
+    expect(j.at.trial_started).toBeUndefined();
+  });
 
   it("counts recovered runs separately from first drafts", () => {
     const later = run({ article_id: "draft", started_at: time(1) });
