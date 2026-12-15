@@ -50,6 +50,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { RunClock, saveRunTimings, withRunClock } from "@/lib/onboarding/timings";
 import { outlineHeadings, OutlineNotOwedError, type ArticleOutline } from "@/lib/content/outline";
 import { claimOwedAttempt, giveUpOwedBody, OWED_BODY_MAX_ATTEMPTS, recordOwedBody, settleOwedBody, topUpOwedBudget, type OwedBody } from "@/lib/content/owed-bodies";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { trialGateApplies } from "@/lib/billing/trial";
 import { authorised, selfInvocation, selfInvoke } from "@/lib/content/fan-out";
 import { recordEvent } from "@/lib/observability/record";
@@ -243,7 +244,19 @@ export async function POST(request: NextRequest) {
   // failed after the writer was billed leaves the run below a writer's
   // minimum; it gets one top-up to that minimum, once (owed-bodies.ts), and
   // past that it is given up rather than written outside the budget.
-  const budget = runId ? await loadDraftBudget(supabase, runId) : null;
+  const preview = freePreviewEnabled() && trialGateApplies(quota);
+  if (preview) {
+    // Even an internal retry must spend against the site and account that
+    // earned this setup. Never borrow another run's remaining allowance.
+    const { data: run } = runId ? await supabase.from("onboarding_runs").select("id")
+      .eq("id", runId).eq("workspace_id", workspaceId).eq("account_id", workspace.account_id).maybeSingle()
+      : { data: null };
+    if (!run) {
+      if (claimed) await recordEntryFailure(supabase, claimed.entryId, claimed.by, "Free setup requires a recorded run.");
+      return NextResponse.json({ status: "skipped", reason: "budget" }, { status: 200 });
+    }
+  }
+  const budget = runId ? await loadDraftBudget(supabase, runId, preview) : null;
   let short = await draftBudgetShort(budget);
   if (short && owedBody && budget) {
     const room = await budget.room("draft").catch(() => null);

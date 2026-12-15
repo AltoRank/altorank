@@ -29,7 +29,8 @@
 // product read their site and have a reason to answer honestly; it is asked
 // and one click is not a wall.
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { FreePreviewContext } from "./free-preview";
+import { useCallback, useContext, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Icons } from "@/components/ui";
 import {
@@ -217,6 +218,7 @@ export function OnboardingWizard({
    */
   otherSites?: OtherSite[];
 }) {
+  const freePreview = useContext(FreePreviewContext);
   const identifiedUserId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -702,6 +704,8 @@ export function OnboardingWizard({
   );
   const next = editing
     ? { full: "We read your site again with what you changed and look for a first article, in about 3 minutes. Nothing is charged.", short: "One more free try, about 3 minutes." }
+    : freePreview
+    ? { full: "Get your first draft and explore your workspace free. No card required.", short: "First draft free. No card required." }
     : wizardNextLine({ preTrial: trialEligible, canRead: fullArticle, freeDrafts, unread });
 
   return (

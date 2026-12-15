@@ -121,6 +121,13 @@ const brokenDb = (calls: { upserts: number }) =>
   }) as never;
 
 describe("a budget row that cannot be written", () => {
+  it("refuses a preview when shared accounting is unavailable", async () => {
+    const db = brokenDb({ upserts: 0 });
+    await expect(openFirstLookBudget(db, { runId: "run-x", workspaceId: "ws" }, true)).rejects.toThrow("free setup budget");
+    const budget = await loadDraftBudget(db, "run-x", true);
+    await expect(budget.claim("draft", 0.1, 0.1)).rejects.toThrow();
+  });
+
   it("is tried twice, then the run is bounded in memory with the same ceiling and reserves: never unbounded", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const calls = { upserts: 0 };

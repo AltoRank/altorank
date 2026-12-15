@@ -67,6 +67,34 @@ describe.skipIf(!STACK)("run budgets on the local database", () => {
     if (accountId) await db.from("accounts").delete().eq("id", accountId);
   }, 30_000);
 
+  it("shares preview spend between concurrent retries and preserves the final draft reserve", async () => {
+    // Separate account so results do not depend on other budget tests.
+    const { data: account, error } = await db.from("accounts").insert({ name: TAG, slug: TAG + "-preview" }).select("id").single();
+    if (error || !account) throw new Error(error?.message);
+    try {
+      const budgets = [];
+      for (let i = 0; i < 3; i++) {
+        const { data: row, error: insertError } = await db.from("onboarding_runs")
+          .insert({ account_id: account.id, workspace_id: null, status: "done" }).select("id").single();
+        if (insertError || !row) throw new Error(insertError?.message);
+        await openRunBudget(db, { runId: row.id, workspaceId: null });
+        budgets.push(runBudget(db, row.id, true));
+      }
+      const [a, b, c] = budgets;
+      expect(await a.claim("draft", 1, 1)).toBe(1);
+      expect(await b.claim("draft", 0.6, 0.6)).toBe(0.6);
+      expect(await c.room("discovery")).toBeCloseTo(0.4 - DRAFT, 6);
+      const grants = await Promise.all([b.claim("draft", 0.4, 0.4), c.claim("draft", 0.4, 0.4)]);
+      expect(grants.filter((v) => v !== null)).toEqual([0.4]);
+      expect(await c.room("draft")).toBe(0);
+      expect(await b.claim("draft", 0.01, 0.01)).toBeNull();
+      await a.settle("draft", 1, 0.8);
+      expect(await c.claim("draft", 0.4, 0.1)).toBeCloseTo(0.2, 6);
+    } finally {
+      await db.from("accounts").delete().eq("id", account.id);
+    }
+  });
+
   it("holds the draft's and the swap's reserves back from research, and lets the draft use what research left", async () => {
     const budget = (await openRunBudget(db, { runId: await run(), workspaceId }))!;
     expect(budget).not.toBeNull();

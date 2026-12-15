@@ -43,12 +43,12 @@ export type MicroActionResult =
  * and only then is the row read on the server. Returns the few columns the
  * prompts read.
  *
- * Every action here is the editor's, and the editor is what the trial opens.
+ * Only manual export can use the preview entitlement. AI stays gated.
  * The Markdown export also hands back the stored meta description, which the
  * model wrote from the body, and a client token cannot select that column at
  * all since migration 097 (lib/billing/body-lock.ts).
  */
-async function loadArticle(articleId: string) {
+async function loadArticle(articleId: string, purpose: "action" | "manual-export" = "action") {
   const supabase = await createClient();
   const article = await articleBodyForSession<{
     id: string;
@@ -59,7 +59,7 @@ async function loadArticle(articleId: string) {
     meta_description: string | null;
     featured_image_url: string | null;
     published_at: string | null;
-  }>(articleId, "id, workspace_id, title, keyword, slug, meta_description, featured_image_url, published_at");
+  }>(articleId, "id, workspace_id, title, keyword, slug, meta_description, featured_image_url, published_at", purpose);
   const { data: workspace } = await supabase
     .from("workspaces")
     .select("id, account_id, domain, brand_style")
@@ -249,7 +249,7 @@ export async function renderMarkdownAction(input: {
     await requireAuth();
     const articleId = z.string().uuid().parse(input.articleId);
     const html = z.string().max(2_000_000).parse(input.html);
-    const { article, workspace } = await loadArticle(articleId);
+    const { article, workspace } = await loadArticle(articleId, "manual-export");
     const markdown = renderArticleMarkdown(
       {
         title: input.title ?? article.title,

@@ -101,7 +101,7 @@ async function wizardDoor(
   const viewing = await refusedWhileViewingAs(door === "wizard-site-read" ? "Reading the site" : "Looking up competitors");
   if (viewing) return { refusal: viewing, reason: "limited", useId: null };
   const { accountId, user } = await requireAuth(undefined, { workspaceId });
-  const gate = await canSpend(supabase, accountId, { userEmail: user.email ?? undefined, workspaceId, action: "keyword-research" });
+  const gate = await canSpend(supabase, accountId, { userEmail: user.email ?? undefined, workspaceId, action: "wizard-read" });
   if (!gate.allowed) return { refusal: gate.message, reason: "needs_plan", useId: null };
   if (gate.reason === "self-host" || gate.reason === "operator") return { refusal: null, reason: null, useId: null };
   const taken = await takeDoor(door, { accountId, workspaceId }, { preTrial: trialGateApplies(gate.quota) });

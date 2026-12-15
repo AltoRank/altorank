@@ -32,7 +32,9 @@
 // the heading, the card and the reader together; when the body lands the
 // page is read again for the real word count and sources.
 
-import { useEffect, useRef, useState } from "react";
+import { FreePreviewContext } from "./free-preview";
+import Link from "next/link";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "@/components/billing/start-trial-button";
@@ -257,6 +259,31 @@ export function GateTop({
     const t = setTimeout(() => setAnnounced(shownHeading), 400);
     return () => clearTimeout(t);
   }, [shownHeading]);
+
+  const preview = useContext(FreePreviewContext);
+  if (preview && ending === "article" && hasArticle) {
+    return (
+      <section className="mx-auto flex w-full max-w-2xl flex-col gap-5 py-8">
+        {notice}
+        <p className="text-sm font-medium text-accent-ink">Free preview</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">
+          {saved ? "Your first draft is ready" : "Your first draft is being written"}
+        </h1>
+        {title && <p className="text-lg text-ink">{title}</p>}
+        <p className="text-sm text-ink-2">
+          {canBuy ? "Edit your first draft and explore your plan for free. No card required." : "Explore your plan while the account owner reviews the draft."}
+        </p>
+        <div className="flex flex-wrap items-center gap-4 text-sm font-medium">
+          {canBuy && saved && afterCheckout !== "/dashboard" && (
+            <Link href={afterCheckout} className="rounded-lg bg-ink px-4 py-2 text-bg">Edit my first draft</Link>
+          )}
+          <Link href="/content" className="text-accent-ink underline underline-offset-2">View my calendar</Link>
+        </div>
+        {railExtra}
+        <div ref={railSlot} className="empty:hidden" />
+      </section>
+    );
+  }
 
   // The ask, held in view and scrolling on its own when taller than the
   // screen: Stripe's form opens here at about 820px, and a pinned rail that

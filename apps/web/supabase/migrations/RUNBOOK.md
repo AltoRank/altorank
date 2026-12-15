@@ -173,7 +173,8 @@ m(file, applied) as (values
   ('121_gate_visits',                       to_regclass('public.gate_visits') is not null),
   ('122_geo_sampling',                      to_regclass('public.geo_runs') is not null and exists (select 1 from col where t='geo_results' and c='run_id') and exists (select 1 from col where t='workspaces' and c='geo_samples')),
   ('123_first_look_replays',                to_regclass('public.first_look_replays') is not null),
-  ('124_retention_offers',                  to_regclass('public.retention_offers') is not null)
+  ('124_retention_offers',                  to_regclass('public.retention_offers') is not null),
+  ('125_preview_setup_budget',             to_regprocedure('public.preview_budget_claim(uuid,text,numeric,numeric)') is not null and to_regprocedure('public.preview_budget_room(uuid,text)') is not null)
 )
 select file, applied from m order by file;
 ```
@@ -332,6 +333,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 121_gate_visits.sql   # BEFORE its
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 122_geo_sampling.sql   # BEFORE its code is deployed; see its section
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 123_first_look_replays.sql   # BEFORE its code is deployed; see its section
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 124_retention_offers.sql   # BEFORE its code is deployed; see its section
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 125_preview_setup_budget.sql   # before enabling FREE_PREVIEW_ENABLED
 ```
 
 Re-running a file that is already applied is safe from 048 on, with one
@@ -424,6 +426,7 @@ no code in the repo references either).
 | 122_geo_sampling.sql | `fix/geo-tracker-sampling` | 020, 053; **applied before its code is deployed** | yes | yes, see its section (loses every sweep's plan and counts and every stored answer) |
 | 123_first_look_replays.sql | `feat/first-look-always-plans` | 001, 076; **applied before its code is deployed** | yes | yes: `drop table first_look_replays` (no run can be replayed until runs are kept again) |
 | 124_retention_offers.sql | `feat/cancel-winback` | 001, 085; **applied before its code is deployed** | yes | yes: `drop table retention_offers` (every account can be offered again) |
+| 125_preview_setup_budget.sql | `feat/free-preview` | 100, 106 | yes | yes, disable preview first |
 
 Bold dependencies cross PRs: **053 and 055 cannot be applied before 049.**
 If #75 or #70 merges before #60, the merged tree still contains 049 (both
@@ -2384,3 +2387,12 @@ offer first, or it skips the step on its own):
 ```sql
 drop table if exists public.retention_offers;
 ```
+
+## 125 — shared setup budget for preview accounts
+
+Apply `125_preview_setup_budget.sql` before setting `FREE_PREVIEW_ENABLED=1`.
+Service-role only. Each setup claim checks both its run and the account's
+cumulative commitments. Settlements use the existing ledger. No backfill.
+To roll back, turn off the flag, drain in-flight jobs, then drop
+`public.preview_budget_claim(uuid,text,numeric,numeric)` and
+`public.preview_budget_room(uuid,text)`, in that order. Keep the ledger.
