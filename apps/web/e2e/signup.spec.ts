@@ -9,7 +9,7 @@ import { admin, uniqueTag } from "./fixtures/account";
  */
 test("signup refuses an invalid domain at the first step and creates no account", async ({ page }) => {
   await page.goto("/signup");
-  await expect(page.getByRole("heading", { name: /Read your first article before you start a trial/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Get your first article/ })).toBeVisible();
 
   await page.getByLabel("Your website").fill("not a domain");
   await page.getByRole("button", { name: "Continue" }).click();
@@ -28,7 +28,7 @@ test("a good domain moves on to the email, with the domain kept and changeable",
   await page.goto("/signup");
   await page.getByLabel("Your website").fill(`https://www.${domain}/pricing`);
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByLabel("Work email")).toBeFocused();
+  await expect(page.getByLabel("Email for your draft")).toBeFocused();
   await expect(page.locator('input[type="hidden"][name="domain"]')).toHaveValue(domain);
   await expect(page.getByRole("button", { name: "Send my code" })).toBeVisible();
   await page.getByRole("button", { name: "Change" }).click();
@@ -66,6 +66,6 @@ test.describe("the server checks the domain step too", () => {
     await page.getByLabel("Your website").fill(domain);
     await submitNatively(page);
     await expect(page).toHaveURL(new RegExp(`/signup\\?domain=${domain.replace(/\./g, "\\.")}$`));
-    await expect(page.getByLabel("Work email")).toBeVisible();
+    await expect(page.getByLabel("Email for your draft")).toBeVisible();
   });
 });

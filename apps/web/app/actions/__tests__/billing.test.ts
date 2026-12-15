@@ -9,6 +9,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // `customer.subscription.created` overwrote `stripe_subscription_id`, and the
 // first subscription kept billing with nothing pointing at it.
 
+const ready = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/onboarding/step-events", () => ({ recordOnboardingStep: ready }));
+vi.mock("next/server", () => ({ after: (fn: () => void) => fn() }));
+
 type Row = Record<string, unknown>;
 
 let accountRow: Row = {};
@@ -97,6 +101,17 @@ beforeEach(() => {
 });
 
 describe("first purchase", () => {
+  it("can join the server session to the hosted handoff without the payment URL in the event", async () => {
+    const id = "cs_test_checkout0001";
+    const url = "https://checkout.stripe.com/c/pay/" + id;
+    checkoutCreate.mockResolvedValueOnce({ id, url });
+    expect(await choose("growth")).toEqual({ ok: true, url, sessionId: id });
+    expect(ready).toHaveBeenCalledWith(expect.anything(), {
+      step: "checkout_ready", accountId: "account-1", userId: "u1", workspaceId: null,
+      checkoutId: id, props: { checkout: "hosted", plan: "growth", interval: "month" },
+    });
+  });
+
   it("opens Checkout when the account has no subscription", async () => {
     // A result, not a bare string: these actions return `{ ok }` so a Stripe
     // refusal can reach the person as a sentence instead of a Next.js digest.

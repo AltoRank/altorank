@@ -19,7 +19,7 @@
 // they can act on is: nothing was charged, and here is what to do next.
 
 /** What a billing action that ends in a redirect returns. */
-export type BillingRedirect = { ok: true; url: string } | { ok: false; error: string };
+export type BillingRedirect = { ok: true; url: string; sessionId?: string } | { ok: false; error: string };
 
 /** What a billing action that only writes returns. */
 export type BillingOutcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };

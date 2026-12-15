@@ -72,6 +72,9 @@ export function WhatWeUnderstood({
         <p className="m-0 mt-0.5 text-[12.5px] leading-[1.5] text-ink-3">From {domain || "your site"}. Your first article is built on this.</p>
       </div>
       <div className="mx-2.5 mb-2.5 flex flex-col rounded-[8px] border border-line bg-bg">
+        <Row label="Who buys">
+          <Chips items={profile.audiences.slice(0, 4)} empty="Not found on the site" />
+        </Row>
         <Row label="Business">
           {/* The whole description, clamped by CSS with a real ellipsis:
               businessLine's first-sentence cut stops at 140 characters
@@ -83,15 +86,15 @@ export function WhatWeUnderstood({
         <Row label="What you sell">
           <Chips items={offerings.slice(0, 6)} empty="Read from your description" />
         </Row>
-        <Row label="Who buys">
-          <Chips items={profile.audiences.slice(0, 4)} empty="Not found on the site" />
-        </Row>
         <Row label="Language and market">
           <p className="m-0 text-[13px] text-ink">{localeLine(profile)}</p>
         </Row>
-        <Row label="Rivals in your searches" last>
-          <Chips items={rivals.slice(0, 5)} empty="None picked: we compare against the pages that rank" />
-        </Row>
+        <details className="px-3.5 py-3">
+          <summary className="cursor-pointer text-[12.5px] text-ink-2">Competitors</summary>
+          <div className="mt-2">
+            <Chips items={rivals.slice(0, 5)} empty="We’ll compare your site with pages that rank for these searches." />
+          </div>
+        </details>
       </div>
       <div className="border-t border-line px-4 py-3 text-[12px] leading-[1.5] text-ink-3">
         {onRestart ? (

@@ -86,7 +86,7 @@ export function SignupSteps({ prefilledDomain, startOnDomain = false }: { prefil
                 e.preventDefault();
                 next();
               }}
-              className="shrink-0 py-2.5 px-4 bg-ink text-bg font-medium text-[14px] rounded-[7px] hover:opacity-90 transition-opacity cursor-pointer"
+              className="shrink-0 min-h-11 py-2.5 px-4 bg-accent text-white font-medium text-[14px] rounded-[7px] hover:opacity-90 transition-opacity cursor-pointer"
             >
               Continue
             </button>
@@ -122,7 +122,7 @@ export function SignupSteps({ prefilledDomain, startOnDomain = false }: { prefil
           </div>
           <div>
             <label htmlFor="signup-email" className={LABEL}>
-              Work email
+              Email for your draft
             </label>
             <input
               ref={emailRef}
@@ -136,7 +136,7 @@ export function SignupSteps({ prefilledDomain, startOnDomain = false }: { prefil
               className={INPUT}
               placeholder="you@yourbusiness.com"
             />
-            <p className="mt-1.5 text-[12px] text-ink-3">We email you a code to type on the next screen. No password to make up.</p>
+            <p className="mt-1.5 text-[12px] text-ink-3">We’ll send a sign-in code, then a link when your draft is ready.</p>
           </div>
           <SubmitButton pendingLabel="Sending your code…">Send my code</SubmitButton>
         </>

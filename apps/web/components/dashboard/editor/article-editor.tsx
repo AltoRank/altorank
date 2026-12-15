@@ -1,5 +1,6 @@
 "use client";
 
+import layout from "./article-layout.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -43,6 +44,7 @@ import { FeaturedImage, ImageNodeView } from "@/components/dashboard/editor/imag
 import { SelectionBar } from "@/components/dashboard/editor/selection-bar";
 import { LinkPopover } from "@/components/dashboard/editor/link-popover";
 import { RewritePanel } from "@/components/dashboard/editor/rewrite-panel";
+import { rememberCopyFormat } from "@/lib/editor/copy-format";
 import { ExportMenu } from "@/components/dashboard/editor/export-menu";
 import { trackArticleCopied, trackArticleOpened } from "@/lib/onboarding/article-events";
 import { FoundOnSiteNotice, FoundOnSiteBlindNote } from "@/components/dashboard/editor/found-on-site-notice";
@@ -166,7 +168,6 @@ export function ArticleEditor({
     setConnectOpen(true);
   }
   const [generating, setGenerating] = useState(false);
-  const [streamHtml, setStreamHtml] = useState("");
   // Generation now has phases before any text appears. Without this the button
   // reads "Generating…" through a SERP round trip with nothing on screen.
   const [phase, setPhase] = useState<"idle" | "researching" | "writing" | "checking">("idle");
@@ -174,6 +175,7 @@ export function ArticleEditor({
   // Review is read-only with the AI actions; Editor is direct editing. Both
   // stage changes; neither writes. Save is the one commit, below.
   const [mode, setMode] = useState<EditorMode>("review");
+  const [pane, setPane] = useState<"article" | "rewrite" | "details">("article");
   const [reviewingRewrite, setReviewingRewrite] = useState(false);
   // The staged values of the fields outside the document. They start as what
   // was loaded and diverge as proposals are accepted or, in Editor mode, typed.
@@ -308,6 +310,7 @@ export function ArticleEditor({
       setDocHtml(editor.getHTML());
       setDirty(false);
       bumpBody();
+      setPane("article");
     },
     [editor, bumpBody],
   );
@@ -378,7 +381,6 @@ export function ArticleEditor({
 
   const handleAskAI = useCallback(async () => {
     setGenerating(true);
-    setStreamHtml("");
 
     try {
       const res = await fetch("/api/generate", {
@@ -432,7 +434,6 @@ export function ArticleEditor({
             } else if (data.type === "chunk") {
               setPhase("writing");
               accumulated += data.html;
-              setStreamHtml(accumulated);
               // Feed into editor.
               //
               // `emitUpdate: false` matters: setContent fires Tiptap's
@@ -498,7 +499,11 @@ export function ArticleEditor({
       });
 
       if (found) {
-        editor.chain().focus().setTextSelection(found).scrollIntoView().run();
+        setPane("article");
+        const selection = found;
+        requestAnimationFrame(() => {
+          if (!editor.isDestroyed) editor.chain().focus().setTextSelection(selection).scrollIntoView().run();
+        });
       } else {
         toast.info(`"${needle}" is no longer in the article`);
       }
@@ -553,19 +558,20 @@ export function ArticleEditor({
     try {
       await navigator.clipboard.writeText(text);
       setManualError(done);
+      rememberCopyFormat(workspace.id, format);
       trackArticleCopied(article.id, format, "publish_panel");
     } catch {
       // Clipboard access needs a focused, permitted document; when it is
       // refused, say so rather than claiming a copy that did not happen.
       setManualError("Could not reach the clipboard. Click into the page and try again.");
     }
-  }, [article.id]);
+  }, [article.id, workspace.id]);
   const copyHtml = useCallback(
     () => copyToClipboard(editor?.getHTML() ?? "", "Copied the article as HTML.", "html"),
     [editor, copyToClipboard],
   );
-  const copyMarkdown = useCallback(() => {
-    const markdown = renderArticleMarkdown(
+  const getMarkdown = useCallback(() => {
+    return renderArticleMarkdown(
       {
         title,
         slug: article.slug,
@@ -577,8 +583,8 @@ export function ArticleEditor({
       },
       `https://${workspace.domain}`,
     );
-    return copyToClipboard(markdown, "Copied the article as Markdown, front matter included.", "markdown");
-  }, [editor, article, title, meta, featured, workspace.domain, copyToClipboard]);
+  }, [editor, article, title, meta, featured, workspace.domain]);
+  const copyMarkdown = () => copyToClipboard(getMarkdown(), "Copied the article as Markdown, front matter included.", "markdown");
 
   /**
    * The two ways out for a site we cannot post to. Rendered both before and
@@ -601,6 +607,7 @@ export function ArticleEditor({
 
   /** Bring the rail's Publish section into view: where the next step lives. */
   const showPublish = useCallback(() => {
+    setPane("details");
     setSidebarTab("draft");
     requestAnimationFrame(() => publishRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
   }, []);
@@ -702,6 +709,7 @@ export function ArticleEditor({
       workspace.domain,
       workspace.language,
       linkableArticles,
+      knownPages,
       linkTargets,
     ],
   );
@@ -744,10 +752,16 @@ export function ArticleEditor({
 
   return (
     <EditorAiContext.Provider value={aiContext}>
-    {/* Below md the three panes keep their desktop widths and the wrapper
-        scrolls sideways; the page itself never does. */}
-    <div className="flex-1 min-h-0 flex flex-col overflow-x-auto md:overflow-x-visible">
-    <div className="flex-1 grid min-h-0 min-w-[960px] md:min-w-0" style={{ gridTemplateColumns: `${reviewingRewrite ? 440 : 280}px minmax(0,1fr) 340px` }}>
+    <div className={layout.shell}>
+      {/* Keep all panes mounted so switching views preserves edits and proposals. */}
+      <div className={layout.switcher} role="group" aria-label="Article panels">
+        {([["article", "Article"], ["details", "Checks & publish"], ["rewrite", "Rewrite"]] as const).map(([id, label]) => (
+          <button type="button" key={id} aria-pressed={pane === id} onClick={() => setPane(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    <div className={layout.panes} data-pane={pane} data-reviewing={reviewingRewrite}>
       {/* Rewrite panel: the whole-article proposal, reviewed hunk by hunk.
           It gets more room while a review is open so blocks read as prose. */}
       <RewritePanel
@@ -755,13 +769,13 @@ export function ArticleEditor({
         getHtml={getHtml}
         onReplace={replaceBody}
         onReviewingChange={setReviewingRewrite}
-        className="border-r border-line"
+        className={layout.rewrite}
       />
 
       {/* Editor pane */}
-      <div className="border-r border-line flex flex-col min-h-0">
+      <div className={layout.article}>
         {/* Header: mode, formatting (Editor mode only), changes, export, save */}
-        <div className="sticky top-0 z-[2] flex gap-0.5 items-center px-6 py-2.5 bg-bg border-b border-line">
+        <div className={layout.toolbar}>
           <div className="mr-3 inline-flex rounded-[7px] border border-line bg-panel p-0.5" role="tablist" aria-label="Mode">
             {(["review", "editor"] as const).map((m) => (
               <button
@@ -829,6 +843,8 @@ export function ArticleEditor({
             </Button>
           )}
           <ExportMenu
+            workspaceId={workspace.id}
+            getMarkdown={getMarkdown}
             articleId={article.id}
             getHtml={getHtml}
             title={title}
@@ -840,7 +856,7 @@ export function ArticleEditor({
             variant={nextStep && changes === 0 ? "ghost" : "primary"}
             onClick={handleSave}
             disabled={saving || changes === 0}
-            className="ml-1"
+            className={!editing && !saving && changes === 0 ? "hidden sm:inline-flex ml-1" : "ml-1"}
           >
             {saving ? "Saving…" : "Save"}
           </Button>
@@ -849,7 +865,7 @@ export function ArticleEditor({
 
         {/* Editor mode: the typed-edit session's two buttons. */}
         {editing && (
-          <div className="flex items-center gap-2 border-b border-line bg-panel px-6 py-1.5 text-[12px] text-ink-3">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-1.5 text-[12px] text-ink-3">
             <Icons.edit size={12} />
             <span>Editing directly. Click a link to edit its URL; alt text sits under each image.</span>
             <div className="flex-1" />
@@ -864,17 +880,22 @@ export function ArticleEditor({
 
         {/* Document */}
         <div ref={documentRef} className="relative flex-1 overflow-y-auto scroll">
-          <div className="max-w-[720px] mx-auto px-8 py-8 pb-20">
-            <MetaFields
-              articleId={article.id}
-              title={title}
-              meta={meta}
-              editable={editing}
-              outline={outline}
-              onTitle={stageTitle}
-              onMeta={stageMeta}
-            />
-            <FeaturedImage articleId={article.id} url={featured} onChange={stageFeatured} />
+          <div className="max-w-[720px] mx-auto px-4 sm:px-8 py-6 pb-20 [overflow-wrap:anywhere]">
+            <details className="mb-4 border-b border-line" open={editing || undefined}>
+              <summary className="cursor-pointer py-3 text-sm font-medium text-ink-2">
+                Title, description &amp; featured image
+              </summary>
+              <MetaFields
+                articleId={article.id}
+                title={title}
+                meta={meta}
+                editable={editing}
+                outline={outline}
+                onTitle={stageTitle}
+                onMeta={stageMeta}
+              />
+              <FeaturedImage articleId={article.id} url={featured} onChange={stageFeatured} />
+            </details>
             <div className="[&_.ProseMirror_h1]:text-[32px] [&_.ProseMirror_h1]:font-semibold [&_.ProseMirror_h1]:tracking-[-0.02em] [&_.ProseMirror_h1]:leading-[1.15] [&_.ProseMirror_h1]:mb-3.5 [&_.ProseMirror_h2]:text-xl [&_.ProseMirror_h2]:font-semibold [&_.ProseMirror_h2]:mt-7 [&_.ProseMirror_h2]:mb-2.5 [&_.ProseMirror_p]:text-[14.5px] [&_.ProseMirror_p]:leading-[1.65] [&_.ProseMirror_p]:mb-3.5 [&_.ProseMirror_ol]:list-decimal [&_.ProseMirror_ol]:pl-5 [&_.ProseMirror_ol]:mb-3.5 [&_.ProseMirror_ul]:list-disc [&_.ProseMirror_ul]:pl-5 [&_.ProseMirror_ul]:mb-3.5 [&_.ProseMirror_li]:mb-1.5 [&_.ProseMirror_strong]:font-semibold [&_.ProseMirror_em]:italic [&_.ProseMirror_a]:text-accent-ink [&_.ProseMirror_a]:border-b [&_.ProseMirror_a]:border-accent-soft [&_.ProseMirror_.is-editor-empty:first-child::before]:text-ink-4 [&_.ProseMirror_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_.ProseMirror_.is-editor-empty:first-child::before]:float-left [&_.ProseMirror_.is-editor-empty:first-child::before]:h-0 [&_.ProseMirror_.is-editor-empty:first-child::before]:pointer-events-none">
               <EditorContent editor={editor} />
             </div>
@@ -885,7 +906,7 @@ export function ArticleEditor({
       </div>
 
       {/* Right sidebar — SEO panel */}
-      <aside className="bg-panel overflow-y-auto scroll flex flex-col min-h-0">
+      <aside className={layout.details}>
         {/* Two tabs, two questions. "Draft" is why this exists and whether it
             ships; "Audit" is what it is missing. The audit count on the tab is
             the number of open items, so a reviewer on the first tab can see

@@ -111,6 +111,16 @@ describe("onboarding.step events about a checkout", () => {
     expect(rows[0].context).toMatchObject({ checkoutId: S });
     expect(rows[1].context).toMatchObject({ checkoutId: "cs_test_another000000000" });
     expect(rows[0].id).not.toBe(rows[1].id);
+    const expired = (checkoutId: string) => recordOnboardingStep(sink, {
+      step: "checkout_expired", workspaceId: null, accountId: "a", userId: null, checkoutId,
+    });
+    await expired(S);
+    await expired(S);
+    await expired("cs_test_another000000000");
+    expect(rows[2].id).toBe(rows[3].id);
+    expect(rows[2].id).not.toBe(rows[4].id);
+    expect(await expired(S + "_secret_private")).toBe(false);
+    expect(rows).toHaveLength(5);
   });
 
   it("keep a session only when it is the one the account has open", async () => {

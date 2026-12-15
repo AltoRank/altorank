@@ -1,5 +1,7 @@
 "use server";
 
+import { after } from "next/server";
+import { recordOnboardingStep } from "@/lib/onboarding/step-events";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getStripe, PLAN_PRICE_IDS, stripeTaxEnabled, TRIAL_DAYS } from "@/lib/stripe";
@@ -211,6 +213,17 @@ async function openCheckout(
   }
 
   if (session.status === "complete") return { ok: true, url: `${appUrl()}/checkout/complete?session_id=${session.id}&next=${encodeURIComponent(checkoutDestination(returnTo))}` };
+  // Reopening an existing session records the same attempt. Keep the
+  // checkout response independent of the analytics write.
+  if (session.id) {
+    const checkoutId = session.id;
+    after(async () => {
+      await recordOnboardingStep(createServiceClient(), {
+        workspaceId: null, accountId, userId: user.id, step: "checkout_ready",
+        checkoutId, props: { plan, interval, checkout: surface },
+      });
+    });
+  }
   if (surface === "embedded") {
     if (!session.client_secret) return { ok: false, error: "Stripe did not return a checkout form. Nothing was charged; try again." };
     return { ok: true, clientSecret: session.client_secret, sessionId: session.id };
@@ -218,7 +231,7 @@ async function openCheckout(
   if (!session.url) {
     return { ok: false, error: "Stripe did not return a checkout link. Nothing was charged; try again." };
   }
-  return { ok: true, url: session.url };
+  return { ok: true, url: session.url, sessionId: session.id };
 }
 
 /**

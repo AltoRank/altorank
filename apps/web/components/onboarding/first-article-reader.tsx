@@ -26,7 +26,7 @@
 //
 // Less motion asked for: the text appears as it arrives, without typing or
 // rising. Nothing here edits, approves or publishes. Its links open in a new
-// tab and sit outside the tab order (lib/onboarding/readable-html.ts).
+// tab and remain reachable by keyboard (lib/onboarding/readable-html.ts).
 
 import { memo, useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui";

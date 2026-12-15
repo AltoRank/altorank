@@ -10,7 +10,7 @@ import type { ReactElement } from "react";
 
 const parts = vi.hoisted(() => ({
   button: null as null | { onClick: (e: unknown) => void },
-  sheet: null as null | { onClose: (how: string) => void; children: ReactElement<{ onError: (m: string, stage: string) => void; onSession?: (id: string) => void }> },
+  sheet: null as null | { onClose: (how: string) => void; children: ReactElement<{ onError: (m: string, stage: string) => void; onSession?: (id: string) => void; onMounted?: () => void }> },
   embedded: true,
 }));
 const track = vi.hoisted(() => vi.fn());
@@ -24,7 +24,7 @@ vi.mock("@/components/ui", () => ({
 vi.mock("sonner", () => ({ toast: { error: () => undefined } }));
 // A transition cannot start in a server render; here it simply runs.
 vi.mock("react", async (real) => ({ ...(await real<typeof import("react")>()), useTransition: () => [false, (fn: () => void) => fn()] }));
-const checkout = vi.hoisted(() => vi.fn(async () => ({ ok: false, error: "Checkout could not be opened." })));
+const checkout = vi.hoisted(() => vi.fn<() => Promise<import("@/lib/billing/failure").BillingRedirect>>(async () => ({ ok: false, error: "Checkout could not be opened." })));
 vi.mock("@/app/actions/billing", () => ({ createCheckoutSession: (...a: unknown[]) => checkout(...(a as [])) }));
 vi.mock("../embedded-checkout", () => ({
   get embeddedCheckoutAvailable() {
@@ -53,6 +53,35 @@ describe("StartTrialButton's onboarding steps", () => {
     renderToStaticMarkup(<StartTrialButton surface="sticky_bar" plan="growth" interval="year" />);
     parts.button!.onClick({ currentTarget: null });
     expect(track).toHaveBeenCalledWith("trial_clicked", { props: { surface: "sticky_bar", plan: "growth", interval: "year", checkout: "embedded" } });
+  });
+
+  it("counts a mount only after the form is attached", () => {
+    renderToStaticMarkup(<StartTrialButton surface="quiet_box" />);
+    parts.button!.onClick({ currentTarget: null });
+    const form = parts.sheet!.children.props;
+    form.onSession?.(S);
+    expect(track).toHaveBeenCalledTimes(1);
+    form.onMounted?.();
+    expect(track).toHaveBeenLastCalledWith("checkout_mounted", { checkoutId: S, props: { surface: "quiet_box", viewport: undefined } });
+  });
+
+  it("distinguishes a hosted redirect from a plan change", async () => {
+    parts.embedded = false;
+    const location = { href: "" };
+    vi.stubGlobal("window", { location });
+    try {
+      renderToStaticMarkup(<StartTrialButton surface="price_box" />);
+      checkout.mockResolvedValueOnce({ ok: true, url: "/settings/billing" });
+      parts.button!.onClick({ currentTarget: null });
+      await vi.waitFor(() => expect(location.href).toBe("/settings/billing"));
+      expect(track).toHaveBeenCalledTimes(1);
+      checkout.mockResolvedValueOnce({ ok: true, url: "https://checkout.stripe.com", sessionId: S });
+      parts.button!.onClick({ currentTarget: null });
+      await vi.waitFor(() => expect(location.href).toBe("https://checkout.stripe.com"));
+      expect(track).toHaveBeenLastCalledWith("checkout_redirecting", expect.objectContaining({ checkoutId: S }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says how the sheet was left, with the session it was on", () => {

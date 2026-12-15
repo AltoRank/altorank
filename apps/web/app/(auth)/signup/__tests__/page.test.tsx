@@ -4,6 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 // The request's headers: a Referer the page falls back to when the URL brings
 // no `ref`, and the app's own Host.
+const billing = vi.hoisted(() => ({ enabled: true }));
+vi.mock("@/lib/stripe", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/stripe")>(),
+  get billingEnabled() { return billing.enabled; },
+}));
 let requestHeaders: Record<string, string> = {};
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(requestHeaders),
@@ -13,7 +18,20 @@ vi.mock("next/headers", () => ({
 import SignUpPage from "../page";
 
 beforeEach(() => {
+  billing.enabled = true;
+  vi.unstubAllEnvs();
   requestHeaders = { host: "app.altorank.co" };
+});
+
+it("states the card boundary for the access that is actually enabled", async () => {
+  vi.stubEnv("PRETRIAL_FULL_ARTICLE", "1");
+  expect(await render({})).toContain("Read it free. Editing and export require a 7-day trial with a card");
+  vi.stubEnv("PRETRIAL_FULL_ARTICLE", "0");
+  const outline = await render({});
+  expect(outline).toContain("Preview the outline free.");
+  expect(outline).not.toContain("Read your first article");
+  billing.enabled = false;
+  expect(await render({})).not.toContain("trial with a card");
 });
 
 // The page is an async server component: call it, then render what it returns.

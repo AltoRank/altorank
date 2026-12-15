@@ -74,7 +74,7 @@ describe("the wizard's main button", () => {
   it("promises what the next three minutes deliver, and no 30-day plan", () => {
     const html = text(wizard());
     expect(html).toContain("Next: we read your site, pick your first topic and write your first article while you watch, in about 3 minutes.");
-    expect(html).toContain("Read it free; the 7-day trial lets you publish it and writes the rest.");
+    expect(html).toContain("Read it free. Editing and export require a 7-day trial with a card.");
     expect(html).toContain("About 3 minutes. Read your first article free.");
     expect(html).not.toMatch(/30-day|thirty/i);
     // Before the trial the run writes one article: the button says so.
@@ -99,6 +99,7 @@ describe("the wizard's main button", () => {
 describe("competitors are optional", () => {
   it("says so, and asks for a name rather than a domain", () => {
     const html = text(wizard());
+    expect(section(wizard(), "Competitors")).not.toContain("<details open");
     expect(html).toContain("Who do customers compare you with?");
     expect(html).toContain("Optional.");
     expect(html).toContain("Its name is enough.");

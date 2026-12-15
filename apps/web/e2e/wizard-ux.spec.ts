@@ -19,7 +19,10 @@ test("the main button is never blocked by competitors, and its one blocker shows
   const ws = signedIn.workspaces[0];
   await expect(page).toHaveURL(/\/onboarding$/);
   await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
-  await expect(page.getByText("tripcraft.example")).toBeVisible();
+  const rivals = page.locator("summary").filter({ hasText: "Competitors" });
+  await expect(rivals).toContainText("tripcraft.example");
+  await expect(page.getByLabel("Add a business your customers compare you with")).toBeHidden();
+  await rivals.click();
 
   // Every competitor removed, a name typed and not added.
   for (const rival of ["tripcraft.example", "wanderly.example"]) await page.getByRole("button", { name: `Remove ${rival}` }).click();

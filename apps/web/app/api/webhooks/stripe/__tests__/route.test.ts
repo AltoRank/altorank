@@ -97,7 +97,8 @@ vi.mock("next/server", async () => {
 });
 vi.mock("@/lib/plan/resume-dispatch", () => ({ dispatchResume: (...a: unknown[]) => resume(...a) }));
 const recordTrial = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined));
-vi.mock("@/lib/onboarding/step-events", () => ({ recordTrialStarted: (...a: unknown[]) => recordTrial(...a) }));
+const lifecycle = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/onboarding/step-events", () => ({ recordOnboardingStep: lifecycle, recordTrialStarted: (...a: unknown[]) => recordTrial(...a) }));
 async function runDeferred() {
   while (deferred.length) await deferred.shift()!();
 }
@@ -254,6 +255,28 @@ beforeEach(() => {
   process.env.STRIPE_PRICE_STARTER_YEARLY = "price_starter_year";
   process.env.STRIPE_PRICE_GROWTH = GROWTH;
   process.env.STRIPE_PRICE_GROWTH_YEARLY = GROWTH_YEARLY;
+});
+
+describe("checkout attempt outcomes", () => {
+  it("can close an expired attempt without activating anything", async () => {
+    const event = checkoutCompleted({ id: "cs_test_expired1000" });
+    event.type = "checkout.session.expired";
+    expect((await deliver(event)).status).toBe(200);
+    await runDeferred();
+    expect(lifecycle).toHaveBeenCalledWith(expect.anything(), {
+      step: "checkout_expired", checkoutId: "cs_test_expired1000", accountId: "account-1", workspaceId: null, userId: null,
+    });
+    expect(recordTrial).not.toHaveBeenCalled();
+    expect(trialStarted).not.toHaveBeenCalled();
+  });
+
+  it("keeps a completed session distinct from a confirmed trial", async () => {
+    const event = checkoutCompleted({ id: "cs_test_completed10", subscription: null });
+    expect((await deliver(event)).status).toBe(200);
+    await runDeferred();
+    expect(lifecycle).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ step: "checkout_completed", checkoutId: "cs_test_completed10" }));
+    expect(recordTrial).not.toHaveBeenCalled();
+  });
 });
 
 describe("checkout.session.completed", () => {

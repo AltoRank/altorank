@@ -42,6 +42,44 @@ test("a draft in review cannot be published before it is approved", async ({ pag
   // Two headings carry the title: the page head and the article's own h1.
   await expect(page.getByRole("heading", { name: title }).first()).toBeVisible();
 
+  // The actual editor width depends on the sidebar, not the device label.
+  const panels = page.getByRole("group", { name: "Article panels" });
+  for (const width of [1440, 1024, 768, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    const body = page.locator(".ProseMirror").first();
+    await expect(body).toBeVisible();
+    if (width === 1440) await expect(panels).toBeHidden();
+    else await expect(panels).toBeVisible();
+    const box = await body.boundingBox();
+    expect(box!.width).toBeGreaterThan(240);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    if (process.env.E2E_SHOTS_DIR) await page.screenshot({ animations: "disabled", path: process.env.E2E_SHOTS_DIR + "/editor-" + width + ".png" });
+  }
+  await page.getByRole("tab", { name: "Editor" }).click();
+  const document = page.locator(".ProseMirror").first();
+  await document.press("End");
+  await page.keyboard.type(" Temporary edit");
+  await panels.getByText("Checks & publish").click();
+  await panels.getByText("Article").click();
+  await expect(document).toContainText("Temporary edit");
+  await page.getByRole("button", { name: "Discard edits" }).click();
+  await expect(document).not.toContainText("Temporary edit");
+  await page.getByRole("tab", { name: "Review" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy HTML" })).toBeInViewport();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("menuitem", { name: "Copy Markdown" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(title);
+  await page.reload();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("menuitem").first()).toHaveText("Copy Markdown again");
+  await page.keyboard.press("Escape");
+  await panels.getByText("Rewrite").click();
+  await expect(page.locator(".ProseMirror").first()).toBeHidden();
+  await panels.getByText("Article").click();
+  await expect(page.locator(".ProseMirror").first()).toBeVisible();
+  await panels.getByText("Checks & publish").click();
+
   // Before approval: approve is offered, publishing is not.
   const approve = page.getByRole("button", { name: "Approve for publishing" });
   await expect(approve).toBeVisible();

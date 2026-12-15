@@ -32,16 +32,16 @@
 // the heading, the card and the reader together; when the body lands the
 // page is read again for the real word count and sources.
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "@/components/billing/start-trial-button";
 import type { FirstArticleCard } from "@/lib/onboarding/first-article";
 import type { OnboardingPlanned } from "@/lib/onboarding/events";
 import { asksWithOffer, type SetupEnding } from "@/lib/onboarding/setup-retry";
-import { TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
+import type { BillingInterval, SelfServePlan } from "@/lib/stripe";
 import { priceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
-import { EDITOR_FITS_QUERY, firstArticleReturn } from "@/lib/billing/checkout-return";
+import { firstArticleReturn } from "@/lib/billing/checkout-return";
 import { FirstArticleCardView, type PendingFirstArticle } from "./first-article-card";
 import { EmailMeArticle } from "./first-look-exits";
 import { GateQuestion } from "./gate-question";
@@ -65,15 +65,16 @@ export function articleHeading(written: boolean, fullArticle: boolean, held = 0)
     return {
       heading: "Your first article is being written",
       lede: fullArticle
-        ? `Read it below as it is written. Start your ${TRIAL_DAYS}-day trial to edit it, approve it and publish it.`
-        : `Its outline is below; each section ticks off as it is written. Start your ${TRIAL_DAYS}-day trial to read it in full, approve it and publish it.`,
+        ? "Read it below as it is written. Your draft will be saved here."
+        : "Follow the outline below as each section is written.",
     };
   }
+  const access = fullArticle
+    ? "Read your draft free. Start a trial to edit and export it."
+    : "Review the outline below. Start a trial to read, edit and export the full draft.";
   return {
     heading: "Your first article is written",
-    lede: fullArticle
-      ? `Read it below. Start your ${TRIAL_DAYS}-day trial to edit it, approve it and publish it${held > 0 ? `, and to have the ${moreTopics(held)} we found for your site written` : ""}.`
-      : `Start your ${TRIAL_DAYS}-day trial to read it in full, approve it and publish it.${held > 0 ? ` The ${moreTopics(held)} we found for your site are written once it starts, at the pace you set.` : ""}`,
+    lede: held > 0 ? access + " Your plan includes " + moreTopics(held) + "." : access,
   };
 }
 
@@ -228,7 +229,9 @@ export function GateTop({
   const writing = hasArticle && !written;
   const showBar = offerSeen !== "in" && (writing || offerSeen === "above" || intoArticle);
   const asks = asksWithOffer(ending) && canBuy;
-  const afterCheckout = firstArticleReturn(firstArticle?.id, useEditorFits());
+  // A fast click can beat the page refresh that loads the full card. The
+  // completed run already names the saved draft, even while its body streams.
+  const afterCheckout = firstArticleReturn(firstArticle?.id ?? pending?.id);
   // The bar's real height, once it is on screen: the line can wrap, and the
   // safe area under a phone's home bar is part of what it covers.
   useEffect(() => {
@@ -262,7 +265,7 @@ export function GateTop({
   // screen; from lg it is the rail on the right either way.
   const rail = (
     <aside aria-label="Your trial" className={`flex flex-col gap-4 ${returnView ? "lg:order-last" : ""} lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:w-[var(--gate-rail)] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain [&>*]:shrink-0`}>
-      <div className="scroll-mt-6" id="start-trial" ref={offerRef}>
+      <div className="scroll-mt-6" id="start-trial" tabIndex={-1} ref={offerRef}>
         <SetupAsk
           ending={ending}
           canBuy={canBuy}
@@ -367,6 +370,11 @@ export function GateTop({
           )}
           {hasArticle && !returnView && (
             <div ref={cardRef}>
+              {asks && (
+                <a href="#start-trial" className="sr-only focus:not-sr-only focus:inline-flex focus:items-center focus:min-h-11 text-sm text-accent-ink underline max-lg:not-sr-only max-lg:inline-flex max-lg:min-h-11 max-lg:items-center">
+                  {nextArticles.length ? "See my plan and trial terms" : "See trial terms"}
+                </a>
+              )}
               <FirstArticleCardView
                 article={firstArticle}
                 pending={firstArticle ? null : pending}
@@ -398,24 +406,6 @@ export function GateTop({
         </div>
       )}
     </>
-  );
-}
-
-/**
- * Whether this screen is wide enough for the editor without a sideways
- * scroll. The server has no viewport and says no, which lands on the
- * dashboard as the gate always did; so does a browser without matchMedia.
- * The answer is only used when checkout opens.
- */
-function useEditorFits(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia?.(EDITOR_FITS_QUERY);
-      query?.addEventListener?.("change", onChange);
-      return () => query?.removeEventListener?.("change", onChange);
-    },
-    () => window.matchMedia?.(EDITOR_FITS_QUERY).matches ?? false,
-    () => false,
   );
 }
 
