@@ -1,0 +1,93 @@
+import { test, expect } from "./fixtures/test";
+import { createServer } from "node:http";
+import { admin } from "./fixtures/account";
+
+test.skip(process.env.FREE_PREVIEW_ENABLED !== "1", "Run with FREE_PREVIEW_ENABLED=1 against the local stub pipeline.");
+
+test("the owner can explore and edit only their first setup draft without checkout", async ({ page, signedIn }) => {
+  test.setTimeout(120_000); // Includes a cold editor compile and a loopback CMS delivery.
+  await page.context().addCookies([
+    { name: "dev_simulation", value: encodeURIComponent(JSON.stringify({ gate: true })), domain: "localhost", path: "/" },
+  ]);
+  await page.goto("/onboarding");
+  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  const edit = page.getByRole("link", { name: "Edit my first draft" });
+  await expect(edit).toBeVisible({ timeout: 60_000 });
+  await edit.click();
+  await expect(page).toHaveURL(/\/content\/[a-f0-9-]+$/);
+  await expect(page.getByText("Free preview", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Editor", exact: true }).click();
+  const editor = page.locator('[contenteditable="true"]').first();
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await page.keyboard.type("Preview change");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Preview change/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByText("Download .md", { exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.md$/);
+  // An actual local HTTP receiver. The CMS is connected in draft mode and
+  // never gets a live post. The first click must not send anything.
+  const deliveries: Array<{ publish_mode: string }> = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      deliveries.push(JSON.parse(body));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: "local-post" }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing local receiver");
+    const { error: connectionError } = await admin().from("workspace_integrations").insert({
+      workspace_id: signedIn.workspaces[0].id, integration_id: "webhook",
+      config: { type: "webhook", url: `http://127.0.0.1:${address.port}/article` }, publish_mode: "draft",
+    });
+    if (connectionError) throw new Error(connectionError.message);
+    await page.reload();
+    await page.getByRole("button", { name: "Publish options" }).click();
+    await page.getByRole("button", { name: "Review CMS delivery" }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(deliveries).toHaveLength(0);
+    await page.getByRole("button", { name: "Review CMS delivery" }).click();
+    await page.getByRole("button", { name: "Approve and send draft" }).click();
+    await expect(page.getByText("Sent to your CMS as a draft.")).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "Delivery status" }).click();
+    await page.getByRole("button", { name: "Publish more articles" }).click();
+    await expect(page.getByRole("dialog")).toContainText("7 days free with a card");
+    await page.getByRole("button", { name: "Keep exploring for free" }).click();
+    expect(deliveries).toMatchObject([{ publish_mode: "draft" }]);
+  } finally {
+    server.close();
+  }
+  for (const path of ["/dashboard", "/keywords", "/content", "/connect", "/articles"]) {
+    await page.goto(path);
+    await expect(page.getByText("Free preview", { exact: true })).toBeVisible();
+    if (path === "/keywords" || path === "/articles") {
+      const current = page.url();
+      const button = path === "/keywords" ? "Research keywords" : "New article";
+      await page.getByRole("button", { name: button, exact: true }).first().click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText("7 days free with a card");
+      await expect(dialog).toContainText("Cancel in Settings");
+      await dialog.getByRole("button", { name: "Keep exploring for free" }).click();
+      await expect(page).toHaveURL(current);
+    }
+  }
+
+  const { data: other, error } = await admin().from("articles")
+    .insert({ workspace_id: signedIn.workspaces[0].id, title: "Another draft", slug: "another-draft", status: "draft" })
+    .select("id").single();
+  if (error || !other) throw new Error(error?.message);
+  await page.goto(`/content/${other.id}`);
+  await expect(page.getByRole("tab", { name: "Editor", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export", exact: true })).toHaveCount(0);
+});

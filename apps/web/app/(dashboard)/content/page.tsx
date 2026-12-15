@@ -8,6 +8,9 @@ import { getPlannerImprovements } from "@/lib/queries/improvements";
 import { buildMonthCells } from "@/lib/plan/day-groups";
 import { describeSlots, getPlanCapacity } from "@/lib/plan/capacity";
 import { deriveFrozen, readUnwrittenEntries } from "@/lib/plan/frozen";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { trialGateState } from "@/lib/billing/trial";
+import { previewRefusal } from "@/lib/billing/trial-refusal";
 import { quotaExceededMessage } from "@/lib/billing/quota";
 import { getRequestQuota } from "@/lib/queries/quota";
 import { PageHead, DotSep, StatusPill } from "@/components/ui";
@@ -88,12 +91,14 @@ export default async function CalendarPage({ searchParams }: Props) {
     : [[], new Map(), null];
   const kwById = new Map<string, PlannerKeyword>(keywordRows.map((k) => [k.id, k]));
 
-  // Whether "Write now" can run at all. Only the free draft's exhaustion is a
-  // refusal here. A paid plan at its limit has every planned entry frozen
+  // Preview and exhausted free accounts cannot use Write now.
+  // A paid plan at its limit has every planned entry frozen
   // (lib/plan/frozen.ts), which refuses Write now per entry; the overage
   // door is New article on the Articles page, which the frozen reason names.
   let writeGate: WriteGate = { ok: true };
-  if (quota && quota.reason === "no-plan" && quota.limit !== null && (quota.remaining ?? 0) <= 0) {
+  if (freePreviewEnabled() && trialGateState(quota, auth.user?.email ?? null) === "gated") {
+    writeGate = { ok: false, reason: previewRefusal("Writing another draft") };
+  } else if (quota && quota.reason === "no-plan" && quota.limit !== null && (quota.remaining ?? 0) <= 0) {
     writeGate = { ok: false, reason: quotaExceededMessage(quota) };
   }
 

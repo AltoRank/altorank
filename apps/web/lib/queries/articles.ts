@@ -1,7 +1,9 @@
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import type { Article } from "@/lib/types";
-import { articleForSession, articlesForSession } from "@/lib/billing/body-lock";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { readArticlesWhole } from "@/lib/articles/body-read";
+import { articleForSession, articlesForSession, sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
 
 // Every read here asks the caller's own client for ids only - RLS decides
 // which rows, as it always did - and hands them to the trial gate's body lock,
@@ -51,11 +53,16 @@ export const getArticle = cache(async function getArticle(
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("articles")
-    .select("id")
+    .select("id, workspace_id")
     .eq("id", id)
     .single();
 
-  if (error) return null;
+  if (error || !data) return null;
+  if (freePreviewEnabled()) {
+    if (await sessionBodyLockedForWorkspace(data.workspace_id, data.id)) return null;
+    const [row] = await readArticlesWhole<Article>([data.id]);
+    return row?.workspace_id === data.workspace_id ? row : null;
+  }
   return articleForSession<Article>(data as { id: string });
 });
 

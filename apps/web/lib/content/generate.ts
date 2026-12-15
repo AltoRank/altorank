@@ -26,6 +26,8 @@ import { scoreArticle } from "@/lib/seo/scoring";
 import { scoreCitationReadiness } from "@/lib/seo/aeo-scoring";
 import { recordSpend, anthropicCost } from "@/lib/billing/spend";
 import { createdThisQuotaMonth, getQuota, pastIncludedVolume, quotaExceededMessage } from "@/lib/billing/quota";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { previewRefusal } from "@/lib/billing/trial-refusal";
 import { draftBodyLocked, trialGateApplies } from "@/lib/billing/trial";
 import { accountCountingClient } from "@/lib/billing/account-client";
 import { BODY_LOCKED_MESSAGE } from "@/lib/billing/trial-refusal";
@@ -480,6 +482,12 @@ async function writeArticle(
   let claimedPreTrial = false;
   let regeneratingText = false;
   const gatedBeforeTrial = trialGateApplies(quota);
+  // Only the recorded setup worker or its owed-body retry may use the
+  // preview draft. A manual or agent call cannot spend it before setup.
+  if (gatedBeforeTrial && freePreviewEnabled()
+      && (scope.stage !== "draft" || !scope.runId || scope.budget?.runId !== scope.runId)) {
+    throw new TrialHoldError(previewRefusal("Generating articles outside setup"));
+  }
 
   // A body owed to an outline already stored: the row, its outline and the
   // research it was planned on. Only a row this product outlined and nobody

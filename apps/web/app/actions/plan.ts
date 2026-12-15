@@ -13,6 +13,9 @@ import { parseStoredQuestions, type QualityQuestion } from "@/lib/keywords/quest
 import { isExpectedLength } from "@/lib/keywords/taxonomy";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { getQuota } from "@/lib/billing/quota";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { trialGateApplies } from "@/lib/billing/trial";
+import { previewRefusal } from "@/lib/billing/trial-refusal";
 import { canSpend } from "@/lib/billing/spend-gate";
 import type { BillingOutcome } from "@/lib/billing/failure";
 import { FREE_TIER_PACE, MAX_PACE, monthlyFromPace, normalisePace } from "@/lib/content/pace";
@@ -49,6 +52,14 @@ async function scoped() {
   const workspaceId = await getScopedWorkspaceId();
   if (!workspaceId) throw new Error("No workspace is selected.");
   return { supabase, workspaceId };
+}
+
+async function checkPreviewPlan(workspaceId: string) {
+  if (!freePreviewEnabled()) return;
+  const { accountId, user } = await requireAuth(undefined, { workspaceId });
+  if (trialGateApplies(await getQuota(await createClient(), accountId, user.email))) {
+    throw new Error(previewRefusal("Generating a new plan or draft"));
+  }
 }
 
 function refresh() {
@@ -201,6 +212,7 @@ export async function reschedulePlannedEntry(entryId: string, date: string): Pro
  */
 export async function planMonth(): Promise<{ planned: number; scheduled: number; max: number }> {
   const { supabase, workspaceId } = await scoped();
+  await checkPreviewPlan(workspaceId);
   const { data: ws } = await supabase
     .from("workspaces")
     .select("auto_generate_weekly_limit")
@@ -305,6 +317,7 @@ export async function previewArticlesPlan(
   requestedDays: unknown,
 ): Promise<{ diff: PlanDiff; sentence: string; planned: number }> {
   const { supabase } = await ownWorkspace(workspaceId);
+  await checkPreviewPlan(workspaceId);
   const pace = normalisePace(requestedPace);
   if (pace === null) throw new Error(`Pick a number of articles a week between 0 and ${MAX_PACE}.`);
   const days = cleanDays(requestedDays);
@@ -325,6 +338,7 @@ export async function applyArticlesPlan(
   requestedDays: unknown,
 ): Promise<{ pace: number; days: number[]; planned: number; sentence: string }> {
   const { supabase, accountId, user, ws } = await ownWorkspace(workspaceId);
+  await checkPreviewPlan(workspaceId);
   const pace = normalisePace(requestedPace);
   if (pace === null) throw new Error(`Pick a number of articles a week between 0 and ${MAX_PACE}.`);
   const days = cleanDays(requestedDays);
@@ -377,6 +391,7 @@ export async function applyArticlesPlan(
  */
 export async function writeNow(entryId: string): Promise<{ articleId: string }> {
   const { supabase, workspaceId } = await scoped();
+  await checkPreviewPlan(workspaceId);
   const { data: auth } = await supabase.auth.getUser();
   const result = await writePlannedEntryNow(supabase, workspaceId, entryId, auth.user?.email ?? undefined);
   refresh();

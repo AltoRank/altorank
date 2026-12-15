@@ -3,6 +3,9 @@
 import layout from "./article-layout.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+import { PreviewPublish, type PreviewDelivery } from "./preview-publish";
+import posthog from "posthog-js";
 import { useRouter } from "next/navigation";
 import { useEditor, EditorContent, ReactNodeViewRenderer } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -72,6 +75,7 @@ type Props = {
   /** Cloud account with no active plan: the draft is theirs to read and
       edit, approving or publishing it is where the plan is asked for. */
   needsPlan?: boolean;
+  previewDelivery?: PreviewDelivery | null;
   /**
    * The workspace's connected CMSs. These decide whether a Publish button
    * exists. `article.cms` used to, and only the manual New-article form ever
@@ -124,6 +128,7 @@ export function ArticleEditor({
   workspace,
   cadence,
   needsPlan = false,
+  previewDelivery = null,
   destinations = [],
   integrations = [],
   linkableArticles,
@@ -135,6 +140,7 @@ export function ArticleEditor({
   shipsAt = null,
 }: Props) {
   const router = useRouter();
+  const ask = usePreviewTrial();
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [manualUrl, setManualUrl] = useState("");
@@ -357,6 +363,7 @@ export function ArticleEditor({
       setPending(NO_CHANGES);
       setDirty(false);
       // An approval is of the text as it was; an edit sends it back.
+      if (previewDelivery) posthog.capture("preview_draft_saved", { workspace_id: workspace.id });
       toast.success(saved.sentBackToReview ? "Saved. It is back in Review: approve it again to publish this version." : "Saved");
       router.refresh();
     } catch (err) {
@@ -364,7 +371,7 @@ export function ArticleEditor({
     } finally {
       setSaving(false);
     }
-  }, [editor, article.id, article.title, title, meta, featured, router]);
+  }, [editor, article.id, article.title, title, meta, featured, router, previewDelivery, workspace.id]);
 
   const outline = useMemo(() => outlineOf(docHtml), [docHtml]);
   const aiContext = useMemo(
@@ -380,6 +387,7 @@ export function ArticleEditor({
   const getHtml = useCallback(() => editor?.getHTML() ?? "", [editor]);
 
   const handleAskAI = useCallback(async () => {
+    if (ask) return ask("draft");
     setGenerating(true);
 
     try {
@@ -476,7 +484,7 @@ export function ArticleEditor({
       setGenerating(false);
       setPhase("idle");
     }
-  }, [workspace.id, article.id, article.keyword, article.title, editor, router]);
+  }, [ask, workspace.id, article.id, article.keyword, article.title, editor, router]);
 
   /**
    * Select a flagged claim inside the document.
@@ -726,7 +734,11 @@ export function ArticleEditor({
    * the saved version: Save comes first, then this returns.
    */
   const nextStep =
-    foundOnSite || changes > 0 ? null : article.status === "review" && needsPlan ? (
+    foundOnSite || changes > 0 ? null : previewDelivery ? (
+      <Button size="sm" variant="accent" onClick={showPublish}>
+        {previewDelivery === "available" ? "Publish options" : "Delivery status"}
+      </Button>
+    ) : article.status === "review" && needsPlan ? (
       <Link
         href="/settings/billing"
         className="ml-1 inline-flex items-center rounded-[7px] border border-accent bg-accent px-[9px] py-[5px] text-[12.5px] font-medium text-white hover:bg-accent-2"
@@ -936,6 +948,11 @@ export function ArticleEditor({
               Save your edits first. Approving and publishing send the saved version.
             </p>
           )}
+          {previewDelivery && !foundOnSite ? (
+            <PreviewPublish article={article} destinations={destinations} delivery={previewDelivery}
+              disabled={unsaved || publishing} connect={() => openConnect(null)} />
+          ) : (
+          <>
           {foundOnSite ? (
             <FoundOnSiteNotice
               view={foundOnSite}
@@ -1237,6 +1254,8 @@ export function ArticleEditor({
                 <div className="text-[11.5px] text-ink-3">{manualError}</div>
               )}
             </div>
+          )}
+          </>
           )}
           {article.published_url && !foundOnSite && (
             <a
