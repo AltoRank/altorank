@@ -43,16 +43,11 @@ describe("DASHBOARD_NAV group names", () => {
    * goes under a folded group rather than beside the daily loop.
    */
   it("keeps the always-visible rows to the daily loop", () => {
-    const alwaysVisible = DASHBOARD_NAV.filter((g) => g.group !== "Admin only")
-      .flatMap((g) => g.items)
-      .filter((item) => !item.defaultClosed);
-    expect(alwaysVisible.map((i) => i.id)).toEqual([
-      "dashboard",
-      "calendar",
-      "articles",
-      "keywords",
-      "integrations",
-      "settings",
+    const top = DASHBOARD_NAV.filter((g) => g.group !== "Admin only").flatMap((g) => g.items);
+    expect(top.map((i) => i.label)).toEqual(["Today", "Articles", "Plan", "Results", "Integrations", "More", "Settings"]);
+    expect(top.find((i) => i.id === "plan")?.children?.map((i) => i.href)).toEqual(["/content", "/keywords"]);
+    expect(top.find((i) => i.id === "results")?.children?.map((i) => i.href)).toEqual([
+      "/reports", "/improvements", "/audits", "/geo", "/readiness", "/backlinks",
     ]);
   });
 
