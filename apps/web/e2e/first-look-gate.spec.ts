@@ -3,6 +3,7 @@ import { admin, signIn } from "./fixtures/account";
 import { fakeStripe, liveCheckouts } from "./fixtures/fake-stripe";
 import type { Page } from "@playwright/test";
 import { createHmac } from "node:crypto";
+import { readableHtml } from "@/lib/onboarding/readable-html";
 import { SERVICE_ROLE_KEY } from "./fixtures/env";
 
 /**
@@ -448,6 +449,30 @@ test.describe("the article's table on a phone", () => {
     viewport: { width: 375, height: 740 },
     isMobile: true,
     hasTouch: true,
+  });
+
+  test("a keyboard reaches both citations and the trial terms with reduced motion", async ({ page, account }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await seedOutlinedArticle(account);
+    await forceGate(page);
+    const sources = '<p><a href="https://example.org/a">First source</a> and <a href="https://example.org/b">Second source</a></p>';
+    await streamArticle(page, readableHtml(sources + articleHtml()), { slices: 0 });
+    await signIn(page, account.email, "/onboarding");
+    const first = page.getByRole("link", { name: "First source" });
+    const second = page.getByRole("link", { name: "Second source" });
+    await expect(second).toBeVisible();
+    await first.focus();
+    await page.keyboard.press("Tab");
+    await expect(second).toBeFocused();
+    await expect(second).toHaveCSS("outline-style", "solid");
+    await expect(second).toHaveAttribute("target", "_blank");
+    await page.keyboard.press("Shift+Tab");
+    await expect(first).toBeFocused();
+    const jump = page.locator('a[href="#start-trial"]').first();
+    await jump.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#start-trial")).toBeFocused();
+    await expect(page.locator("#start-trial")).toBeInViewport();
   });
 
   test("keeps its words whole and scrolls sideways", async ({ page, account }) => {
