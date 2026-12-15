@@ -1676,7 +1676,7 @@ function RunScreen({
               ) : null
             }
             firstArticle={firstArticle}
-            pending={runDraft ? { title: runDraft.title, keyword: runDraft.keyword, wordCount: runDraft.wordCount, outlined: runDraft.outlined === true } : null}
+            pending={runDraft}
             planned={planned}
             fullArticle={fullArticle}
             initialHtml={initialHtml}

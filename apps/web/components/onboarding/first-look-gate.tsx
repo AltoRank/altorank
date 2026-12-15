@@ -229,7 +229,9 @@ export function GateTop({
   const writing = hasArticle && !written;
   const showBar = offerSeen !== "in" && (writing || offerSeen === "above" || intoArticle);
   const asks = asksWithOffer(ending) && canBuy;
-  const afterCheckout = firstArticleReturn(firstArticle?.id);
+  // A fast click can beat the page refresh that loads the full card. The
+  // completed run already names the saved draft, even while its body streams.
+  const afterCheckout = firstArticleReturn(firstArticle?.id ?? pending?.id);
   // The bar's real height, once it is on screen: the line can wrap, and the
   // safe area under a phone's home bar is part of what it covers.
   useEffect(() => {

@@ -45,6 +45,7 @@ export const MIN_SOURCES_SHOWN = 3;
 
 /** What the run itself knows about the draft, for the moment before the card is read. */
 export type PendingFirstArticle = {
+  id: string;
   title: string;
   keyword: string;
   wordCount: number;
