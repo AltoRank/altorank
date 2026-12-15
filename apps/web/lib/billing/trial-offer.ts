@@ -143,8 +143,8 @@ export const NEXT_ARTICLES_SHOWN = 3;
  */
 export function nextArticlesLine(named: boolean): string {
   return named
-    ? "Start your trial to have these written. Review each article, then copy it to your website."
-    : "Start your trial to have articles written for your site. Review each article, then copy it to your website.";
+    ? "Start your trial to have these written. Review each article, then copy it to your website. CMS setup is available on request."
+    : "Start your trial to have articles written for your site. Review each article, then copy it to your website. CMS setup is available on request.";
 }
 
 /** The plan's terms, folded under "Plan details": true in code (see the header). */

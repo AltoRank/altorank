@@ -43,7 +43,7 @@ describe("the price box", () => {
     expect(html).toContain("Start your free 7-day trial");
     // No plan name over the default offer: it means nothing on a first visit.
     expect(html).not.toContain("Managed plan");
-    expect(html).toContain("Your next articles Kitchen tiles Bathroom tiles Floor tiles Start your trial to have these written. Review each article, then copy it to your website.");
+    expect(html).toContain("Your next articles Kitchen tiles Bathroom tiles Floor tiles Start your trial to have these written. Review each article, then copy it to your website. CMS setup is available on request.");
     expect(html).not.toContain("Wall tiles");
     expect(html).toContain(`Card required. €0 today. Then ${PLAN_PRICES.starter}/month from October 19 unless you cancel. Start 7-day trial`);
     expect(html).not.toMatch(/No extra costs/);
@@ -75,6 +75,25 @@ describe("the price box", () => {
     const html = text(renderToStaticMarkup(<TrialPriceBox canBuy={false} interval="month" onInterval={() => undefined} facts={FACTS} />));
     expect(html).toContain("Only the account owner can start the trial");
     expect(html).not.toContain("€");
+  });
+});
+
+describe("the plan preview", () => {
+  it("shows a real reason before the article and links to the terms before citations", () => {
+    const reason = "This answers a question about choosing a kit.";
+    const markup = renderToStaticMarkup(
+      <GateTop workspaceId="ws1" canBuy ending="article" heading="" lede=""
+        firstArticle={{ ...ARTICLE, state: "written" }} fullArticle
+        initialHtml="<p>The saved article.</p>" offer={FACTS} nextArticles={["Choosing tools"]}
+        planned={[{ term: "acme kits", date: "2026-10-12", brief: { status: "qualified", reason } as never }]} />,
+    );
+    expect(markup).toContain('href="#start-trial"');
+    expect(markup).toContain("See my plan and trial terms");
+    expect(markup.split(reason)).toHaveLength(2);
+    expect(markup.indexOf(reason)).toBeLessThan(markup.indexOf("The saved article."));
+    expect(markup).toContain("Choosing tools");
+    expect(markup).toContain("CMS setup is available on request");
+    expect(gate(ARTICLE)).not.toContain("topic-reason");
   });
 });
 

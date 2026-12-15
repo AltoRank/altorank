@@ -209,7 +209,7 @@ describe("the gate's article card", () => {
     for (const [written, full] of [[true, true], [true, false], [false, true], [false, false]] as const) {
       expect(articleHeading(written, full, 0).lede).not.toMatch(/rest of the week|more topic|30-day|month/i);
     }
-    expect(articleHeading(true, true, 3).lede).toContain("the 3 more topics we found for your site");
-    expect(articleHeading(true, false, 1).lede).toContain("The 1 more topic we found for your site");
+    expect(articleHeading(true, true, 3).lede).toContain("Your plan includes 3 more topics.");
+    expect(articleHeading(true, false, 1).lede).toContain("Your plan includes 1 more topic.");
   });
 });

@@ -197,6 +197,11 @@ export function FirstArticleCardView({
         </span>
       </div>
       <h2 className="m-0 text-[19px] font-semibold leading-snug text-ink">{title}</h2>
+      {brief?.status === "qualified" && brief.reason?.trim() && (
+        <p data-testid="topic-reason" className="mt-2 text-sm leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
+          <strong className="font-medium text-ink">Why this topic</strong> · {brief.reason.trim()}
+        </p>
+      )}
       {verdict && (
         <p className="m-0 mt-1.5 flex items-center gap-1.5 text-[12.5px] leading-[1.5] text-ink-2" data-testid="first-article-verdict">
           {!(article?.verdict === "unchecked" && article.unchecked === "nothing_to_check") && <Icons.alert size={12} />}

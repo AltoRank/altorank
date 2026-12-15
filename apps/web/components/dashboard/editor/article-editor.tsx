@@ -854,7 +854,7 @@ export function ArticleEditor({
             variant={nextStep && changes === 0 ? "ghost" : "primary"}
             onClick={handleSave}
             disabled={saving || changes === 0}
-            className="ml-1"
+            className={!editing && !saving && changes === 0 ? "hidden sm:inline-flex ml-1" : "ml-1"}
           >
             {saving ? "Saving…" : "Save"}
           </Button>

@@ -50,7 +50,7 @@ describe("the trial offer", () => {
   });
 
   it("says what the trial is for under the topics it names, and keeps the plan's terms for Plan details", () => {
-    expect(nextArticlesLine(true)).toBe("Start your trial to have these written. Review each article, then copy it to your website.");
+    expect(nextArticlesLine(true)).toBe("Start your trial to have these written. Review each article, then copy it to your website. CMS setup is available on request.");
     expect(nextArticlesLine(false)).not.toMatch(/these/);
     expect(planDetails()).toEqual([
       `Up to ${PLAN_ARTICLE_LIMITS.starter} articles a month, written at the pace you set`,
