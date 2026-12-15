@@ -88,7 +88,7 @@ import { replaceSetupSite } from "@/app/actions/first-site";
 import { TRIAL_DAYS } from "@/lib/stripe";
 import type { TrialOfferFacts } from "@/lib/billing/trial-offer";
 import posthog from "posthog-js";
-import { EDITOR_FITS_QUERY, firstArticleReturn } from "@/lib/billing/checkout-return";
+import { firstArticleReturn } from "@/lib/billing/checkout-return";
 
 export type Destination = { id: string; name: string; description: string | null };
 
@@ -1701,9 +1701,7 @@ function RunScreen({
     );
   }
 
-  // "Open my first draft" opens that draft, not /review (the filtered
-  // Articles list), on a screen the editor fits; a phone gets the dashboard,
-  // whose Next up links it, as after checkout (firstArticleReturn).
+  // The responsive editor can open this article on every screen.
   const next = planned.length > 0
     ? { href: "/content", label: "Open my plan" }
     : draft
@@ -1766,7 +1764,7 @@ function RunScreen({
                   onClick={() =>
                     router.push(
                       "articleId" in next
-                        ? firstArticleReturn(next.articleId, window.matchMedia?.(EDITOR_FITS_QUERY).matches ?? true)
+                        ? firstArticleReturn(next.articleId)
                         : next.href,
                     )
                   }

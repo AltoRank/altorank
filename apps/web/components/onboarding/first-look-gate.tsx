@@ -32,7 +32,7 @@
 // the heading, the card and the reader together; when the body lands the
 // page is read again for the real word count and sources.
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "@/components/billing/start-trial-button";
@@ -41,7 +41,7 @@ import type { OnboardingPlanned } from "@/lib/onboarding/events";
 import { asksWithOffer, type SetupEnding } from "@/lib/onboarding/setup-retry";
 import { TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
 import { priceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
-import { EDITOR_FITS_QUERY, firstArticleReturn } from "@/lib/billing/checkout-return";
+import { firstArticleReturn } from "@/lib/billing/checkout-return";
 import { FirstArticleCardView, type PendingFirstArticle } from "./first-article-card";
 import { EmailMeArticle } from "./first-look-exits";
 import { GateQuestion } from "./gate-question";
@@ -228,7 +228,7 @@ export function GateTop({
   const writing = hasArticle && !written;
   const showBar = offerSeen !== "in" && (writing || offerSeen === "above" || intoArticle);
   const asks = asksWithOffer(ending) && canBuy;
-  const afterCheckout = firstArticleReturn(firstArticle?.id, useEditorFits());
+  const afterCheckout = firstArticleReturn(firstArticle?.id);
   // The bar's real height, once it is on screen: the line can wrap, and the
   // safe area under a phone's home bar is part of what it covers.
   useEffect(() => {
@@ -398,24 +398,6 @@ export function GateTop({
         </div>
       )}
     </>
-  );
-}
-
-/**
- * Whether this screen is wide enough for the editor without a sideways
- * scroll. The server has no viewport and says no, which lands on the
- * dashboard as the gate always did; so does a browser without matchMedia.
- * The answer is only used when checkout opens.
- */
-function useEditorFits(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia?.(EDITOR_FITS_QUERY);
-      query?.addEventListener?.("change", onChange);
-      return () => query?.removeEventListener?.("change", onChange);
-    },
-    () => window.matchMedia?.(EDITOR_FITS_QUERY).matches ?? false,
-    () => false,
   );
 }
 
