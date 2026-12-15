@@ -1154,7 +1154,7 @@ function SignOutLine({ email, otherSites = [] }: { email?: string; otherSites?: 
  * An account whose one pre-trial article was attempted and failed after its
  * research was bought. The attempt is what the hold counts, so setup cannot
  * run again and nothing more is drafted before the trial; the honest screen
- * says the failure was ours and what the trial does about it.
+ * says the failure was ours and points to support.
  */
 const FIRST_ARTICLE_FAILED_HEADING = "Your first article did not finish";
 
@@ -1171,8 +1171,7 @@ export function providerDownLede(domain: string, retryAllowed: boolean): string 
   const lead = `We could not check what your buyers search for, because the service we get search data from did not answer. That is a problem on our side, not with ${domain || "your site"}, and nothing was charged.`;
   return retryAllowed ? `${lead} We try again automatically, usually overnight, and email you when your first article is written.` : lead;
 }
-const FIRST_ARTICLE_FAILED_LEDE =
-  `Setup started writing it and it failed on our side. It is written again once your ${TRIAL_DAYS}-day trial starts.`;
+const FIRST_ARTICLE_FAILED_LEDE = "We started writing your draft but could not finish it. The problem was on our side.";
 
 /**
  * The heading and lede for an ending, before the trial. An article's own
@@ -1183,7 +1182,6 @@ function endingWords(
   ending: SetupEnding,
   ctx: { domain: string; runState: Pick<OnboardingState, "steps" | "emptyPool"> | null; setupAllowed?: boolean },
 ): { heading: string; lede: string } {
-  const draftingDetail = ctx.runState?.steps.find((s) => s.phase === "drafting")?.detail ?? null;
   switch (ending) {
     case "article":
       return { heading: "Your first article", lede: `Start your ${TRIAL_DAYS}-day trial to read it in full, approve it and publish it.` };
@@ -1210,7 +1208,7 @@ function endingWords(
     case "no-article":
       return {
         heading: "No article was written in setup",
-        lede: `${draftingDetail ? `Setup said: ${draftingDetail}` : "Setup finished without writing an article."} The trial opens the calendar, where articles can be written from the plan.`,
+        lede: "We could not prepare a draft for this site. You can get help without starting a trial.",
       };
   }
 }

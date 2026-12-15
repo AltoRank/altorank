@@ -75,14 +75,14 @@ describe("setupEnding: the one decision both setup screens read", () => {
     expect(setupEnding(live, GATED)).toBe("nothing-planned");
   });
 
-  it("a run that fell short offers the retry and no card; every other ending still asks for the card", () => {
+  it("only asks for a card alongside a draft or writing in progress", () => {
     const fellShort = stateFromRun({ ...nothingPlannedRow, status: "partial", empty_pool: null, phases: [{ phase: "keywords", status: "failed", detail: "provider down" }] }, null);
     expect(setupEnding(fellShort, GATED)).toBe("retry");
     expect(setupEnding(stateFromRun(nothingPlannedRow, null), { ...GATED, hasArticle: true })).toBe("article");
     expect(setupEnding(stateFromRun(nothingPlannedRow, null), { ...GATED, writing: true })).toBe("writing");
     expect(setupEnding(null, { ...GATED, setupAllowed: false, firstAttempted: true })).toBe("first-failed");
     expect(asksForCard("retry")).toBe(false);
-    for (const ending of ["article", "writing", "first-failed", "no-article"] as const) expect(asksForCard(ending)).toBe(true);
+    for (const ending of ["article", "writing"] as const) expect(asksForCard(ending)).toBe(true);
   });
 });
 
@@ -108,17 +108,13 @@ describe("SetupAsk", () => {
     expect(renderToStaticMarkup(<SetupAsk ending="article" canBuy />)).toContain("trial-offer");
   });
 
-  it("with no article, says nothing was charged and keeps the trial to one quiet button", () => {
+  it("offers support without checkout or extra spending when the draft is missing", () => {
     for (const ending of ["first-failed", "no-article"] as const) {
       const markup = renderToStaticMarkup(<SetupAsk ending={ending} canBuy />);
-      expect(markup).toContain("quiet-trial-ask");
-      expect(markup).not.toContain("trial-offer");
+      expect(markup).toContain("mailto:hello@altorank.co");
       expect(text(markup)).toContain("Nothing has been charged.");
-      // The price is said before the click, not first in the checkout sheet.
-      expect(text(markup)).toMatch(/7 days free, then €\d+\/month\./);
-      // Nothing was written on no-article, so nothing is written "again".
-      expect(text(markup)).not.toMatch(/written again/);
-      expect(markup).not.toContain("bg-accent");
+      expect(markup).not.toMatch(/trial-offer|start-trial|quiet-trial|<button/);
+      expect(asksForCard(ending)).toBe(false);
       expect(asksWithOffer(ending)).toBe(false);
     }
     expect(asksWithOffer("article")).toBe(true);
@@ -144,17 +140,15 @@ describe("SetupAsk says which ending was on screen (onboarding.step)", () => {
     for (const ending of ["article", "writing", "retry", "first-failed", "no-article", "nothing-planned", "provider-down"] as const) {
       const steps = stepsIn(renderToStaticMarkup(<SetupAsk ending={ending} canBuy workspaceId="ws1" />));
       expect(steps.filter((s) => s.step === "setup_ending_shown")).toEqual([{ step: "setup_ending_shown", ws: "ws1", props: { ending } }]);
-      // The card ask is still only where a card is asked for: the full box,
-      // or the quiet card for an ending with no article to show.
       expect(steps.some((s) => s.step === "gate_shown")).toBe(asksForCard(ending));
     }
   });
 
-  it("says the ending on the quiet card too, the one no-article and first-failed get", () => {
+  it("counts recovery as an ending without recording a gate impression", () => {
     for (const ending of ["no-article", "first-failed"] as const) {
       const html = renderToStaticMarkup(<SetupAsk ending={ending} canBuy workspaceId="ws1" />);
-      expect(html).toContain("quiet-trial-ask");
-      expect(stepsIn(html).map((s) => s.step)).toEqual(["setup_ending_shown", "gate_shown"]);
+      expect(html).toContain("setup-recovery");
+      expect(stepsIn(html).map((s) => s.step)).toEqual(["setup_ending_shown"]);
     }
   });
 

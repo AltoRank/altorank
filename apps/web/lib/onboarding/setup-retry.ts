@@ -80,8 +80,7 @@ export function offerSetupRetry(
 
 /**
  * The first article was attempted and there is none: its run failed after
- * the research was bought. The trial writes it, with the rest of the week;
- * until then the screen says so rather than offering a retry the gate refuses.
+ * the research was bought. Offer support when a retry is unavailable.
  */
 export function firstArticleFailed(fact: { hasArticle: boolean; writing: boolean; firstAttempted: boolean }): boolean {
   return !fact.hasArticle && !fact.writing && fact.firstAttempted;
@@ -100,7 +99,7 @@ export function firstArticleFailed(fact: { hasArticle: boolean; writing: boolean
  *                    tonight when it may (lib/onboarding/provider-retry.ts)
  *   retry            the run fell short and setup may run again
  *   first-failed     the one pre-trial article was attempted and failed on our
- *                    side; the trial writes it
+ *                    side; offer support
  *   nothing-planned  the run finished without failing and nothing on the site
  *                    cleared the bar (runStatusFrom). No card ask: there is
  *                    nothing behind it, and a person follows up by email
@@ -161,17 +160,8 @@ export function setupEnding(
  * the full card ask directly under the retry button.
  */
 export function asksForCard(ending: SetupEnding): boolean {
-  return ending !== "nothing-planned" && ending !== "retry" && ending !== "provider-down" && ending !== "proposal" && ending !== "owner-question";
-}
-
-/**
- * Whether the card is asked with the full price box (and the sticky bar):
- * only beside an article, written or being written. When setup ended without
- * one ("first-failed", "no-article") the trial is still the way on - it
- * writes the article again - but it is offered as one quiet button under
- * "nothing has been charged", never as the full sales box next to "Your
- * first article did not finish" (UX clarity audit 2026-10-18, #5).
- */
-export function asksWithOffer(ending: SetupEnding): boolean {
   return ending === "article" || ending === "writing";
 }
+
+/** The sticky bar and the offer must share the same eligibility. */
+export const asksWithOffer = asksForCard;
