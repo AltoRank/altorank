@@ -14,6 +14,7 @@ import {
   FIRST_LOOK_QUALIFY_ROOM_USD,
   leavingRoom,
   loadDraftBudget,
+  wizardBudget,
   memoryRunBudget,
   openFirstLookBudget,
   RELATED_LOOKUP_USD,
@@ -210,3 +211,23 @@ describe("the keyword research leaves qualification its room", () => {
   });
 });
 
+
+describe("preview provider reservations", () => {
+  it("routes both the wizard and draft worker through the shared daily limit", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 0.02, error: null });
+    const db = { rpc } as never;
+    const wizard = wizardBudget(db, "door-id");
+    const draft = await loadDraftBudget(db, "run-id", true);
+    for (const budget of [wizard, draft]) {
+      expect(await budget.claim("draft", 0.03, 0.02)).toBe(0.02);
+    }
+    expect(rpc).toHaveBeenCalledWith("preview_spend_claim", expect.objectContaining({ p_run_id: null, p_door_id: "door-id" }));
+    expect(rpc).toHaveBeenCalledWith("preview_spend_claim", expect.objectContaining({ p_run_id: "run-id", p_door_id: null }));
+    for (const data of [null, 0, -1, 0.01, 0.04, "garbage"]) {
+      rpc.mockResolvedValueOnce({ data, error: null });
+      expect(await wizard.claim("profile", 0.03, 0.02)).toBeNull();
+    }
+    rpc.mockResolvedValueOnce({ data: null, error: { message: "offline" } });
+    await expect(wizard.claim("profile", 0.03, 0.02)).rejects.toThrow("offline");
+  });
+});

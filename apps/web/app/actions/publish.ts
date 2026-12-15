@@ -7,7 +7,7 @@ import { needsPlanToShip, CHOOSE_PLAN_MESSAGE } from "@/lib/billing/quota";
 import { articleBodyForSession } from "@/lib/billing/body-lock";
 import { resolveCMSAdapter } from "@/lib/cms/adapter";
 import { decryptConfig } from "@/lib/crypto";
-import { publishArticleCore, PublishError, type PublishContext } from "@/lib/publishing/core";
+import { deliverArticle, publishArticleCore, PublishError, type PublishContext } from "@/lib/publishing/core";
 import { chooseDestination, toDestinations, type IntegrationRow } from "@/lib/publishing/destinations";
 import { recordPublish } from "@/lib/publishing/log";
 import { retryPublishCore } from "@/lib/publishing/retry";
@@ -16,6 +16,13 @@ import { submitForIndexing } from "@/lib/seo/indexing";
 import { announceDraftApproved } from "@/lib/email/approval-events";
 import type { CMSConfig } from "@/lib/types";
 import { sentBackToReview } from "@/lib/articles/approval";
+import { z } from "zod";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { sessionTrialGate, sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
+import { refusedWhileViewingAs } from "@/lib/auth/impersonation";
+import { readVisibleArticle } from "@/lib/articles/body-read";
+import type { Article } from "@/lib/types";
+import { recordArticlesApproved } from "@/lib/onboarding/step-events";
 import { refuseUnsourcedFiguresIn, writeApproval } from "@/lib/articles/approve";
 
 /**
@@ -66,6 +73,79 @@ export async function publishArticle(articleId: string, destinationId?: string |
   return runAndLog(supabase, articleId, art?.workspace_id ?? null, () =>
     publishArticleCore(supabase, articleId, { destinationId }),
   );
+}
+
+/** A separate action, never reachable by approval, bulk tools, cron or retry.
+ * The sign-off reserves the one delivery without adding an article to a queue.
+ */
+type PreviewRequest = {
+  articleId: string; destinationId: string; mode: "publish" | "draft"; version: string; confirmed: true;
+};
+
+export async function publishPreviewArticle(input: PreviewRequest) {
+  try {
+    const result = await sendPreview(input);
+    return { ok: true as const, held: result.publishMode === "draft" || result.status === "draft" };
+  } catch (error) {
+    return { ok: false as const, message: error instanceof Error ? error.message : "Unable to deliver the article." };
+  }
+}
+
+async function sendPreview(input: PreviewRequest) {
+  if (!freePreviewEnabled()) throw new Error(CHOOSE_PLAN_MESSAGE);
+  const request = z.object({
+    articleId: z.string().uuid(), destinationId: z.string().uuid(),
+    mode: z.enum(["publish", "draft"]), version: z.string().datetime({ offset: true }), confirmed: z.literal(true),
+  }).parse(input);
+  const viewing = await refusedWhileViewingAs("Publishing the first draft");
+  if (viewing) throw new Error(viewing);
+  const client = await createClient();
+  const article = await readVisibleArticle<Article>(client, request.articleId);
+  if (!article || article.status !== "review" || !article.content || article.updated_at !== request.version) {
+    throw new Error("Reload the saved draft and review it again before publishing.");
+  }
+  const workspaceId = article.workspace_id;
+  const { user, accountId } = await requireAuth(["owner"], { workspaceId });
+  if (!user.email_confirmed_at || await sessionTrialGate(accountId, user.email ?? null) !== "gated"
+      || await sessionBodyLockedForWorkspace(workspaceId, article.id)) throw new Error(CHOOSE_PLAN_MESSAGE);
+  const db = createServiceClient();
+  await refuseUnsourcedFiguresIn(db, article);
+  let claimed = false;
+  const finish = async (outcome: "live" | "draft" | "uncertain") => {
+    const { error } = await db.from("preview_publications").update({ outcome })
+      .eq("account_id", accountId).eq("article_id", article.id).eq("outcome", "pending");
+    if (error) console.error("[preview] Could not reconcile the publication", error.message);
+  };
+  try {
+    const result = await runAndLog(client, article.id, workspaceId, () =>
+      deliverArticle(client, article, article.id, {
+        destinationId: request.destinationId,
+        preview: {
+          ownerId: user.id, version: request.version,
+          async claim(context) {
+            if (context.destinationId !== request.destinationId || context.publishMode !== request.mode) {
+              throw new Error("The connection changed. Review the destination again.");
+            }
+            const { data, error } = await db.rpc("claim_preview_publication", {
+              p_account: accountId, p_site: workspaceId, p_article: article.id, p_owner: user.id,
+              p_version: request.version, p_content: article.content, p_destination: request.destinationId, p_mode: request.mode,
+            });
+            if (error || data !== true) throw new Error("This draft or its free delivery is no longer available. Reload to check the status.");
+            claimed = true;
+          },
+        },
+      }),
+    );
+    await finish(result.publishMode === "draft" || result.status === "draft" ? "draft" : "live");
+    await recordArticlesApproved(db, [{ id: article.id, workspaceId, status: "approved" }], user.id);
+    revalidatePath("/content");
+    return result;
+  } catch (error) {
+    if (!claimed) throw error;
+    await finish("uncertain");
+    revalidatePath(`/content/${article.id}`);
+    throw new Error("We couldn't confirm delivery. Check your CMS before doing anything else. We won't send a duplicate.");
+  }
 }
 
 /**
@@ -377,7 +457,7 @@ export async function retryPublish(articleId: string) {
  * class of fiction as a fabricated metric.
  */
 export async function markPublishedManually(articleId: string, publishedUrl: string) {
-  const { user } = await requireAuth();
+  await requireAuth();
   const supabase = await createClient();
 
   const url = publishedUrl.trim();

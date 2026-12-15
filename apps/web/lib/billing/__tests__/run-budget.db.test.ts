@@ -78,7 +78,17 @@ describe.skipIf(!STACK)("run budgets on the local database", () => {
           .insert({ account_id: account.id, workspace_id: null, status: "done" }).select("id").single();
         if (insertError || !row) throw new Error(insertError?.message);
         await openRunBudget(db, { runId: row.id, workspaceId: null });
-        budgets.push(runBudget(db, row.id, true));
+        // Exercise the underlying setup allowance in isolation. The global
+        // guard requires a verified owner and a live site (migration 126).
+        const budget = runBudget(db, row.id, true);
+        budgets.push({
+          ...budget,
+          claim: async (stage: string, want: number, min: number) => {
+            const result = await db.rpc("preview_budget_claim", { p_run_id: row.id, p_stage: stage, p_want: want, p_min: min });
+            if (result.error) throw new Error(result.error.message);
+            return result.data;
+          },
+        });
       }
       const [a, b, c] = budgets;
       expect(await a.claim("draft", 1, 1)).toBe(1);

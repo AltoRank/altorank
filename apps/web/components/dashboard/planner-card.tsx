@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 // ---------------------------------------------------------------------------
 // One planned keyword on the calendar
 // ---------------------------------------------------------------------------
@@ -137,6 +139,7 @@ export function PlannerCard({
     handleProps: Record<string, unknown>;
   };
 }) {
+  const ask = usePreviewTrial();
   const router = useRouter();
   const [dlg, setDlg] = useState<Dlg>(null);
   const [pending, setPending] = useState(false);
@@ -281,6 +284,7 @@ export function PlannerCard({
   // minutes holds the router's action queue, and with it the router.refresh()
   // above that shows progress. Same behaviour behind both doors.
   async function startWriting() {
+    if (ask) return ask("draft");
     if (!writeGate.ok) return;
     setError(null);
     setStarting(true);
@@ -438,7 +442,7 @@ export function PlannerCard({
                     unchanged; only the reason became readable. */}
                 <button
                   type="button"
-                  aria-disabled={!writeGate.ok}
+                  aria-disabled={!ask && !writeGate.ok}
                   onClick={() => void startWriting()}
                   className="h-6 inline-flex items-center gap-1 rounded-[5px] px-1.5 text-[11px] text-ink-2 hover:bg-panel-2 aria-disabled:opacity-50 aria-disabled:hover:bg-transparent aria-disabled:cursor-not-allowed"
                 >

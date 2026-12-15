@@ -214,7 +214,8 @@ export function runBudget(db: SupabaseClient, runId: string, preview = false): R
   return {
     runId,
     async claim(stage, wantUsd, minUsd) {
-      const { data, error } = await bounded(db.rpc(preview ? "preview_budget_claim" : "run_budget_claim", { p_run_id: runId, p_stage: stage, p_want: wantUsd, p_min: minUsd }));
+      if (preview) return previewClaim(db, runId, null, stage, wantUsd, minUsd);
+      const { data, error } = await bounded(db.rpc("run_budget_claim", { p_run_id: runId, p_stage: stage, p_want: wantUsd, p_min: minUsd }));
       if (error) throw new Error(error.message);
       return data === null || data === undefined ? null : num(data);
     },
@@ -227,6 +228,28 @@ export function runBudget(db: SupabaseClient, runId: string, preview = false): R
       if (error || data === null || data === undefined) return null;
       return num(data);
     },
+  };
+}
+
+async function previewClaim(
+  db: SupabaseClient, runId: string | null, doorId: string | null, stage: SpendStage, wantUsd: number, minUsd: number,
+): Promise<number | null> {
+  const { data, error } = await bounded(db.rpc("preview_spend_claim", {
+    p_run_id: runId, p_door_id: doorId, p_stage: stage, p_want: wantUsd, p_min: minUsd,
+  }));
+  if (error) throw new Error(error.message);
+  const grant = Number(data);
+  return Number.isFinite(grant) && grant > 0 && grant >= minUsd && grant <= wantUsd ? grant : null;
+}
+
+/** One persisted wizard press. Gross reservations stay charged even when a
+ * provider supplies no price. Actual charges still go to provider_spend. */
+export function wizardBudget(db: SupabaseClient, doorId: string): RunBudget {
+  return {
+    runId: doorId,
+    claim: (stage, want, min) => previewClaim(db, null, doorId, stage, want, min),
+    async settle() {},
+    async room() { return null; },
   };
 }
 

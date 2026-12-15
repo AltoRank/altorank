@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useState, useEffect, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -33,6 +35,7 @@ export function ArticleActions({
   scopedId,
   writeBlocked = null,
 }: ArticleActionsProps) {
+  const ask = usePreviewTrial();
   const [open, setOpen] = useState(false);
   // The sidebar decides which site this is for; the dialog only asks when
   // you are looking at all of them.
@@ -164,7 +167,7 @@ export function ArticleActions({
         <Icons.download size={14} />
         Export
       </Button>
-      {writeBlocked ? (
+      {ask ? <Button variant="accent" onClick={() => ask("draft")}><Icons.sparkle size={14} />New article</Button> : writeBlocked ? (
         /* The refusal, where the action was: a link to the one screen that
            resolves it, with the reason as its tooltip. Same shape as the
            calendar's "Write now" gate. */

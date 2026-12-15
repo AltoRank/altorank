@@ -16,7 +16,9 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { hasTrainedVoice, readExampleUrls, retrainFromExamples } from "@/lib/voice/examples";
 import { trainVoiceProfile } from "@/lib/voice/train";
-import { createClient } from "@/lib/supabase/server";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { wizardBudget } from "@/lib/billing/run-budget";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { canSpend } from "@/lib/billing/spend-gate";
 import {
@@ -30,7 +32,7 @@ import {
   takeDoor,
   type SpendDoor,
 } from "@/lib/billing/spend-doors";
-import { withSpendScope } from "@/lib/billing/spend-scope";
+import { withSpendScope, type RunBudget } from "@/lib/billing/spend-scope";
 import { trialGateApplies } from "@/lib/billing/trial";
 import { refusedWhileViewingAs } from "@/lib/auth/impersonation";
 import { type BusinessProfile, type InferenceResult } from "@/lib/onboarding/business-profile";
@@ -94,7 +96,7 @@ async function wizardDoor(
   supabase: Awaited<ReturnType<typeof createClient>>,
   workspaceId: string,
   door: SpendDoor,
-): Promise<{ refusal: null; reason: null; useId: string | null } | { refusal: string; reason: "needs_plan" | "limited"; useId: null }> {
+): Promise<{ budget?: RunBudget; refusal: null; reason: null; useId: string | null } | { budget?: never; refusal: string; reason: "needs_plan" | "limited"; useId: null }> {
   // An operator viewing as the account would buy this on theirs, and use up
   // their count (lib/auth/impersonation.ts). What is already kept is still
   // handed back by the callers, before they get here.
@@ -104,7 +106,16 @@ async function wizardDoor(
   const gate = await canSpend(supabase, accountId, { userEmail: user.email ?? undefined, workspaceId, action: "wizard-read" });
   if (!gate.allowed) return { refusal: gate.message, reason: "needs_plan", useId: null };
   if (gate.reason === "self-host" || gate.reason === "operator") return { refusal: null, reason: null, useId: null };
-  const taken = await takeDoor(door, { accountId, workspaceId }, { preTrial: trialGateApplies(gate.quota) });
+  const preTrial = trialGateApplies(gate.quota);
+  const preview = freePreviewEnabled() && preTrial;
+  if (preview && !user.email_confirmed_at) {
+    return { refusal: "Confirm your email before starting setup.", reason: "limited", useId: null };
+  }
+  const taken = await takeDoor(door, { accountId, workspaceId }, { preTrial });
+  if (preview && taken.allowed) {
+    if (!taken.useId) return { refusal: "We couldn't check your free allowance. Try again later.", reason: "limited", useId: null };
+    return { refusal: null, reason: null, useId: taken.useId, budget: wizardBudget(createServiceClient(), taken.useId) };
+  }
   return taken.allowed ? { refusal: null, reason: null, useId: taken.useId } : { refusal: taken.message, reason: "limited", useId: null };
 }
 
@@ -134,7 +145,7 @@ export async function proposeProfile(workspaceId: string, opts: { again?: boolea
     }
     // One model call per press. A new account is inside its free allowance
     // and never sees the gate; a lapsed one that comes back to add a site does.
-    const { refusal, reason, useId } = await wizardDoor(supabase, workspaceId, "wizard-site-read");
+    const { refusal, reason, useId, budget } = await wizardDoor(supabase, workspaceId, "wizard-site-read");
     if (refusal) {
       return {
         profile: null,
@@ -152,14 +163,14 @@ export async function proposeProfile(workspaceId: string, opts: { again?: boolea
       const result = await within(AbortSignal.timeout(SITE_READ_DEADLINE_MS), "the site read", async () => {
         // Checked: a conversion page the site does not have comes back empty
         // with the reason, never as the guess (lib/onboarding/observed-facts.ts).
-        const read = await withSpendScope({ workspaceId, job: "onboarding" }, () => inferVerifiedBusinessProfile(domain));
+        const read = await withSpendScope({ workspaceId, job: "onboarding", budget: budget ?? null }, () => inferVerifiedBusinessProfile(domain));
         // The model names rivals ("trainerize"); keyword research reads domains.
         // Resolved here, not in business-profile.ts, because the client wizard
         // imports that file and the resolver needs node:dns. A name nothing can
         // place is dropped, so no chip is shown that research cannot read.
         if (read.profile?.competitors.length) {
           const own = domain.replace(/^www\./, "").toLowerCase();
-          const { domains } = await resolveCompetitorDomains(read.profile.competitors);
+          const { domains } = await withSpendScope({ workspaceId, job: "onboarding", budget: budget ?? null }, () => resolveCompetitorDomains(read.profile!.competitors));
           read.profile.competitors = domains.filter((d) => d !== own);
         }
         return read;
@@ -220,7 +231,7 @@ export async function suggestCompetitors(workspaceId: string, profile: BusinessP
   const key = profileKey(workspace.domain, profile);
   const kept = await readDoorCache<CompetitorSuggestions>("wizard-rivals", workspaceId, key);
   if (kept) return kept;
-  const { refusal, reason, useId } = await wizardDoor(supabase, workspaceId, "wizard-rivals");
+  const { refusal, reason, useId, budget } = await wizardDoor(supabase, workspaceId, "wizard-rivals");
   if (reason === "needs_plan") return { own: null, suggestions: [], searchRivals: [] };
   // Past the limit, or not bought while viewing as the account: said as a
   // lookup that could not look, which the step words as "name one if you
@@ -232,7 +243,7 @@ export async function suggestCompetitors(workspaceId: string, profile: BusinessP
   // client and this site on them. The sink this passed before was the
   // person's own client, which provider_spend refuses to write through
   // (lib/billing/default-spend.ts), so those rows were lost.
-  const found = await withSpendScope({ workspaceId, job: "onboarding" }, () =>
+  const found = await withSpendScope({ workspaceId, job: "onboarding", budget: budget ?? null }, () =>
     findCompetitorSuggestions({
       domain,
       business: profile,
@@ -270,12 +281,12 @@ export async function resolveCompetitor(
   // counted like the suggestion lookup above. A refused account gets the
   // entry as typed when it already is a domain, and nothing invented when
   // it is not.
-  const { refusal, useId } = await wizardDoor(supabase, workspaceId, "wizard-rival-resolve");
+  const { refusal, useId, budget } = await wizardDoor(supabase, workspaceId, "wizard-rival-resolve");
   if (refusal) {
     const typed = entry.trim().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "").toLowerCase();
     return looksLikeDomain(typed) ? { domain: typed, authority: null, size: null } : null;
   }
-  const found = await withSpendScope({ workspaceId, job: "onboarding" }, async (): Promise<Resolved | null> => {
+  const found = await withSpendScope({ workspaceId, job: "onboarding", budget: budget ?? null }, async (): Promise<Resolved | null> => {
     const { domains } = await resolveCompetitorDomains([entry]);
     const domain = domains.find((d) => d !== (workspace.domain ?? "").replace(/^www\./, "").toLowerCase());
     if (!domain) return null;

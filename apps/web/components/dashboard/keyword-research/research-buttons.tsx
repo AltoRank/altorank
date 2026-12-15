@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useCallback, useState } from "react";
 import { Button, Icons } from "@/components/ui";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
@@ -27,6 +29,7 @@ export function ResearchButtons({
   size?: "sm" | "md";
   emphasis?: "primary" | "secondary";
 }) {
+  const ask = usePreviewTrial();
   const { active } = useWorkspace();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [playbooksOpen, setPlaybooksOpen] = useState(false);
@@ -42,14 +45,14 @@ export function ResearchButtons({
 
   return (
     <>
-      <Button size={size} onClick={() => setPlaybooksOpen(true)}>
+      <Button size={size} onClick={() => ask ? ask("research") : setPlaybooksOpen(true)}>
         <Icons.list size={14} />
         Playbooks
       </Button>
       <Button
         size={size}
         variant={emphasis === "primary" ? "accent" : "default"}
-        onClick={() => { setHandoff(null); setDrawerOpen(true); }}
+        onClick={() => { if (ask) return ask("research"); setHandoff(null); setDrawerOpen(true); }}
       >
         <Icons.sparkle size={14} />
         Research keywords

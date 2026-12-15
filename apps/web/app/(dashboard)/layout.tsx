@@ -16,7 +16,7 @@ import { getCompletedOnboardingSteps } from "@/lib/queries/onboarding";
 import { getRequestQuota } from "@/lib/queries/quota";
 import { entitledToScheduledWork } from "@/lib/billing/quota";
 import { trialGateState, trialThenLabel } from "@/lib/billing/trial";
-import Link from "next/link";
+import { PreviewTrialProvider } from "@/components/billing/preview-trial";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { openBeforeTrial, REQUEST_PATH_HEADER } from "@/lib/billing/gate-paths";
 import { usageLine } from "@/lib/billing/usage-line";
@@ -25,7 +25,7 @@ import { FeedbackWidget } from "@/components/dashboard/feedback-widget";
 import { DevToolbar } from "@/components/dashboard/dev-toolbar";
 import { getSimulation } from "@/lib/dev/simulation";
 import { getOperatorPreview } from "@/lib/auth/preview";
-import { PLAN_LABELS, TRIAL_DAYS } from "@/lib/stripe";
+import { PLAN_LABELS } from "@/lib/stripe";
 import { PreviewBanner } from "@/components/dashboard/preview-banner";
 import { PaymentFailedBanner } from "@/components/dashboard/payment-failed-banner";
 import { RunFailedBanner } from "@/components/dashboard/run-failed-banner";
@@ -344,17 +344,9 @@ export default async function DashboardLayout({
             lines the page title up with the mark. */}
         <div className="flex flex-col min-h-0 min-w-0 overflow-x-hidden bg-bg">
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {freePreview && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2 text-sm text-ink-2">
-                <span><strong className="text-ink">Free preview</strong> · One draft. More drafts and automation require a trial.</span>
-                {canManageBilling(role) ? (
-                  <Link href="/settings/billing" className="font-medium text-accent-ink underline underline-offset-2">
-                    View {TRIAL_DAYS}-day trial
-                  </Link>
-                ) : <span>Ask your account owner to start a trial.</span>}
-              </div>
-            )}
-            {children}
+            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId}>
+              {children}
+            </PreviewTrialProvider>
           </main>
           <FeedbackWidget />
           {process.env.NODE_ENV === "development" && (
