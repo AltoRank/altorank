@@ -61,6 +61,17 @@ describe("failedRunNotice", () => {
     expect(failedRunNotice(snap(run({ planned: [{ term: "x", date: "2026-09-10" }] })))).toBeNull();
   });
 
+  it.each(["review", "approved", "scheduled", "live"])("does not offer to restart after a later draft reaches %s", (status) => {
+    const drafts = [{ id: "later", status, word_count: 600, title: "T", keyword: "x", fact_check_verdict: null }];
+    expect(failedRunNotice({ ...snap(run()), drafts })).toBeNull();
+    expect(failedRunNotice({ ...snap(run({ status: "error" })), drafts })).toBeNull();
+  });
+
+  it.each(["drafting", "error", "archived", "review"])("still reports missing work for an empty %s row", (status) => {
+    const drafts = [{ id: "empty", status, word_count: 0, title: "T", keyword: "x", fact_check_verdict: null }];
+    expect(failedRunNotice({ ...snap(run()), drafts })?.tone).toBe("partial");
+  });
+
   it("speaks up for a worker that threw", () => {
     const n = failedRunNotice(snap(run({ status: "error", error: "Onboarding could not start (500)." })));
     expect(n).toMatchObject({ tone: "error", line: "Onboarding could not start (500)." });

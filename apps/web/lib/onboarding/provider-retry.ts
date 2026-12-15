@@ -100,30 +100,36 @@ export async function retryProviderDownRuns(
   for (const row of candidates) {
     if (started >= PROVIDER_RETRY_BATCH) break;
     const workspaceId = row.workspace_id;
-    // Only the site's latest run: a later run, of any outcome, has answered.
-    const { data: latest } = await supabase
-      .from("onboarding_runs")
-      .select("id")
-      .eq("workspace_id", workspaceId)
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if ((latest as { id?: string } | null)?.id !== row.id) continue;
-    const { count } = await supabase
-      .from("articles")
-      .select("id", { count: "exact", head: true })
-      .eq("workspace_id", workspaceId)
-      .neq("status", "error");
-    if ((count ?? 0) > 0) {
-      out.push({ workspaceId, skipped: "has an article" });
-      continue;
-    }
-    if (!(await allowed(supabase, row.account_id, workspaceId).catch(() => false))) {
-      out.push({ workspaceId, skipped: "not allowed" });
+    // A user can recover in another tab while we check the spend gate.
+    // Re-read the site just before insertion too. startRun handles races
+    // with an in-flight run via its unique index.
+    const checkSite = async () => {
+      const { data: latest, error: runError } = await supabase
+        .from("onboarding_runs")
+        .select("id")
+        .eq("workspace_id", workspaceId)
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (runError || !latest) return "could not verify latest run";
+      if (latest.id !== row.id) return "newer run";
+      const { count, error } = await supabase
+        .from("articles")
+        .select("id", { count: "exact", head: true })
+        .eq("workspace_id", workspaceId)
+        .neq("status", "error");
+      if (error || count == null) return "could not verify articles";
+      return count > 0 ? "has an article" : null;
+    };
+    const skipped = await checkSite();
+    if (skipped === "newer run") continue;
+    const canSpend = () => allowed(supabase, row.account_id, workspaceId).catch(() => false);
+    if (skipped || !(await canSpend())) {
+      out.push({ workspaceId, skipped: skipped ?? "not allowed" });
       continue;
     }
     const res = await start(supabase, { id: workspaceId, account_id: row.account_id }, now, {
-      mayCreate: async () => ((await allowed(supabase, row.account_id, workspaceId).catch(() => false)) ? null : "not allowed"),
+      mayCreate: async () => ((await canSpend()) ? checkSite() : "not allowed"),
     });
     if (res.refused !== undefined) {
       out.push({ workspaceId, skipped: res.refused });

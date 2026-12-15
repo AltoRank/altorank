@@ -93,6 +93,7 @@ describe("a provider outage, as the screen decides it", () => {
     const promised = renderSetupFailed({ domain: "acme-shop.example", ...facts, retryTonight: true });
     expect(promised.html).toContain("problem on our side, not with acme-shop.example");
     expect(promised.html).toContain("We try again automatically");
+    expect(promised.html).toContain("If draft emails are on");
     expect(promised.html).not.toMatch(/Try again now|>Try again</);
     const notPromised = renderSetupFailed({ domain: "acme-shop.example", ...facts, retryTonight: false });
     expect(notPromised.html).not.toContain("We try again");
@@ -101,7 +102,7 @@ describe("a provider outage, as the screen decides it", () => {
 
 describe("the overnight retry", () => {
   /** Just enough of the client for the sweep's reads. */
-  function client(rows: ReturnType<typeof row>[], opts: { latest?: string; articles?: number } = {}) {
+  function client(rows: ReturnType<typeof row>[], opts: { latest?: string; articles?: number | null; articleError?: boolean } = {}) {
     const chain = (result: unknown) => {
       const c: Record<string, unknown> = {};
       for (const k of ["select", "eq", "neq", "lte", "gte", "order", "limit", "range", "in"]) c[k] = () => c;
@@ -116,11 +117,40 @@ describe("the overnight retry", () => {
           runsCalls += 1;
           return runsCalls === 1 ? chain({ data: rows, error: null }) : chain({ data: { id: opts.latest ?? rows[0]?.id } });
         }
-        if (table === "articles") return chain({ count: opts.articles ?? 0 });
+        if (table === "articles") return chain({ count: opts.articles === undefined ? 0 : opts.articles, error: opts.articleError ? { message: "offline" } : null });
         return chain({ data: null });
       },
     } as never;
   }
+
+  it.each([{ articles: null }, { articleError: true }])("skips an unreadable draft count (%o)", async (opts) => {
+    const start = vi.fn();
+    const dispatch = vi.fn();
+    const result = await retryProviderDownRuns(client([row()], opts), NOW, { allowed: async () => true, start, dispatch });
+    expect(result).toEqual([{ workspaceId: "ws1", skipped: "could not verify articles" }]);
+    expect(start).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { change: { articles: 1 }, reason: "has an article" },
+    { change: { latest: "new" }, reason: "newer run" },
+    { change: { articleError: true }, reason: "could not verify articles" },
+  ])("rechecks before spending when state changes to $reason", async ({ change, reason }) => {
+    const site = { articles: 0 };
+    const dispatch = vi.fn();
+    const result = await retryProviderDownRuns(client([row()], site), NOW, {
+      allowed: async () => true,
+      start: async (_db, _workspace, _now, opts) => {
+        Object.assign(site, change);
+        const refused = await opts?.mayCreate?.();
+        return refused ? { refused } : { created: true, runId: "duplicate" };
+      },
+      dispatch,
+    });
+    expect(result).toEqual([{ workspaceId: "ws1", skipped: reason }]);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 
   it("starts one run for a provider-down first look the gate allows, and dispatches it", async () => {
     const start = vi.fn(async () => ({ runId: "r2", created: true }));
