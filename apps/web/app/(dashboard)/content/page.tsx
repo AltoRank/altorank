@@ -5,7 +5,7 @@ import { getCalendarEntries } from "@/lib/queries/calendar";
 import { getPlannerKeywords, type PlannerKeyword } from "@/lib/queries/keywords";
 import { getPlannerArticleStates, getDraftsInFlight, inFlightFor } from "@/lib/queries/planner-state";
 import { getPlannerImprovements } from "@/lib/queries/improvements";
-import { buildMonthCells } from "@/lib/plan/day-groups";
+import { buildMonthCells, nextSevenDays } from "@/lib/plan/day-groups";
 import { describeSlots, getPlanCapacity } from "@/lib/plan/capacity";
 import { deriveFrozen, readUnwrittenEntries } from "@/lib/plan/frozen";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
@@ -16,6 +16,7 @@ import { getRequestQuota } from "@/lib/queries/quota";
 import { PageHead, DotSep, StatusPill } from "@/components/ui";
 import { Card } from "@/components/ui/card";
 import { CalendarControls } from "@/components/dashboard/calendar-controls";
+import { PlannerWeek } from "@/components/dashboard/planner-week";
 import { PlannerGrid, type PlannerCell, type PlannerItem } from "@/components/dashboard/planner-grid";
 import { PlanningProvider } from "@/components/dashboard/planning-state";
 import { PlannerSlot } from "@/components/dashboard/planner-slot";
@@ -31,7 +32,7 @@ import { getScopedWorkspaceId } from "@/lib/workspace-scope";
 export const metadata: Metadata = { title: "Content planner" };
 
 type Props = {
-  searchParams: Promise<{ month?: string }>;
+  searchParams: Promise<{ month?: string; view?: string }>;
 };
 
 export default async function CalendarPage({ searchParams }: Props) {
@@ -40,7 +41,9 @@ export default async function CalendarPage({ searchParams }: Props) {
   const params = await searchParams;
 
   const now = new Date();
-  const month = params.month ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const month = typeof params.month === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(params.month)
+    ? params.month : now.toISOString().slice(0, 7);
+  const week = params.view === "week" ? nextSevenDays(now) : null;
   const [yearNum, monthNum] = month.split("-").map(Number);
   const monthDate = new Date(yearNum, monthNum - 1, 1);
   const monthLabel = monthDate.toLocaleDateString("en-US", { month: "long", year: "numeric" });
@@ -53,14 +56,14 @@ export default async function CalendarPage({ searchParams }: Props) {
   const supabase = await createClient();
   const [workspaces, entries, capacity, drafts, improvements, unwritten, { data: auth }, { count: keywordCount }] = await Promise.all([
     getWorkspaces(),
-    getCalendarEntries(scopeId ?? undefined, month),
+    scopeId ? getCalendarEntries(scopeId, week ?? month) : Promise.resolve([]),
     // The same numbers the Articles-plan control quotes: slots held by planned
     // keywords and by scheduled improvements, against the cap.
     scopeId ? getPlanCapacity(supabase, scopeId) : Promise.resolve(null),
     scopeId ? getDraftsInFlight(scopeId) : Promise.resolve([]),
     // Rewrites scheduled this month. They sit on their day like an article
     // and spend one of the week's slots, so the trade-off is on the calendar.
-    scopeId ? getPlannerImprovements(scopeId, month) : Promise.resolve([]),
+    scopeId ? getPlannerImprovements(scopeId, week ?? month) : Promise.resolve([]),
     // The whole unwritten plan, for the frozen boundary below; the quota it
     // needs arrives in the second wave.
     scopeId ? readUnwrittenEntries(supabase, scopeId) : Promise.resolve([]),
@@ -162,7 +165,7 @@ export default async function CalendarPage({ searchParams }: Props) {
     };
   });
   const items = [...articleItems, ...improvementItems];
-  const cells: PlannerCell[] = buildMonthCells(items, yearNum, monthNum, (it) => it.entry.scheduled_date);
+  const cells: PlannerCell[] = week ? [] : buildMonthCells(items, yearNum, monthNum, (it) => it.entry.scheduled_date);
 
   // Bounded by the same ten minutes the cards themselves use. A draft whose
   // run died leaves `articles.status` on 'drafting' forever, and
@@ -183,11 +186,11 @@ export default async function CalendarPage({ searchParams }: Props) {
   return (
     <PlanningProvider>
         <PageHead
-          title={`${monthLabel} plan`}
+          title={week ? "Next 7 days" : `${monthLabel} plan`}
           subtitle={
             <>
               {runningCount > 0 && <StatusPill status="run" label={`${runningCount} running now`} />}
-              <span>{describeSlots(articleItems.length, improvementItems.length)} this month</span>
+              <span>{describeSlots(articleItems.length, improvementItems.length)} {week ? "over 7 days" : "this month"}</span>
               {wsMap.get(scopeId ?? "")?.domain ? (
                 <>
                   <DotSep />
@@ -206,7 +209,7 @@ export default async function CalendarPage({ searchParams }: Props) {
                   <span title={frozen.reason ?? undefined}>{frozenCount} inactive</span>
                 </>
               )}
-              {capacity && (
+              {capacity && !week && (
                 <>
                   <DotSep />
                   {/* The cap, stated as a count: "N of 60" is a fact about the
@@ -243,7 +246,7 @@ export default async function CalendarPage({ searchParams }: Props) {
                   say "schedule", the word the header beside them already uses
                   ("N of 60 scheduled"), and the tooltip says what the press
                   does and how many slots it has to work with. */}
-              {scopeId && slots > 0 && !nothingToPlanFrom && (
+              {scopeId && !week && slots > 0 && !nothingToPlanFrom && (
                 <PlanMonthButton
                   label={(capacity?.articles ?? 0) === 0 ? "Schedule the month" : "Schedule more articles"}
                   title={`Fills ${plural(slots, "free slot")} this month with articles chosen from this site's keywords. Nothing already on the calendar moves, and nothing is published.`}
@@ -254,12 +257,12 @@ export default async function CalendarPage({ searchParams }: Props) {
         />
 
         <div className="flex-1 overflow-y-auto px-8 py-6 scroll">
-          <CalendarControls currentMonth={month} monthLabel={monthLabel} />
+          <CalendarControls currentMonth={month} monthLabel={monthLabel} week={Boolean(week)} />
 
           {/* An empty month renders a grid of blank squares: the per-day hint
               is hidden until hover, so the one screen a new site sees most
               said nothing at all about why it was empty or what to do. */}
-          {monthIsEmpty && (
+          {monthIsEmpty && !week && (
             <p className="mb-3 text-[12.5px] leading-[1.6] text-ink-3">
               {nothingToPlanFrom
                 ? "Nothing is scheduled this month, and there are no keywords to schedule from yet. Use Research keywords above; the plan is built from the ones this site can realistically rank for."
@@ -268,12 +271,16 @@ export default async function CalendarPage({ searchParams }: Props) {
           )}
 
           <Card flush>
-            <PlannerSlot
-              pace={capacity?.weeklyLimit ?? 0}
-              occupied={cells.flatMap((c) => (c ? c.items.map(() => c.date) : []))}
-            >
-              <PlannerGrid cells={cells} now={now.getTime()} writeGate={writeGate} frozenCount={frozenCount} />
-            </PlannerSlot>
+            {week ? (
+              <PlannerWeek dates={week.dates} items={items} now={now.getTime()} writeGate={writeGate} frozenCount={frozenCount} />
+            ) : (
+              <PlannerSlot
+                pace={capacity?.weeklyLimit ?? 0}
+                occupied={cells.flatMap((c) => (c ? c.items.map(() => c.date) : []))}
+              >
+                <PlannerGrid cells={cells} now={now.getTime()} writeGate={writeGate} frozenCount={frozenCount} />
+              </PlannerSlot>
+            )}
           </Card>
         </div>
     </PlanningProvider>
