@@ -105,7 +105,7 @@ export function SetupAsk({
     );
   // The free attempt may already be spent. Never offer an ineligible retry
   // or make a subscription the remedy for a missing first article.
-  if (ending === "first-failed" || ending === "no-article") {
+  if (ending === "first-failed" || ending === "no-article" || ending === "recovering" || ending === "provider-down") {
     return (
       <>
         {shown}
