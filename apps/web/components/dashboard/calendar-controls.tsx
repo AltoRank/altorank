@@ -10,13 +10,21 @@ import { useWorkspace } from "@/components/dashboard/workspace-context";
 
 interface CalendarControlsProps {
   currentMonth: string; // "2026-05"
+  week?: boolean;
   monthLabel: string;   // "May 2026"
 }
 
-export function CalendarControls({ currentMonth, monthLabel }: CalendarControlsProps) {
+export function CalendarControls({ currentMonth, monthLabel, week = false }: CalendarControlsProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { active } = useWorkspace();
+
+  function switchView(showWeek: boolean) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (showWeek) params.set("view", "week");
+    else params.delete("view");
+    router.push(params.size ? `/content?${params}` : "/content");
+  }
 
   function navigateMonth(delta: number) {
     const [y, m] = currentMonth.split("-").map(Number);
@@ -33,15 +41,24 @@ export function CalendarControls({ currentMonth, monthLabel }: CalendarControlsP
       <PausedBanner workspaceId={active.id} meta={active.paused_meta} pausedUntil={active.paused_until ?? null} className="mb-4" />
     )}
     <div className="flex items-center gap-2 mb-4 flex-wrap">
-      <div className="flex items-center gap-2 ml-2">
-        <IconButton ghost onClick={() => navigateMonth(-1)}>
+      <div role="group" aria-label="Calendar view" className="inline-flex rounded-lg border border-line bg-panel p-1 text-[13px]">
+        {(["Month", "Next 7 days"] as const).map((name, i) => (
+          <button type="button" key={name} onClick={() => switchView(i === 1)}
+            aria-pressed={week === (i === 1)}
+            className="cursor-pointer rounded-md px-3 py-2 text-ink-2 hover:text-ink aria-pressed:bg-bg aria-pressed:text-ink aria-pressed:shadow-sm">
+            {name}
+          </button>
+        ))}
+      </div>
+      {!week && <div className="flex items-center gap-2">
+        <IconButton ghost aria-label="Previous month" onClick={() => navigateMonth(-1)}>
           <Icons.arrowLeft size={14} />
         </IconButton>
         <span className="font-medium text-sm">{monthLabel}</span>
-        <IconButton ghost onClick={() => navigateMonth(1)}>
+        <IconButton ghost aria-label="Next month" onClick={() => navigateMonth(1)}>
           <Icons.arrow size={14} />
         </IconButton>
-      </div>
+      </div>}
       <div className="flex-1" />
       {/* Two groups, not one row of four. On the left of the divider, the
           setting that governs the calendar itself; on the right, the two ways

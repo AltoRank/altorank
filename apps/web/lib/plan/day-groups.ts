@@ -62,3 +62,12 @@ export function splitVisible<T>(items: T[], perDay = PER_DAY): { shown: T[]; hid
   const shown = items.slice(0, perDay);
   return { shown, hidden: Math.max(0, items.length - shown.length) };
 }
+
+/** Calendar entries and refresh tasks use the same half-open UTC window. */
+export type PlannerWindow = { start: string; end: string };
+
+export function nextSevenDays(now: Date) {
+  const offset = (days: number) => isoDay(new Date(now.getTime() + days * 86_400_000).toISOString());
+  const dates = Array.from({ length: 7 }, (_, i) => offset(i));
+  return { dates, start: dates[0], end: offset(7) };
+}
