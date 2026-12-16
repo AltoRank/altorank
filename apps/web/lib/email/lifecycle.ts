@@ -32,6 +32,7 @@
 // for them, link to the one place they can act, and never claim a result we
 // have not measured.
 
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountRecipients, accountBillingRecipients, accountOwnerRecipients, accountSecurityRecipients, userEmail } from "./account-recipients";
 import { appLink } from "@/lib/app-url";
@@ -821,14 +822,12 @@ export type WelcomeEmail = {
  */
 export function renderWelcome(a: WelcomeEmail): RenderedEmail {
   const site = a.domain;
-  // Before the trial there is no dashboard to open and no text to read
-  // (a real signup, 2026-09-22, copied a draft before starting one), so the
-  // mail sends the person back to setup, which writes the first article and
-  // shows its shape, and says what the trial opens.
   const next = a.beforeTrial
     ? emailButton(trialGateUrl(), "Continue setup") +
       emailParagraph(
-        `${fullArticleOn() ? "Setup writes your first article while you watch." : "Setup writes your first article and shows you its title, outline and length."} ${beforeTrialLine(1)} No card is on file until you start the trial.`,
+        freePreviewEnabled()
+          ? `Add your site to set up your workspace. ${beforeTrialLine(1)}`
+          : `${fullArticleOn() ? "Setup writes your first article while you watch." : "Setup writes your first article and shows you its title, outline and length."} ${beforeTrialLine(1)} No card is on file until you start the trial.`,
       )
     : a.selfHost
       ? emailButton(appLink("/dashboard"), "Open the dashboard") +
@@ -1098,7 +1097,9 @@ export function renderSetupUnfinished(a: SetupUnfinishedEmail): RenderedEmail {
     // and links the setup screen, which shows its outline and finishes setup.
     return {
       subject: `While you were away: your first article for ${site} is written`,
-      preheader: `"${a.draft.title}" is written. The text opens when your ${TRIAL_DAYS}-day trial starts.`,
+      preheader: freePreviewEnabled()
+        ? "Your first draft is ready to edit and export without a card."
+        : `"${a.draft.title}" is written. The text opens when your ${TRIAL_DAYS}-day trial starts.`,
       footerNote,
       html:
         eyebrow(site) +

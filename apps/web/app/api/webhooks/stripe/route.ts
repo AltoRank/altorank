@@ -682,6 +682,13 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
       // A reinstatement that did not land left a paid account past due, and
       // lapsing, under a 200. Thrown so Stripe delivers the payment again.
       if (error) throw new Error(`invoice.paid: could not reinstate the plan (${error.message})`);
+      // Keep zero-dollar trial invoices and one-off charges out of conversion.
+      // An account key deduplicates webhook retries and subsequent renewals.
+      if (invoice.amount_paid > 0 && invoice.parent?.subscription_details?.subscription) {
+        await recordOnboardingStep(supabase, {
+          step: "first_payment", accountId: account.id, workspaceId: null, userId: null,
+        });
+      }
       break;
     }
   }

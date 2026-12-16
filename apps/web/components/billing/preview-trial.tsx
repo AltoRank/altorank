@@ -4,6 +4,8 @@ import { createContext, useContext, useEffect, useState } from "react";
 import posthog from "posthog-js";
 import { Dialog } from "@/components/ui/dialog";
 import { TrialOffer } from "./trial-offer";
+import { trackStep } from "@/lib/onboarding/track-step";
+import { currentViewport } from "@/lib/onboarding/step-props";
 import { TRIAL_DAYS } from "@/lib/stripe";
 
 const prompts = {
@@ -25,9 +27,17 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site }: {
 }) {
   const [prompt, setPrompt] = useState<{ action: Action; returnTo: string } | null>(null);
   useEffect(() => {
-    if (enabled) posthog.capture("preview_opened", { workspace_id: site });
+    if (!enabled || !site) return;
+    trackStep("preview_opened", { workspaceId: site });
+    posthog.capture("preview_opened", { workspace_id: site });
   }, [enabled, site]);
+  useEffect(() => {
+    if (enabled && canBuy && prompt) {
+      trackStep("offer_seen", { workspaceId: site, props: { viewport: currentViewport() } });
+    }
+  }, [enabled, canBuy, prompt, site]);
   const ask = (action: Action) => {
+    if (action !== "plan") trackStep("preview_action_blocked", { workspaceId: site, props: { action } });
     posthog.capture(action === "plan" ? "preview_trial_viewed" : "preview_action_blocked", { action, workspace_id: site });
     setPrompt({ action, returnTo: location.pathname + location.search });
   };

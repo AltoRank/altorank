@@ -271,7 +271,7 @@ export function GateTop({
         </h1>
         {title && <p className="text-lg text-ink">{title}</p>}
         <p className="text-sm text-ink-2">
-          {canBuy ? "Edit your first draft and explore your plan for free. No card required." : "Explore your plan while the account owner reviews the draft."}
+          {canBuy ? "Edit and export your first draft free. You can also approve one delivery to a connected CMS. No card required." : "Explore your plan while the account owner reviews the draft."}
         </p>
         <div className="flex flex-wrap items-center gap-4 text-sm font-medium">
           {canBuy && saved && afterCheckout !== "/dashboard" && (

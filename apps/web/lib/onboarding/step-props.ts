@@ -82,8 +82,11 @@ export type GateReason = (typeof GATE_REASONS)[number];
 export const GATE_ANSWER_VIAS = ["gate", "email"] as const;
 export type GateAnswerVia = (typeof GATE_ANSWER_VIAS)[number];
 
+export const PREVIEW_ACTIONS = ["draft", "research", "audit", "automate", "rewrite", "publish"] as const;
+
 /** The props each step may carry, and the list each value must be on. */
 const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string[]>>> = {
+  preview_action_blocked: { action: PREVIEW_ACTIONS },
   setup_ending_shown: { ending: SETUP_ENDINGS },
   offer_seen: { viewport: VIEWPORTS },
   gate_answer: { reason: GATE_REASONS, via: GATE_ANSWER_VIAS },
@@ -102,6 +105,7 @@ const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string
 };
 
 export type StepProps = Partial<{
+  action: (typeof PREVIEW_ACTIONS)[number];
   ending: SetupEnding;
   viewport: Viewport;
   from: OpenedFrom;
@@ -140,7 +144,7 @@ export function stepProps(step: OnboardingStepName, raw: unknown): StepProps {
 export const CHECKOUT_STEPS: readonly OnboardingStepName[] = ["checkout_closed", "checkout_failed", "checkout_redirecting", "checkout_mounted"];
 
 /** Steps about one article: the article's id is part of the event, and the workspace is the article's. */
-export const ARTICLE_STEPS: readonly OnboardingStepName[] = ["article_opened", "article_copied", "article_approved", "next_up_clicked"];
+export const ARTICLE_STEPS: readonly OnboardingStepName[] = ["preview_draft_saved", "article_opened", "article_copied", "article_approved", "next_up_clicked"];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An id as the database makes them, or undefined: never a free string in an event. */
@@ -179,6 +183,8 @@ export function checkoutSessionOrUndefined(value: unknown): string | undefined {
 export function stepKey(step: OnboardingStepName, input: { articleId?: string | null; runId?: string | null; checkoutId?: string | null; props?: StepProps }): string {
   const p = input.props ?? {};
   switch (step) {
+    case "preview_action_blocked":
+      return p.action ?? "";
     case "trial_clicked":
       return p.surface ? [p.surface, p.plan ?? "", p.interval ?? "", p.checkout ?? ""].join(":") : "";
     case "checkout_ready":
@@ -197,6 +203,7 @@ export function stepKey(step: OnboardingStepName, input: { articleId?: string | 
       return [input.articleId ?? "", p.from ?? ""].join(":");
     case "article_copied":
       return [input.articleId ?? "", p.format ?? "", p.surface ?? ""].join(":");
+    case "preview_draft_saved":
     case "article_approved":
       return input.articleId ?? "";
     case "run_started":

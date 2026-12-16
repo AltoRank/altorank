@@ -31,6 +31,7 @@
 // announced in a digest can never be announced again on its own by the cron,
 // and an article the cron already announced is never swept into a digest.
 
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountRecipients } from "./account-recipients";
 import { describeSendOutcome, normalizeRecipients, sendOnce } from "./send-once";
@@ -198,7 +199,9 @@ export function renderDraftBatch(b: DraftBatchEmail): {
   if (b.beforeTrial) {
     return {
       subject: `${n} articles are written for ${site}`,
-      preheader: `${words.toLocaleString()} words across ${n} keywords. Start your trial to read them.`,
+      preheader: freePreviewEnabled()
+        ? "The owner can edit and export the first draft without a card."
+        : `${words.toLocaleString()} words across ${n} keywords. Start your trial to read them.`,
       footerNote: `Sent because AltoRank wrote these articles for ${esc(site)}.`,
       html:
         emailHeader(site, `${n} article${n === 1 ? " is" : "s are"} written`) +
@@ -209,7 +212,7 @@ export function renderDraftBatch(b: DraftBatchEmail): {
           flush: true,
           bodyHtml: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">${rows}${more}</table>`,
         }) +
-        emailButton(trialGateUrl(), "Start your trial"),
+        emailButton(trialGateUrl(), freePreviewEnabled() ? "Open your first draft" : "Start your trial"),
     };
   }
 

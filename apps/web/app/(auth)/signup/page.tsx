@@ -365,7 +365,7 @@ export default async function SignUpPage(props: {
           {billingEnabled && (
             <span className="mt-2 block">
               {freePreviewEnabled()
-                ? "Explore your workspace and edit your first draft free. No card required."
+                ? "Edit and export your first draft free. No card required."
                 : <>{fullRead ? "Read it free. Editing and export" : "Preview the outline free. Full access and export"} require a {TRIAL_DAYS}-day trial with a card.</>}
             </span>
           )}

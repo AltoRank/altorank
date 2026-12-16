@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { PreviewPublish, type PreviewDelivery } from "./preview-publish";
 import posthog from "posthog-js";
+import { trackStep } from "@/lib/onboarding/track-step";
 import { useRouter } from "next/navigation";
 import { useEditor, EditorContent, ReactNodeViewRenderer } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -363,7 +364,10 @@ export function ArticleEditor({
       setPending(NO_CHANGES);
       setDirty(false);
       // An approval is of the text as it was; an edit sends it back.
-      if (previewDelivery) posthog.capture("preview_draft_saved", { workspace_id: workspace.id });
+      if (previewDelivery) {
+        trackStep("preview_draft_saved", { articleId: article.id });
+        posthog.capture("preview_draft_saved", { workspace_id: workspace.id });
+      }
       toast.success(saved.sentBackToReview ? "Saved. It is back in Review: approve it again to publish this version." : "Saved");
       router.refresh();
     } catch (err) {

@@ -83,6 +83,15 @@ test("the owner can explore and edit only their first setup draft without checko
     }
   }
 
+  // Check real persisted usage signals, including the action that opened the offer.
+  // Browser actions can arrive out of order or more than once.
+  await expect.poll(async () => {
+    const { data, error } = await admin().from("system_events").select("context")
+      .eq("source", "onboarding.step").eq("account_id", signedIn.accountId);
+    if (error) throw new Error(error.message);
+    return data.map(({ context }) => context.step === "preview_action_blocked" ? context.action : context.step);
+  }).toEqual(expect.arrayContaining(["preview_opened", "preview_draft_saved", "research", "draft", "offer_seen"]));
+
   const { data: other, error } = await admin().from("articles")
     .insert({ workspace_id: signedIn.workspaces[0].id, title: "Another draft", slug: "another-draft", status: "draft" })
     .select("id").single();

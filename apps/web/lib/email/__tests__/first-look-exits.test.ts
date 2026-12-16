@@ -47,6 +47,16 @@ describe("the first-article link email", () => {
     sendTransactionalEmail.mockResolvedValue(undefined);
   });
 
+  it("keeps the preview free even when the legacy full-text switch is off", () => {
+    vi.stubEnv("FREE_PREVIEW_ENABLED", "1");
+    try {
+      const { html } = renderFirstArticleLink({ domain: null, title: ARTICLE.title, readable: false });
+      expect(html).toContain("edit and export the first draft without a card");
+      expect(html).toContain("one delivery to a connected CMS");
+      expect(html).not.toContain("the full text opens");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("carries the title and a link back to the setup page, and none of the article", () => {
     const mail = renderFirstArticleLink({ domain: "acme-shop.example", title: ARTICLE.title });
     expect(mail.html).toContain("Acme kits: how to choose one");
