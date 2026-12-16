@@ -17,6 +17,7 @@ import { heldTopics } from "./plan";
 import { FREE_TIER_PACE } from "@/lib/content/pace";
 import { planHoldApplies } from "@/lib/billing/trial-hold";
 import { accountTrialGate } from "@/lib/billing/body-lock";
+import { recoveryFor } from "./recovery";
 import { providerRetryWindowOpen } from "./provider-retry-window";
 import { providerRetryAllowed } from "./provider-retry-gate";
 import { checkProviderBalance } from "@/lib/seo/balance";
@@ -660,7 +661,7 @@ export async function sendHeldSetupFailures(
   }
   for (const run of (data ?? []) as Array<OnboardingRunRow & { account_id: string | null }>) {
     if (!run.workspace_id || !run.account_id || !run.finished_at) continue;
-    if ((run.planned ?? []).length > 0 || run.error === STOPPED_TO_CHANGE) continue;
+    if (run.error === STOPPED_TO_CHANGE || (run.planned?.length && recoveryFor(run) !== "drafting")) continue;
     // `partial` with a draft was settled on that draft. An `error` row can
     // still carry one that failed, which writtenByRun reads below.
     if (run.status === "partial" && run.article_id) continue;
@@ -690,7 +691,7 @@ export async function sendHeldSetupFailures(
       }
       const draft = await writtenByRun(supabase, run);
       // Leave a draft still being written for the next sweep to decide.
-      if (draft.writing && run.status === "partial") continue;
+      if (draft.writing && (run.status === "partial" || run.error !== STALE_RUN_ERROR)) continue;
       if (draft.articleId) {
         out.answered += 1;
         continue;
@@ -716,9 +717,9 @@ async function emailSetupFailed(
   const { data: ws } = await supabase.from("workspaces").select("domain").eq("id", scope.workspaceId).maybeSingle();
   const facts = setupFailedFacts(run.status, run.phases, run.error ?? undefined, run.empty_pool ?? null);
   // Promised only when the overnight retry will actually be allowed to run.
+  const recovery = recoveryFor(run);
   const retryTonight =
-    facts.provider &&
-    run.status === "partial" &&
+    recovery !== null &&
     providerRetryWindowOpen(run.finished_at, now) &&
     (await providerRetryAllowed(supabase, scope.accountId, scope.workspaceId).catch(() => false));
   // Before the trial only /connect opens (lib/billing/gate-paths.ts), so
@@ -740,7 +741,7 @@ async function emailSetupFailed(
   return notifySetupFailed(
     supabase,
     { accountId: scope.accountId, workspaceId: scope.workspaceId },
-    { domain: (ws?.domain as string | null) ?? null, ...facts, retryTonight, beforeTrial, ...ask },
+    { domain: (ws?.domain as string | null) ?? null, ...facts, retryTonight, beforeTrial, ...(recovery ? { recovery } : {}), ...ask },
     finishedAt,
   );
 }

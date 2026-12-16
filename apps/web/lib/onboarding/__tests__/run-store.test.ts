@@ -407,6 +407,19 @@ describe("a run that made nothing emails the account; a run that made something 
     };
   };
 
+  it("sends help for a failed planned draft when the spend gate cannot confirm eligibility", async () => {
+    const db = fakeDb({
+      onboarding_runs: [failedRun("r1", 30, {
+        planned: [{ term: "first", date: "2026-09-10" }],
+        phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "failed" }],
+      })],
+      workspaces: [{ id: "ws1", domain: "acme.com" }],
+    });
+    expect(await sweep(db)).toEqual({ emailed: 1, answered: 0 });
+    expect(notifySetupFailed).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ recovery: "drafting", retryTonight: false }), expect.any(Date));
+  });
+
   it("defers a partial run’s failure email while a later draft finishes", async () => {
     const db = fakeDb({
       onboarding_runs: [failedRun("r1", 30)],

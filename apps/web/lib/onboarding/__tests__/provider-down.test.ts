@@ -157,9 +157,32 @@ describe("the overnight retry", () => {
     const dispatch = vi.fn(async () => undefined);
     const out = await retryProviderDownRuns(client([row()]), NOW, { allowed: async () => true, start: start as never, dispatch });
     expect(out).toEqual([{ workspaceId: "ws1", runId: "r2" }]);
-    expect(dispatch).toHaveBeenCalledWith("r2");
+    expect(dispatch).toHaveBeenCalledWith("r2", "r1");
     // The funnel says this run was the overnight retry, not the person (onboarding.step).
     expect(recordRunStarted).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ workspaceId: "ws1", runId: "r2", userId: null, trigger: "provider_retry" }));
+  });
+
+  it("continues an interrupted plan or saved draft, while leaving decisions and refusals alone", async () => {
+    const planned = [{ term: "first", date: "2026-10-13" }];
+    const interrupted = row({ planned, phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "failed" }] });
+    const dispatch = vi.fn(async () => undefined);
+    const start = vi.fn(async () => ({ runId: "retry", created: true as const }));
+    const attempt = (r: ReturnType<typeof row>) => retryProviderDownRuns(client([r]), NOW, {
+      allowed: async () => true, start, dispatch, balance: async () => null,
+    });
+    expect(setupEnding(stateFromRun(interrupted, null), GATED)).toBe("recovering");
+    expect(asksForCard("recovering")).toBe(false);
+    await attempt(interrupted);
+    await attempt(row({ status: "error", error: "timeout", phases: [{ phase: "planning", status: "active" }] }));
+    await attempt(row({ phases: [{ phase: "planning", cause: "needs_owner_input", status: "skipped" }] }));
+    await attempt(row({ planned, phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "skipped" }] }));
+    await attempt(row({ article_id: "owed" }));
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    const facts = { domain: "example.com", transient: false, line: "Failed", recovery: "drafting" as const, beforeTrial: true };
+    expect(renderSetupFailed({ ...facts, retryTonight: true }).html).toContain("last saved step");
+    const help = renderSetupFailed({ ...facts, retryTonight: false }).html;
+    expect(help).toContain("reply with your website address");
+    expect(help).not.toMatch(/overnight|Try again/);
   });
 
   it("starts nothing while the search-data balance is empty, and goes on when it is not or is unknown", async () => {

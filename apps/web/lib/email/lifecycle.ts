@@ -1178,6 +1178,7 @@ export type SetupFailedEmail = {
   provider?: boolean;
   /** The overnight retry will run (lib/onboarding/provider-retry-gate.ts): only then is it promised. */
   retryTonight?: boolean;
+  recovery?: "keywords" | "planning" | "drafting";
   /**
    * The account has not started its trial. Its dashboard redirects every
    * path but /connect back to /onboarding (lib/billing/gate-paths.ts), so
@@ -1245,6 +1246,19 @@ export function renderSetupFailed(a: SetupFailedEmail): RenderedEmail {
   }
   // Our provider's outage: no "try again" button, which would buy the same
   // outage (UX audit 2026-10-12, #16); the retry is ours to make.
+  if (a.recovery && !a.provider) {
+    const message = a.retryTonight
+      ? "We’ll check overnight and continue from the last saved step if we can. If draft emails are on, we’ll let you know when your article is ready."
+      : "Open setup to see what we saved. If you need help, reply with your website address.";
+    return {
+      subject: `We couldn’t finish your first draft for ${site}`,
+      preheader: message,
+      footerNote: `Sent because setup for ${site} stopped before the first draft was ready.`,
+      html: eyebrow(site) + heading("Your first draft isn’t ready yet") + emailParagraph(message)
+        + (a.beforeTrial ? emailParagraph("You don’t need to start a trial to resolve this.") : "")
+        + emailButton(appLink("/onboarding"), "Check setup"),
+    };
+  }
   if (a.provider) {
     return {
       subject: `We could not reach our search data while we set up ${site}`,
