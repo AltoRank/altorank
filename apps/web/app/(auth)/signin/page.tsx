@@ -50,14 +50,15 @@ export default async function SignInPage(props: {
   const next = safeNextPath(searchParams?.next);
   // Signing in to accept an invitation: somebody with no login yet needs the
   // invitee's join form, not the owner signup that makes an account and a site.
+  const tool = next?.startsWith("/tool-return?");
   const inviteToken = inviteTokenFromNext(next);
   const source = await signinSource(searchParams ?? {}, next);
 
   return (
     <div className="space-y-6">
       <div className="text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
-        <p className="mt-2 text-sm text-ink-3">Sign in to AltoRank</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{tool ? "Continue to your free tool" : "Welcome back"}</h1>
+        <p className="mt-2 text-sm text-ink-3">{tool ? "Enter your email to create a free account or sign in. We’ll send you a code and bring you back to the tool." : "Sign in to AltoRank"}</p>
       </div>
 
       <SignInForm
@@ -69,7 +70,7 @@ export default async function SignInPage(props: {
         signIn={signInWithPassword}
       />
 
-      <p className="text-center text-sm text-ink-3">
+      {!tool && <p className="text-center text-sm text-ink-3">
         Don&apos;t have an account?{" "}
         {/* No `next` here: signup ends at the confirm email and then the
             wizard, so carrying a destination through would promise a landing
@@ -79,7 +80,7 @@ export default async function SignInPage(props: {
         <Link href={inviteToken ? inviteJoinPath(inviteToken) : signupSourceHref("/signup", source)} className="font-medium text-accent-ink hover:underline">
           Sign up
         </Link>
-      </p>
+      </p>}
     </div>
   );
 }

@@ -1,74 +1,54 @@
-// ---------------------------------------------------------------------------
-// The daily budget for paid public tools
-// ---------------------------------------------------------------------------
-//
-// An anonymous endpoint that calls a paid API is an open tab. Per-IP limits
-// stop one client looping; they do not stop a thousand clients. So every paid
-// run first reserves its estimated cost against one shared daily cap, in the
-// database, atomically (migration 091, `reserve_public_tool_spend`). The cap
-// covers all paid tools together, per UTC day.
-//
-// Fails CLOSED. If the reservation cannot be made - the migration is not
-// applied, the database is down, the service key is missing - the paid tool
-// does not run. Fetch tools never come here.
-//
-// The reservation is the estimate, not the bill. Actual provider cost is
-// still recorded to provider_spend by the helpers in ai.ts / data.ts.
-
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
 import { spendClient } from "@/lib/billing/default-spend";
+import type { Viewer } from "./viewer";
 
-export const DEFAULT_DAILY_CAP_CENTS = 500;
-
-/**
- * The cap when PUBLIC_TOOLS_DAILY_CAP_CENTS is unset (or not a number).
- *
- * With billing off (no STRIPE_SECRET_KEY, i.e. a self-hosted install) the
- * paid tools would spend the operator's own Anthropic and DataForSEO keys on
- * anonymous visitors, so the default there is 0: off until the operator
- * chooses a budget. With billing on it is DEFAULT_DAILY_CAP_CENTS.
- */
-function defaultCapCents(): number {
-  return process.env.STRIPE_SECRET_KEY ? DEFAULT_DAILY_CAP_CENTS : 0;
-}
-
+export const DEFAULT_DAILY_CAP_CENTS = 100;
 export function dailyCapCents(): number {
   const raw = process.env.PUBLIC_TOOLS_DAILY_CAP_CENTS?.trim();
-  if (!raw) return defaultCapCents();
+  if (!raw) return process.env.STRIPE_SECRET_KEY ? DEFAULT_DAILY_CAP_CENTS : 0;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : defaultCapCents();
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+// Treat IPv6 privacy addresses on one /64 as one connection. URL canonicalizes
+// alternate spellings and IPv4-mapped addresses before splitting the prefix.
+export function networkBucket(ip: string): string {
+  if (isIP(ip) === 4) return ip;
+  if (isIP(ip) !== 6 || ip.includes("%")) return "unknown";
+  const host = new URL("http://[" + ip + "]/").hostname.slice(1,-1);
+  const [left, right] = host.split("::");
+  const prefix = left ? left.split(":") : [];
+  const suffix = right ? right.split(":") : [];
+  const words = [...prefix, ...Array(8-prefix.length-suffix.length).fill("0"), ...suffix];
+  if (words.slice(0,6).join(":") === "0:0:0:0:0:ffff") {
+    return words.slice(6).flatMap(w => [parseInt(w,16) >> 8, parseInt(w,16) & 255]).join(".");
+  }
+  return words.slice(0,4).join(":");
 }
 
 type RpcClient = {
-  rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
 };
+const decisions = ["allowed", "account_cap", "network_cap", "plan_cap", "daily_cap", "unavailable"] as const;
+export type Decision = typeof decisions[number];
 
-/**
- * Reserve `estimateCents` of today's budget for one run of `tool`. True when
- * the run may go ahead. False when the cap would be exceeded, and false on
- * any error (fail closed).
- */
+// The provider may bill a timeout or partial failure. Hold the reservation
+// once execution starts. Validation failures and cache hits never reach here.
 export async function reserveSpend(
-  tool: string,
-  estimateCents: number,
+  tool: string, estimateCents: number, viewer: Viewer, ip: string,
   client: RpcClient | null = spendClient() as RpcClient | null,
-): Promise<boolean> {
-  if (!client) {
-    console.error("[public-tools/spend] no service client; refusing paid run", tool);
-    return false;
-  }
+): Promise<Decision> {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!client || !key) return "unavailable";
   try {
-    const { data, error } = await client.rpc("reserve_public_tool_spend", {
-      p_tool: tool,
-      p_estimate_cents: estimateCents,
-      p_cap_cents: dailyCapCents(),
+    const network = createHmac("sha256", key).update("public-tools:" + networkBucket(ip)).digest("hex");
+    const { data, error } = await client.rpc("reserve_verified_tool_run", {
+      p_user: viewer.userId, p_account: viewer.accountId, p_network: network,
+      p_tool: tool, p_estimate_cents: estimateCents, p_cap_cents: dailyCapCents(),
     });
-    if (error) {
-      console.error("[public-tools/spend] reserve failed; refusing paid run", tool, error.message);
-      return false;
-    }
-    return data === true;
-  } catch (err) {
-    console.error("[public-tools/spend] reserve threw; refusing paid run", tool, err instanceof Error ? err.message : err);
-    return false;
-  }
+    if (!error && decisions.includes(data as Decision)) return data as Decision;
+  } catch { /* Fail closed on database or configuration errors. */ }
+  console.error("[public-tools] quota check unavailable", tool);
+  return "unavailable";
 }

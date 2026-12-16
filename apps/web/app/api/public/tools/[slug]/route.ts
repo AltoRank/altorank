@@ -1,3 +1,4 @@
+import { toolAccess } from "@/lib/public-tools/viewer";
 import { NextRequest } from "next/server";
 import { json, preflight, clientIp } from "@/lib/growth-plan/http";
 import { handleToolRequest } from "@/lib/public-tools/handler";
@@ -5,7 +6,7 @@ import { handleToolRequest } from "@/lib/public-tools/handler";
 /**
  * POST /api/public/tools/<slug>  { ...tool input }
  *
- * The free tools on altorank.co. Public and unauthenticated; CORS for the
+ * The free tools on altorank.co. Fetch-only tools are anonymous; CORS for the
  * marketing origins (lib/growth-plan/http.ts). Each tool is one entry in
  * lib/public-tools/registry.ts; the order of checks (validate, cache,
  * per-IP limit, spend, run with a deadline) lives in lib/public-tools/handler.ts.
@@ -25,6 +26,8 @@ export async function OPTIONS(request: NextRequest) {
 export async function POST(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
   const origin = request.headers.get("origin");
   const { slug } = await params;
-  const res = await handleToolRequest(slug, () => request.json(), clientIp(request.headers));
+  const res = await handleToolRequest(slug, () => request.json(), clientIp(request.headers), {
+    getAccess: () => toolAccess(request),
+  });
   return json(res.body, res.status, origin, res.headers);
 }

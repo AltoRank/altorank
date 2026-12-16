@@ -1,6 +1,6 @@
 # Public tools
 
-`POST /api/public/tools/<slug>` — free, unauthenticated tools for altorank.co.
+`POST /api/public/tools/<slug>` — fetch-only tools are anonymous. AI, search and growth plans require a verified account.
 CORS allows `https://altorank.co` and `https://www.altorank.co` (`lib/growth-plan/http.ts`).
 
 ## Contract
@@ -17,7 +17,11 @@ err  { ok: false, error: "<sentence for a visitor>", code }
 | `invalid_input` | 400 | body is not JSON, fails the schema, or names a private/local address |
 | `not_found` | 404 | no tool with that slug |
 | `rate_limited` | 429 | per-IP window for this tool is used up (`Retry-After` is set; CORS exposes it and the `X-RateLimit-*` headers, so a widget on altorank.co can read the real wait) |
-| `daily_cap` | 429 | paid tools only: today's shared budget is spent, or the spend guard could not be reached |
+| `daily_cap` | 429 | paid tools only: today's shared budget is spent |
+| `auth_required` | 401 | sign in or create an account |
+| `email_unverified`, `forbidden` | 403 | verification required or disallowed request origin |
+| `account_cap`, `network_cap`, `plan_cap` | 429 | shared UTC day limit |
+| `unavailable` | 503 | reservation unavailable, no provider work |
 | `upstream` | 502 | the site or a provider failed or timed out |
 | `unknown` | 500 | our bug (logged; the caller sees a generic sentence) |
 
@@ -61,13 +65,18 @@ spend reservation (paid kinds only; fails closed) → run with a 45s deadline.
 
 ## Spend guard
 
-Paid kinds reserve `estimateCents` against one daily cap shared by all tools
-(`spend.ts`, migration `091_public_tool_usage.sql`, RPC `reserve_public_tool_spend`).
-Cap: `PUBLIC_TOOLS_DAILY_CAP_CENTS`; unset, it is 0 (paid tools off) with billing off
-(no `STRIPE_SECRET_KEY`, i.e. self-hosted) and 500 with billing on. If the RPC errors (migration not applied,
-DB unreachable) the paid tool answers `daily_cap`.
+Apply migrations 091 and 127 before deployment. Send JSON with credentials
+from the marketing origin. The route checks the session and membership
+before returning a cached answer. Cache hits cost no runs. The shared RPC
+checks the user, account, network and budget together. Every fresh attempt
+counts, including provider errors and timeouts that might still incur costs.
 
-## Limits worth knowing
+Per UTC day, each user and each account can start up to 3 runs, including
+one new growth plan. Each IPv4 or IPv6 /64 can start 10. Only keyed network
+digests are stored. Older buckets are pruned on the next successful reservation.
+Per-tool hourly limits remain in memory. Provider rows use `public-tool.<slug>`.
 
-Rate limits and the answer cache are in memory, per instance, reset on deploy — they stop a
-loop, not a distributed abuser. The daily cap is the hard backstop for paid tools.
+`PUBLIC_TOOLS_DAILY_CAP_CENTS` defaults to 100 with billing enabled and 0
+otherwise. Set 0 to block new paid runs. This caps **estimated reservations**,
+not the provider invoice. Growth plans reserve 30 cents. Onboarding has its
+own budget and does not use this RPC.

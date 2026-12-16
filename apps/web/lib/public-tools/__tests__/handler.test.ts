@@ -25,6 +25,7 @@ function makeTool(over: Partial<AnyPublicTool> = {}): AnyPublicTool {
 const body = (v: unknown) => async () => v;
 const deps = (tool: AnyPublicTool, extra: Record<string, unknown> = {}) => ({
   getTool: (s: string) => (s === tool.slug ? tool : undefined),
+  getAccess: async () => ({userId: "u", accountId: "a", email: "u@example.org"}),
   fetch: vi.fn(),
   ...extra,
 });
@@ -89,12 +90,12 @@ describe("handleToolRequest", () => {
   it("reserves spend for a paid tool and answers daily_cap when refused", async () => {
     const run = vi.fn(async () => [text("x")]);
     const t = makeTool({ kind: "ai", estimateCents: 2, run });
-    const reserveSpend = vi.fn(async () => false);
+    const reserveSpend = vi.fn(async () => "daily_cap");
     const r = await handleToolRequest(t.slug, body({ url: "a.com" }), "5.5.5.5", deps(t, { reserveSpend }));
-    expect(reserveSpend).toHaveBeenCalledWith(t.slug, 2);
+    expect(reserveSpend).toHaveBeenCalledWith(t.slug, 2, expect.objectContaining({userId:"u",accountId:"a"}), "5.5.5.5");
     expect(r.status).toBe(429);
     expect(r.body).toMatchObject({ code: "daily_cap" });
-    expect((r.body as { error: string }).error).toMatch(/resting until tomorrow/);
+    expect((r.body as { error: string }).error).toMatch(/midnight UTC/);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -133,5 +134,32 @@ describe("handleToolRequest", () => {
     expect(r.status).toBe(502);
     expect(r.body).toMatchObject({ code: "upstream" });
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("paid tool authorization", () => {
+  it.each(["ai", "data"] as const)("checks %s even on a warm cache", async (kind) => {
+    const run = vi.fn(async () => [text("result")]);
+    const t = makeTool({ kind, run, estimateCents: 2 });
+    const reserveSpend = vi.fn(async () => "allowed");
+    const go = (access: unknown) => handleToolRequest(t.slug, body({url: "abc.com"}), "8.8.8.8",
+      deps(t, {reserveSpend, getAccess: access ? async () => access : undefined}));
+    const alice = {userId: "alice", accountId: "account"};
+    expect((await go(alice)).status).toBe(200);
+    expect((await go(alice)).body).toMatchObject({ cached:true });
+    expect((await go(null)).status).toBe(401);
+    expect((await go("email_unverified")).status).toBe(403);
+    expect(reserveSpend).toHaveBeenCalledTimes(1);
+    expect((await go({ ...alice, userId:"bob" })).body).toMatchObject({cached:false});
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+  it.each(["account_cap", "network_cap", "unavailable"])("does no work on %s", async (code) => {
+    const run = vi.fn(async () => [text("result")]);
+    const t = makeTool({kind:"data", run, estimateCents:2});
+    const result = await handleToolRequest(t.slug, body({url:"abc.com"}), "9.9.9.9",
+      deps(t, {reserveSpend: async () => code}));
+    expect(result.body).toMatchObject({code});
+    expect(result.status).toBe(code==="unavailable" ? 503 : 429);
+    expect(run).not.toHaveBeenCalled();
   });
 });
