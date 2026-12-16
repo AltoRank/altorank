@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Icons } from "@/components/ui/icons";
@@ -58,6 +60,7 @@ export function RewritePanel({
   onReviewingChange?: (reviewing: boolean) => void;
   className?: string;
 }) {
+  const askTrial = usePreviewTrial();
   const [prompt, setPrompt] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [plan, setPlan] = useState<string | null>(null);
@@ -91,6 +94,7 @@ export function RewritePanel({
 
   const send = useCallback(
     async (instruction: string) => {
+      if (askTrial) return askTrial("rewrite");
       const text = instruction.trim();
       if (!text) return;
       const html = getHtml();
@@ -176,7 +180,7 @@ export function RewritePanel({
         setPhase("idle");
       }
     },
-    [articleId, getHtml],
+    [askTrial, articleId, getHtml],
   );
 
   const decide = useCallback((id: string, d: HunkDecision) => {

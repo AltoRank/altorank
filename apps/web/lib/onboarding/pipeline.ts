@@ -42,6 +42,7 @@ import { analyseDomain, isTransientCrawlFailure } from "@/lib/audit/domain-analy
 import { refusalKind, refusalLine, refusing } from "@/lib/audit/host-circuit";
 import type { BusinessProfile } from "@/lib/onboarding/business-profile";
 import { generateArticle } from "@/lib/content/generate";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { draftHoldReason, planHold } from "@/lib/billing/trial-hold";
 import { getQuota, quotaExceededMessage } from "@/lib/billing/quota";
 import { seedKeywordsFromSearchConsole } from "@/lib/gsc/seed";
@@ -164,7 +165,9 @@ export async function runOnboarding(
   // instead (openFirstLookBudget), never left unbounded.
   const runId = options.runId ?? null;
   const db = spendClient() ?? supabase;
-  const opened = runId ? await openFirstLookBudget(db, { runId, workspaceId: workspace.id }) : null;
+  const preview = freePreviewEnabled() && (await planHold(supabase, workspace.id)) !== "open";
+  if (preview && !runId) throw new Error("Free setup requires a recorded run.");
+  const opened = runId ? await openFirstLookBudget(db, { runId, workspaceId: workspace.id }, preview) : null;
   const clock = options.clock;
   // One read of the site's robots.txt, sitemap and feed for the whole run
   // (lib/seo/site-urls.ts): the voice read, the readiness check, the page

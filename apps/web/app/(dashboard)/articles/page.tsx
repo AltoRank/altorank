@@ -18,6 +18,7 @@ import { getScopedWorkspaceId } from "@/lib/workspace-scope";
 import { canRetryPublish, getLastPublishes } from "@/lib/publishing/log";
 import { getRequestQuota } from "@/lib/queries/quota";
 import { quotaExceededMessage } from "@/lib/billing/quota";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { TrialOffer } from "@/components/billing/trial-offer";
 
 /** ISO date `n` days ago, for the analytics window. */
@@ -172,7 +173,7 @@ export default async function ArticlesPage({ searchParams }: Props) {
   // same offer at the end of the run; this is for the person who closed that
   // tab, or who arrived from the welcome email. Only while eligible, and only
   // once there is a draft to have read.
-  const offerTrial = Boolean(quota?.reason === "no-plan" && quota.trialEligible && allArticles.length > 0);
+  const offerTrial = !freePreviewEnabled() && Boolean(quota?.reason === "no-plan" && quota.trialEligible && allArticles.length > 0);
   const writeBlocked =
     quota && quota.reason === "no-plan" && quota.limit !== null && (quota.remaining ?? 0) <= 0
       ? quotaExceededMessage(quota)

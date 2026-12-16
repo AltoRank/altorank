@@ -53,7 +53,7 @@ export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, 
     </div>
     {/* The first charge is not a renewal: said as the charge it is. */}
     <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}. {CANCEL_LINE}</p>
-    <StartTrialButton plan={plan} interval={interval} returnTo={returnTo} onError={setError} surface={surface} />
+    <StartTrialButton plan={plan} interval={interval} returnTo={returnTo} onError={setError} surface={surface} embed={surface === "preview" ? "inline" : "sheet"} />
     {secondary && <Link className="ml-4 text-accent underline" href={secondary.href}>{secondary.label}</Link>}
     {error && <p role="alert" className="mt-2 text-sm text-err-ink">{error} <Link className="underline" href="/checkout/cancelled">Manage open checkout</Link></p>}
   </div>;
