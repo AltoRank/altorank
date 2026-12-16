@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn, plural } from "@/lib/utils";
@@ -65,40 +65,25 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
   // Null if the provider is ever absent; the button just does not render.
   const onboarding = useOnboarding();
 
-  // Remembered per browser. Wrapped because a private window or blocked site
-  // data throws on access rather than returning null, and a sidebar that
-  // cannot render is a worse outcome than one that forgets.
-  /**
-   * Restored after mount, deliberately.
-   *
-   * A lazy initializer that reads localStorage renders `true` on the client
-   * while the server rendered `false`, and React does not treat that as a
-   * cosmetic difference: it is a hydration mismatch, and the whole tree stops
-   * being interactive. Every button in the app silently did nothing.
-   *
-   * That was a trade made to satisfy react-hooks/set-state-in-effect. It was
-   * the wrong trade - the lint rule is about an avoidable extra render, and the
-   * alternative broke the page - so the effect is back, and it only sets state
-   * when there is a stored preference that differs from the server's.
-   */
-  const [collapsedPref, setCollapsedPref] = useState(false);
-  useEffect(() => {
-    try {
-      if (localStorage.getItem("sidebar_collapsed") === "1") setCollapsedPref(true);
-    } catch {
-      /* private window or blocked site data: stay expanded */
-    }
-  }, []);
+  const [rail, saveRail] = useSidebarPreference("sidebar_collapsed");
+  const collapsedPref = rail === "1";
 
   // Below `md` the sidebar is a slide-over opened from the top bar. A drawer
   // is never a rail: the collapsed preference is a desktop preference and
   // stays put for when the window is wide again.
   const [mobileOpen, setMobileOpen] = useState(false);
   const collapsed = collapsedPref && !mobileOpen;
+  const openButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  function closeDrawer() {
+    setMobileOpen(false);
+    openButton.current?.focus();
+  }
   useEffect(() => {
     if (!mobileOpen) return;
+    closeButton.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileOpen(false);
+      if (e.key === "Escape" && !e.defaultPrevented) closeDrawer();
     };
     // Crossing back to the desktop layout with the drawer open would leave a
     // static sidebar rendered in its drawer state.
@@ -114,40 +99,21 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
     };
   }, [mobileOpen]);
 
-  // Only what a person toggled is remembered: a group they clicked is the
-  // opposite of its default (open, unless `defaultClosed`). Restored after
-  // mount for the same hydration reason as `collapsed`.
-  const [closedGroups, setClosedGroups] = useState<string[]>([]);
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("sidebar_closed_groups");
-      if (raw) setClosedGroups(JSON.parse(raw));
-    } catch {
-      /* stay open */
-    }
-  }, []);
+  const [savedGroups, saveGroups] = useSidebarPreference("sidebar_closed_groups");
+  const toggledGroups = readGroups(savedGroups);
+
+  // Deep links reveal their section. The user can still fold that section
+  // until they navigate again, without changing its saved preference.
+  const [foldedPath, setFoldedPath] = useState<string | null>(null);
+  if (foldedPath !== null && foldedPath !== pathname) setFoldedPath(null);
+
   function toggleGroup(id: string) {
-    setClosedGroups((prev) => {
-      const next = prev.includes(id) ? prev.filter((g) => g !== id) : [...prev, id];
-      try {
-        localStorage.setItem("sidebar_closed_groups", JSON.stringify(next));
-      } catch {
-        /* preference simply will not persist */
-      }
-      return next;
-    });
+    const next = toggledGroups.includes(id) ? toggledGroups.filter((g) => g !== id) : [...toggledGroups, id];
+    saveGroups(JSON.stringify(next));
   }
 
   function toggleCollapsed() {
-    setCollapsedPref((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("sidebar_collapsed", next ? "1" : "0");
-      } catch {
-        /* preference simply will not persist */
-      }
-      return next;
-    });
+    saveRail(collapsedPref ? "0" : "1");
   }
 
   // Groups that have something left to show once `hidden` has been applied.
@@ -168,11 +134,12 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
     <div className="md:hidden h-[var(--topbar-h)] shrink-0 flex items-center gap-2 border-b border-line bg-panel px-3">
       <button
         type="button"
+        ref={openButton}
         onClick={() => setMobileOpen(true)}
         aria-label="Open menu"
         aria-expanded={mobileOpen}
         aria-controls="dashboard-sidebar"
-        className="w-[34px] h-[34px] -ml-1 rounded-[6px] text-ink-2 grid place-items-center hover:bg-panel-2 hover:text-ink"
+        className="w-11 h-11 -ml-1 rounded-[6px] text-ink-2 grid place-items-center hover:bg-panel-2 hover:text-ink"
       >
         <Icons.menu size={18} />
       </button>
@@ -185,7 +152,7 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
       </div>
     </div>
     {mobileOpen && (
-      <div className="md:hidden fixed inset-0 z-[200] bg-black/30" onClick={() => setMobileOpen(false)} />
+      <div className="md:hidden fixed inset-0 z-[200] bg-black/30" onClick={closeDrawer} />
     )}
     <aside
       id="dashboard-sidebar"
@@ -193,7 +160,7 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
         "bg-panel border-r border-line flex flex-col min-h-0 duration-150",
         // Slide-over below md; the static column from md up.
         "fixed inset-y-0 left-0 z-[201] w-[var(--sidebar-w)] transition-transform md:static md:translate-x-0 md:transition-[width]",
-        mobileOpen ? "translate-x-0" : "-translate-x-full",
+        mobileOpen ? "translate-x-0" : "-translate-x-full invisible md:visible",
         collapsed ? "md:w-[56px]" : "md:w-[var(--sidebar-w)]",
       )}
     >
@@ -263,9 +230,10 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
             </Tooltip>
             <button
               type="button"
-              onClick={() => setMobileOpen(false)}
+              ref={closeButton}
+              onClick={closeDrawer}
               aria-label="Close menu"
-              className="ml-auto w-[26px] h-[26px] rounded-[6px] text-ink-3 grid md:hidden place-items-center hover:bg-panel-2 hover:text-ink"
+              className="ml-auto w-11 h-11 rounded-[6px] text-ink-3 grid md:hidden place-items-center hover:bg-panel-2 hover:text-ink"
             >
               <Icons.x size={14} />
             </button>
@@ -273,12 +241,6 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
         )}
       </div>
 
-      {/* The workspace switcher lived here and is gone deliberately. Its
-          selection changed nothing on any page: the one consumer was the
-          Google connect button, which now carries its own workspace picker.
-          A control whose effect is invisible teaches people the app ignores
-          them. */}
-      {/* Navigation */}
       <nav
         className="flex-1 overflow-y-auto px-2 pt-2 pb-3 scroll"
         // Any link in the drawer is a navigation, and the drawer has no reason
@@ -320,7 +282,7 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
                 // the rail, so every page stays one click away and the
                 // parent's icon does not pretend to be a page.
                 if (collapsed) {
-                  // A folded-by-default group would put nine icons on the
+                  // A folded-by-default group would crowd the
                   // rail; its one icon expands the sidebar instead.
                   if (item.defaultClosed) {
                     const RailIcon = iconMap[item.icon];
@@ -331,7 +293,8 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
                         aria-label={item.label}
                         title={item.label}
                         onClick={() => {
-                          if (!closedGroups.includes(item.id)) toggleGroup(item.id);
+                          if (childActive) setFoldedPath(null);
+                          else if (!toggledGroups.includes(item.id)) toggleGroup(item.id);
                           toggleCollapsed();
                         }}
                         className={cn(
@@ -348,20 +311,23 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
                     <NavLeaf key={child.id} item={child} pathname={pathname} collapsed badge={badges?.[child.id] ?? child.badge} />
                   ));
                 }
-                const open = childActive || closedGroups.includes(item.id) === Boolean(item.defaultClosed);
+                const open = childActive ? foldedPath !== pathname : toggledGroups.includes(item.id) === Boolean(item.defaultClosed);
                 const IconFn = iconMap[item.icon];
                 const childBadge = item.children.reduce((n, c) => n + (badges?.[c.id] ?? c.badge ?? 0), 0);
                 return (
                   <div key={item.id}>
                     <button
                       type="button"
-                      onClick={() => toggleGroup(item.id)}
+                      onClick={() => {
+                        if (childActive) setFoldedPath(open ? pathname : null);
+                        else toggleGroup(item.id);
+                      }}
                       aria-expanded={open}
-                      aria-controls={`nav-${item.id}`}
+                      aria-controls={open ? `nav-${item.id}` : undefined}
                       className={cn(
-                        "flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-[7px] text-[13.5px] text-ink-2",
+                        "flex min-h-11 md:min-h-0 w-full items-center gap-2.5 rounded-[6px] px-2.5 py-[7px] text-[13.5px] text-ink-2",
                         "hover:bg-panel-2 hover:text-ink [&:hover_.ic-wrap]:text-ink-2",
-                        childActive && !open && "text-ink font-medium",
+                        childActive && !open && "bg-accent-soft text-accent-ink font-medium",
                       )}
                     >
                       <span className="ic-wrap text-ink-3 shrink-0">{IconFn ? IconFn({ size: 16 }) : null}</span>
@@ -467,6 +433,48 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
   );
 }
 
+function subscribeToSidebar(change: () => void) {
+  window.addEventListener("storage", change);
+  window.addEventListener("sidebar-preference", change);
+  return () => {
+    window.removeEventListener("storage", change);
+    window.removeEventListener("sidebar-preference", change);
+  };
+}
+
+// A null server snapshot keeps the first client render identical to the HTML.
+// Keep controls usable for the current visit even if storage is blocked.
+function useSidebarPreference(key: string) {
+  const [temporary, setTemporary] = useState<string | null>(null);
+  const stored = useSyncExternalStore(subscribeToSidebar, () => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }, () => null);
+
+  function save(value: string) {
+    try {
+      localStorage.setItem(key, value);
+      setTemporary(null);
+      window.dispatchEvent(new Event("sidebar-preference"));
+    } catch {
+      setTemporary(value);
+    }
+  }
+  return [temporary ?? stored, save] as const;
+}
+
+function readGroups(raw: string | null): string[] {
+  try {
+    const groups: unknown = raw && JSON.parse(raw);
+    return Array.isArray(groups) ? groups.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function isActivePath(pathname: string, item: NavItem): boolean {
   if (item.also?.some((prefix) => pathname.startsWith(prefix))) return true;
   if (item.exact) return pathname === item.href;
@@ -518,7 +526,7 @@ function NavLeaf({
       aria-label={collapsed ? item.label : undefined}
       aria-current={isActive ? "page" : undefined}
       className={cn(
-        "flex items-center gap-2.5 rounded-[6px] text-ink-2 w-full relative",
+        "flex min-h-11 md:min-h-0 items-center gap-2.5 rounded-[6px] text-ink-2 w-full relative",
         nested ? "py-[5px] text-[13px]" : "py-[7px] text-[13.5px]",
         collapsed ? "justify-center px-0" : "px-2.5",
         "hover:bg-panel-2 hover:text-ink [&:hover_.ic-wrap]:text-ink-2",
