@@ -66,6 +66,35 @@ export const getArticle = cache(async function getArticle(
   return articleForSession<Article>(data as { id: string });
 });
 
+/** A row the caller can see, whose text the free preview keeps closed for them. */
+export type ClosedInPreview = { title: string | null; owner: boolean };
+
+/**
+ * Why `getArticle` answered null for an article the caller's own client can
+ * see: during the free preview one draft opens, the first one setup wrote,
+ * and only for the account's owner (lib/billing/body-lock.ts). A teammate who
+ * clicked that draft in their own article list was shown a 404, as if the row
+ * were not there. This says which case it is, so the page can say so; it
+ * opens nothing. Null when the row is not theirs to see, or is not closed.
+ */
+export const previewClosedArticle = cache(async function previewClosedArticle(
+  id: string,
+): Promise<ClosedInPreview | null> {
+  if (!freePreviewEnabled()) return null;
+  const supabase = await createClient();
+  // Through the person's client: RLS answers whether the row is theirs to
+  // see. The title is one of the columns a client token may read (097).
+  const { data: seen } = await supabase.from("articles").select("id, workspace_id, title").eq("id", id).maybeSingle();
+  if (!seen) return null;
+  if (!(await sessionBodyLockedForWorkspace(seen.workspace_id as string, seen.id as string))) return null;
+  const { data: { user } } = await supabase.auth.getUser();
+  const { data: site } = await supabase.from("workspaces").select("account_id").eq("id", seen.workspace_id).maybeSingle();
+  if (!user || !site) return null;
+  const { data: member } = await supabase.from("account_members").select("role")
+    .eq("account_id", site.account_id).eq("user_id", user.id).maybeSingle();
+  return { title: (seen.title as string | null) ?? null, owner: member?.role === "owner" };
+});
+
 /**
  * The dashboard's recent-articles strip.
  *

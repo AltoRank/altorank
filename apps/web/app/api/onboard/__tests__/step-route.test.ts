@@ -38,6 +38,11 @@ vi.mock("@/lib/onboarding/gate-visits", () => ({ recordGateVisit: (...a: unknown
 const impersonation = vi.hoisted(() => ({ value: null as null | { targetEmail: string } }));
 vi.mock("@/lib/auth/impersonation", () => ({ getImpersonation: async () => impersonation.value }));
 
+const preview = vi.hoisted(() => ({ on: false, gate: "gated" as "gated" | "open" }));
+vi.mock("@/lib/billing/free-preview", () => ({ freePreviewEnabled: () => preview.on }));
+const trialGate = vi.hoisted(() => vi.fn(async () => "gated" as string));
+vi.mock("@/lib/billing/body-lock", () => ({ sessionTrialGate: (...a: unknown[]) => trialGate(...(a as [])) }));
+
 import { POST } from "../step/route";
 
 const A = "11111111-2222-4333-8444-555555555555";
@@ -56,6 +61,10 @@ beforeEach(() => {
   record.mockClear();
   owned.mockClear();
   visit.mockClear();
+  preview.on = false;
+  trialGate.mockReset();
+  trialGate.mockImplementation(async () => preview.gate);
+  preview.gate = "gated";
 });
 
 describe("POST /api/onboard/step", () => {
@@ -108,6 +117,26 @@ describe("POST /api/onboard/step", () => {
     impersonation.value = { targetEmail: "owner@acme-agency.example" };
     await post({ step: "gate_shown" });
     expect(visit).not.toHaveBeenCalled();
+  });
+
+  it("records the visit when a workspace opens in the free preview, which has no gate to show", async () => {
+    preview.on = true;
+    expect((await post({ step: "preview_opened", workspaceId: "ws1" })).status).toBe(204);
+    expect(visit).toHaveBeenCalledWith({ service: true }, { workspaceId: "ws1", accountId: "acc1" });
+    expect(trialGate).toHaveBeenCalledWith("acc1", null);
+    expect(record).toHaveBeenCalledWith({ service: true }, expect.objectContaining({ step: "preview_opened" }));
+  });
+
+  it("takes no visit from that step with the preview off, on an account past the gate, or when the gate cannot be read", async () => {
+    expect((await post({ step: "preview_opened" })).status).toBe(204);
+    expect(trialGate).not.toHaveBeenCalled();
+    preview.on = true;
+    preview.gate = "open";
+    expect((await post({ step: "preview_opened" })).status).toBe(204);
+    trialGate.mockImplementationOnce(async () => { throw new Error("quota: could not read"); });
+    expect((await post({ step: "preview_opened" })).status).toBe(204);
+    expect(visit).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledTimes(3);
   });
 
   it("carries a timed step's milliseconds and nothing the browser makes up", async () => {

@@ -1,6 +1,6 @@
 import { test, expect } from "./fixtures/test";
 import { createServer } from "node:http";
-import { admin } from "./fixtures/account";
+import { admin, signIn, uniqueTag } from "./fixtures/account";
 
 test.skip(process.env.FREE_PREVIEW_ENABLED !== "1", "Run with FREE_PREVIEW_ENABLED=1 against the local stub pipeline.");
 
@@ -99,4 +99,43 @@ test("the owner can explore and edit only their first setup draft without checko
   await page.goto(`/content/${other.id}`);
   await expect(page.getByRole("tab", { name: "Editor", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Export", exact: true })).toHaveCount(0);
+});
+
+test("a teammate is told whose draft it is, and opening the workspace records the visit the follow-up emails count from", async ({ page, signedIn }) => {
+  test.setTimeout(120_000);
+  const gate = { name: "dev_simulation", value: encodeURIComponent(JSON.stringify({ gate: true })), domain: "localhost", path: "/" };
+  await page.context().addCookies([gate]);
+  await page.goto("/onboarding");
+  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  const edit = page.getByRole("link", { name: "Edit my first draft" });
+  await expect(edit).toBeVisible({ timeout: 60_000 });
+  // The preview shows no gate, so nothing has been recorded yet.
+  const visits = async () => (await admin().from("gate_visits").select("day").eq("workspace_id", signedIn.workspaces[0].id)).data?.length ?? 0;
+  expect(await visits()).toBe(0);
+  await edit.click();
+  await expect(page).toHaveURL(/\/content\/[a-f0-9-]+$/);
+  await expect(page.getByText("Free preview", { exact: true })).toBeVisible();
+  const draft = new URL(page.url()).pathname;
+  await expect.poll(visits).toBe(1);
+
+  const db = admin();
+  const email = `e2e+mate${uniqueTag()}@altorank.test`;
+  const { data: made, error } = await db.auth.admin.createUser({ email, email_confirm: true });
+  if (error || !made.user) throw new Error(`teammate: ${error?.message}`);
+  try {
+    const { error: joined } = await db.from("account_members").insert({ account_id: signedIn.accountId, user_id: made.user.id, role: "editor" });
+    if (joined) throw new Error(joined.message);
+    await page.context().clearCookies();
+    await page.context().addCookies([gate]);
+    await signIn(page, email, draft);
+    await expect(page.getByRole("heading", { name: "Only the account owner can open this draft" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("This page could not be found.")).toHaveCount(0);
+    // Told, not let in: no text, and no trial button a teammate cannot use.
+    await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /View \d+-day trial/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Back to articles" }).last()).toBeVisible();
+  } finally {
+    await db.from("account_members").delete().eq("user_id", made.user.id);
+    await db.auth.admin.deleteUser(made.user.id).catch(() => {});
+  }
 });
