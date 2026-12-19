@@ -275,7 +275,7 @@ export function GateTop({
         </p>
         <div className="flex flex-wrap items-center gap-4 text-sm font-medium">
           {canBuy && saved && afterCheckout !== "/dashboard" && (
-            <Link href={afterCheckout} className="rounded-lg bg-ink px-4 py-2 text-bg">Edit my first draft</Link>
+            <Link href={afterCheckout} className="inline-flex items-center rounded-[7px] border border-accent bg-accent px-4 py-2.5 text-sm font-medium text-white transition-[background,border-color] duration-150 hover:border-accent-2 hover:bg-accent-2">Edit my first draft</Link>
           )}
           <Link href="/content" className="text-accent-ink underline underline-offset-2">View my calendar</Link>
         </div>

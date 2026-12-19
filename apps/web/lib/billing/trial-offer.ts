@@ -110,6 +110,15 @@ export function yearlySaving(plan: SelfServePlan = "starter"): number {
   return euros(PLAN_PRICES[plan]) * 12 - euros(PLAN_YEARLY_PRICES[plan]);
 }
 
+/**
+ * A year on yearly, per month, in whole euros: €58 for Managed, €166 for
+ * Agency. The pricing page quotes yearly this way ("€58/mo billed yearly"),
+ * so the offer inside the app says the same number.
+ */
+export function yearlyPerMonth(plan: SelfServePlan = "starter"): string {
+  return `€${Math.round(euros(PLAN_YEARLY_PRICES[plan]) / 12).toLocaleString("en")}`;
+}
+
 /** "€69/month" or "€690/year" (Managed), "€199/month" or "€1,990/year" (Agency). */
 export function priceLabel(interval: BillingInterval, plan: SelfServePlan = "starter"): string {
   return interval === "month" ? `${PLAN_PRICES[plan]}/month` : `${PLAN_YEARLY_PRICES[plan]}/year`;

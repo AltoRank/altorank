@@ -358,10 +358,10 @@ export default async function SignUpPage(props: {
     <div className="space-y-6">
       <div className="text-center">
         <h1 className="text-2xl font-semibold tracking-tight">
-          {!billingEnabled || freePreviewEnabled() ? "Get your first article" : fullRead ? "Read your first article before you start a trial" : "Preview your first outline before you start a trial"}
+          {billingEnabled && freePreviewEnabled() ? "Get your first draft" : !billingEnabled ? "Get your first article" : fullRead ? "Read your first article before you start a trial" : "Preview your first outline before you start a trial"}
         </h1>
         <p className="mt-2 text-sm text-ink-2">
-          {prefilled ? "We’ll read " + prefilled : "Paste your website. We’ll read it"}, find topics for your audience and draft your first article.
+          {prefilled ? "We’ll read " + prefilled : "Paste your website. We’ll read it"}, find topics for your audience and {billingEnabled && freePreviewEnabled() ? "write your first draft" : "draft your first article"}.
           {billingEnabled && (
             <span className="mt-2 block">
               {freePreviewEnabled()

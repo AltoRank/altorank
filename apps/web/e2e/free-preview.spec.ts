@@ -10,7 +10,7 @@ test("the owner can explore and edit only their first setup draft without checko
     { name: "dev_simulation", value: encodeURIComponent(JSON.stringify({ gate: true })), domain: "localhost", path: "/" },
   ]);
   await page.goto("/onboarding");
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
   const edit = page.getByRole("link", { name: "Edit my first draft" });
   await expect(edit).toBeVisible({ timeout: 60_000 });
   await edit.click();
@@ -106,7 +106,7 @@ test("a teammate is told whose draft it is, and opening the workspace records th
   const gate = { name: "dev_simulation", value: encodeURIComponent(JSON.stringify({ gate: true })), domain: "localhost", path: "/" };
   await page.context().addCookies([gate]);
   await page.goto("/onboarding");
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
   const edit = page.getByRole("link", { name: "Edit my first draft" });
   await expect(edit).toBeVisible({ timeout: 60_000 });
   // The preview shows no gate, so nothing has been recorded yet.
