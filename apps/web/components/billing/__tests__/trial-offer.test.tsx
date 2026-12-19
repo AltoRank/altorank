@@ -44,6 +44,23 @@ describe("TrialOffer", () => {
     expect(html).toContain("then Agency at €199 per month");
     expect(html).toContain("€1,990 per year");
   });
+
+  it("says what the plan includes, above the price it is the price of", () => {
+    const html = text(renderToStaticMarkup(<TrialOffer />));
+    expect(html).toContain("Up to 100 articles a month");
+    expect(html.indexOf("Up to 100 articles a month")).toBeLessThan(html.indexOf("then Managed at €69 per month"));
+    expect(text(renderToStaticMarkup(<TrialOffer initialPlan="growth" />))).toContain("Up to 400 articles a month");
+  });
+
+  it("quotes yearly per month, the way the pricing page does", () => {
+    expect(text(renderToStaticMarkup(<TrialOffer />))).toContain("€58 per month, billed €690 per year");
+    expect(text(renderToStaticMarkup(<TrialOffer initialPlan="growth" />))).toContain("€166 per month, billed €1,990 per year");
+  });
+
+  it("names VAT only when checkout adds it", () => {
+    expect(text(renderToStaticMarkup(<TrialOffer />))).not.toContain("VAT");
+    expect(text(renderToStaticMarkup(<TrialOffer taxAdded />))).toContain("€69 per month (plus VAT where it applies).");
+  });
 });
 
 // Stripe keeps one Embedded Checkout per page: below lg the box's inline form

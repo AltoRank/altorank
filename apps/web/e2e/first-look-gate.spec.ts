@@ -33,7 +33,7 @@ async function shot(page: Page, name: string) {
 async function startSetup(page: Page) {
   await page.goto("/onboarding");
   await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
 }
 
 test("one clock to the gate, a price box that sells, a bar on the same plan, and a soft exit", async ({ page, signedIn }) => {

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getArticle } from "@/lib/queries/articles";
+import { getArticle, previewClosedArticle } from "@/lib/queries/articles";
 import { getWorkspace } from "@/lib/queries/workspaces";
 import { getIntegrations } from "@/lib/queries/integrations";
 import { getPublishingCadence } from "@/lib/queries/schedule";
@@ -16,6 +16,7 @@ import { getArticleValue } from "@/lib/queries/value";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { sessionTrialGate } from "@/lib/billing/body-lock";
 import type { PreviewDelivery } from "@/components/dashboard/editor/preview-publish";
+import { PreviewDraftClosed } from "@/components/dashboard/editor/preview-draft-closed";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { liveLabel } from "@/lib/found-on-site/state";
 import { notFound } from "next/navigation";
@@ -33,7 +34,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ArticleEditorPage({ params }: Props) {
   const { id } = await params;
   const article = await getArticle(id);
-  if (!article) return notFound();
+  if (!article) {
+    // In the free preview a row the person can see may still be closed to
+    // them. Say so: a 404 reads as "this article is gone".
+    const closed = await previewClosedArticle(id);
+    if (!closed) return notFound();
+    return (
+      <>
+        <PageHead title={closed.title ?? "Article"} backHref="/articles" backLabel="Back to articles" />
+        <PreviewDraftClosed owner={closed.owner} />
+      </>
+    );
+  }
 
   const workspace = await getWorkspace(article.workspace_id);
   if (!workspace) return notFound();

@@ -6,6 +6,8 @@ import { recordGateVisit } from "@/lib/onboarding/gate-visits";
 import { isClientStep } from "@/lib/onboarding/step-names";
 import { ARTICLE_STEPS, CHECKOUT_STEPS, stepProps, uuidOrUndefined } from "@/lib/onboarding/step-props";
 import { getImpersonation } from "@/lib/auth/impersonation";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { sessionTrialGate } from "@/lib/billing/body-lock";
 
 // ---------------------------------------------------------------------------
 // POST /api/onboard/step — the browser says which onboarding step it reached
@@ -20,7 +22,8 @@ import { getImpersonation } from "@/lib/auth/impersonation";
 // Written with the service role, once per step per workspace
 // (lib/onboarding/step-events.ts), with only the props on the step's lists
 // (lib/onboarding/step-props.ts). `gate_shown` also records the day's visit
-// (lib/onboarding/gate-visits.ts), sent on every load of the gate.
+// (lib/onboarding/gate-visits.ts), sent on every load of the gate; in the
+// free preview, which has no gate, `preview_opened` records it instead.
 // Answers 204 whatever happens to the write: the caller does not wait for it
 // and has nothing to do with an error.
 
@@ -85,6 +88,17 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
     const status = (run as { status?: string } | null)?.status;
     if (!status || status === "running") return new NextResponse(null, { status: 204 });
+  }
+
+  // The free preview shows no gate: the offer lives in the workspace, behind
+  // the preview bar. So nobody in it ever said `gate_shown`, no visit was
+  // recorded, and the two emails that follow a visit (lib/email/gate-followups.ts)
+  // were never sent to a preview signup. Opening the workspace in preview is
+  // that visit. Asked of the server, not taken from the browser: only while
+  // the preview is on and this account is still before its trial.
+  if (body.step === "preview_opened" && freePreviewEnabled()
+    && (await sessionTrialGate(workspace.account_id as string, user.email ?? null).catch(() => null)) === "gated") {
+    await recordGateVisit(createServiceClient(), { workspaceId: workspace.id as string, accountId: workspace.account_id as string });
   }
 
   // A checkout step keys on its Stripe session, so only the account's own

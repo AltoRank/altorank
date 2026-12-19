@@ -62,7 +62,7 @@ test("a new account is walked from /dashboard to five qualified topics and one d
   // One button. It saves everything on the screen, marks the wizard done and
   // starts the run; there is no Back and no Skip, because there is nowhere to
   // go back to and nothing left worth skipping.
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
 
   // --- The run ---------------------------------------------------------------
   await expect(page.getByRole("heading", { name: "Creating your content plan" })).toBeVisible();
