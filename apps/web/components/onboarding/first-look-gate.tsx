@@ -41,7 +41,7 @@ import { StartTrialButton } from "@/components/billing/start-trial-button";
 import type { FirstArticleCard } from "@/lib/onboarding/first-article";
 import type { OnboardingPlanned } from "@/lib/onboarding/events";
 import { asksWithOffer, type SetupEnding } from "@/lib/onboarding/setup-retry";
-import type { BillingInterval, SelfServePlan } from "@/lib/stripe";
+import { useTrialSelection } from "./use-trial-selection";
 import { priceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { firstArticleReturn } from "@/lib/billing/checkout-return";
 import { FirstArticleCardView, type PendingFirstArticle } from "./first-article-card";
@@ -188,12 +188,8 @@ export function GateTop({
   const brief = keyword ? planned.find((p) => sameTerm(p.term, keyword))?.brief ?? null : null;
   useRefreshWhileRefused(live.refused && hasArticle && !saved, router);
 
-  // The interval is the gate's: the price box and the sticky bar open the
-  // same checkout. The bar's button used to start a monthly one whatever the
-  // box said (UX audit 2026-10-12, #9).
-  const [interval, setInterval] = useState<BillingInterval>("month");
-  // So is the plan: Managed unless the owner switches to Agency in the box.
-  const [plan, setPlan] = useState<SelfServePlan>("starter");
+  // Share the same plan and interval across the price box, FAQ and sticky bar.
+  const { plan, setPlan, interval, setInterval } = useTrialSelection(workspaceId);
 
   // The slim bar keeps the trial a click away whenever the offer is off
   // screen - the whole time the article is being written, since the offer
