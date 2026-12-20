@@ -10,6 +10,9 @@
 //           earned it and not only to the one it was clicked on
 //   ref     the external site that sent them, hostname only
 //   utm_*   campaign params that were on the page's URL
+//   tool    the free tools the visitor ran in that visit, by slug, comma
+//           separated ("backlink-checker,keyword-research"). A landing path
+//           says they saw the tool's page; this says they used it.
 //
 // A visitor who reaches the app with none of that (an AI answer's link, a
 // bookmark, a share page) still sends a Referer header: /signup and /signin
@@ -31,19 +34,21 @@ export const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term",
 export type UtmKey = (typeof UTM_KEYS)[number];
 
 /** Every param this module reads and writes, in the order it writes them. */
-export const SIGNUP_SOURCE_KEYS = ["src", "lp", "ref", ...UTM_KEYS] as const;
+export const SIGNUP_SOURCE_KEYS = ["src", "lp", "ref", "tool", ...UTM_KEYS] as const;
 type SourceKey = (typeof SIGNUP_SOURCE_KEYS)[number];
 
 export interface SignupSource {
   src?: string;
   lp?: string;
   ref?: string;
+  tool?: string;
   utm?: Partial<Record<UtmKey, string>>;
 }
 
 export const MAX_SRC = 200;
 export const MAX_REF = 120;
 export const MAX_UTM = 100;
+export const MAX_TOOL = 200;
 
 // A URL path as the marketing site builds them: a leading slash, then
 // unreserved characters, slashes and percent-escapes.
@@ -55,6 +60,8 @@ const REF_SHAPE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-
 // "newsletter-2026-10"), so letters and digits in any script are allowed, with
 // a few separators. Nothing that means something in HTML, a URL or a shell.
 const UTM_SHAPE = /^[\p{L}\p{N} _.\-+~:/@|]+$/u;
+// Tool slugs as the marketing site names them, comma separated, no spaces.
+const TOOL_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:,[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
 
 function first(value: unknown): string | null {
   const v = Array.isArray(value) ? value[0] : value;
@@ -71,6 +78,12 @@ function cleanSrc(value: string | null): string | undefined {
 function cleanRef(value: string | null): string | undefined {
   const v = value?.trim().toLowerCase().replace(/\.$/, "");
   if (!v || v.length > MAX_REF || !REF_SHAPE.test(v)) return undefined;
+  return v;
+}
+
+function cleanTool(value: string | null): string | undefined {
+  const v = value?.trim().toLowerCase();
+  if (!v || v.length > MAX_TOOL || !TOOL_SHAPE.test(v)) return undefined;
   return v;
 }
 
@@ -97,6 +110,8 @@ export function parseSignupSource(input: FormData | Record<string, unknown> | nu
   if (lp) out.lp = lp;
   const ref = cleanRef(get("ref"));
   if (ref) out.ref = ref;
+  const tool = cleanTool(get("tool"));
+  if (tool) out.tool = tool;
   const utm: Partial<Record<UtmKey, string>> = {};
   for (const key of UTM_KEYS) {
     const value = cleanUtm(get(key));
@@ -156,6 +171,7 @@ export function signupSourceFields(source: SignupSource): [SourceKey, string][] 
   if (source.src) fields.push(["src", source.src]);
   if (source.lp) fields.push(["lp", source.lp]);
   if (source.ref) fields.push(["ref", source.ref]);
+  if (source.tool) fields.push(["tool", source.tool]);
   for (const key of UTM_KEYS) {
     const value = source.utm?.[key];
     if (value) fields.push([key, value]);
@@ -184,7 +200,7 @@ export function signupSourceHref(path: string, source: SignupSource): string {
 }
 
 /**
- * The shape recorded in an event's context: `{ src, lp, ref, utm }`, with `utm`
+ * The shape recorded in an event's context: `{ src, lp, ref, tool, utm }`, with `utm`
  * keyed by the part after `utm_` so the row reads `utm.source`, `utm.campaign`.
  * Keys with no value are left out rather than written as null.
  */
@@ -192,12 +208,14 @@ export function signupSourceContext(source: SignupSource): {
   src?: string;
   lp?: string;
   ref?: string;
+  tool?: string;
   utm?: Record<string, string>;
 } {
-  const out: { src?: string; lp?: string; ref?: string; utm?: Record<string, string> } = {};
+  const out: { src?: string; lp?: string; ref?: string; tool?: string; utm?: Record<string, string> } = {};
   if (source.src) out.src = source.src;
   if (source.lp) out.lp = source.lp;
   if (source.ref) out.ref = source.ref;
+  if (source.tool) out.tool = source.tool;
   if (source.utm) {
     const utm: Record<string, string> = {};
     for (const key of UTM_KEYS) {
@@ -211,13 +229,15 @@ export function signupSourceContext(source: SignupSource): {
 
 /**
  * One readable line for an event message:
- * "from /pricing/ (landed on /blog/x/) via news.ycombinator.com, utm_source newsletter".
+ * "from /pricing/ (landed on /blog/x/) via news.ycombinator.com, utm_source newsletter",
+ * with "after running backlink-checker" when the visitor used a free tool.
  */
 export function describeSignupSource(source: SignupSource): string {
   const parts: string[] = [];
   if (source.src) parts.push(`from ${source.src}`);
   if (source.lp && source.lp !== source.src) parts.push(`(landed on ${source.lp})`);
   if (source.ref) parts.push(`via ${source.ref}`);
+  if (source.tool) parts.push(`after running ${source.tool.split(",").join(", ")}`);
   const head = parts.join(" ");
   const utm = UTM_KEYS.filter((k) => source.utm?.[k]).map((k) => `${k} ${source.utm![k]}`);
   const all = [head, ...utm].filter(Boolean).join(", ");
