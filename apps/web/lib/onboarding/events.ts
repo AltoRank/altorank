@@ -463,6 +463,13 @@ export function isRunDraft(article: { status: string }): boolean {
   return article.status !== "error" && article.status !== "archived";
 }
 
+const READABLE_STATUSES = new Set(["review", "approved", "scheduled", "live"]);
+
+/** Shared by the setup banner and the job that decides whether to send a failure email. */
+export function readableRunArticle(article: { status: string | null; word_count: number | null }): boolean {
+  return READABLE_STATUSES.has(article.status ?? "") && (article.word_count ?? 0) > 0;
+}
+
 function toOnboardingArticle(article: OnboardingRunArticle): OnboardingArticle {
   // Still being written: an outlined first draft (or any draft mid-write)
   // has no fact check to report, and "review" would claim one.
@@ -726,6 +733,9 @@ export function failedRunNotice(snapshot: OnboardingRunSnapshot | null): FailedR
   const run = snapshot?.run;
   if (!run) return null;
   if (run.status === "running" && !snapshot.stale) return null;
+  // A later drafting job can finish without setting the original run’s
+  // article_id. The site-scoped list only contains drafts since this run.
+  if (snapshot.drafts?.some(readableRunArticle)) return null;
   const state = stateFromRun(run, snapshot.article, { stale: snapshot.stale });
   const outcome = onboardingOutcome(state);
   if (outcome.tone === "error") return { runId: run.id, tone: "error", line: outcome.line };

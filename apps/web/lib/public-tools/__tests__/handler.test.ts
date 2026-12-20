@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { z } from "zod";
-import { handleToolRequest } from "../handler";
+import { handleToolRequest, publicToolJob } from "../handler";
+import { currentSpendScope } from "@/lib/billing/spend-scope";
 import { defineTool } from "../types";
 import { text } from "../blocks";
 import { ToolError } from "../errors";
@@ -33,6 +34,22 @@ const deps = (tool: AnyPublicTool, extra: Record<string, unknown> = {}) => ({
 beforeEach(() => clearCache());
 
 describe("handleToolRequest", () => {
+  it("files the run's provider spend under the tool's own job", async () => {
+    let job: string | null | undefined;
+    const t = makeTool({
+      run: async () => {
+        await Promise.resolve();
+        job = currentSpendScope()?.job;
+        return [text("ok")];
+      },
+    });
+    const r = await handleToolRequest(t.slug, body({ url: "scope.com" }), "9.9.9.9", deps(t));
+    expect(r.status).toBe(200);
+    expect(job).toBe(`public-tool.${t.slug}`);
+    expect(publicToolJob("backlink-checker")).toBe("public-tool.backlink-checker");
+    expect(currentSpendScope()).toBeUndefined();
+  });
+
   it("404s an unknown slug", async () => {
     const t = makeTool();
     const r = await handleToolRequest("nope", body({}), "1.1.1.1", deps(t));

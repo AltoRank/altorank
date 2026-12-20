@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "./start-trial-button";
 import { PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
-import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, reassuranceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
+import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, reassuranceLine, yearlyPerMonth, type TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { observeSeenOnce } from "@/lib/onboarding/seen-once";
 import type { TrialSurface } from "@/lib/onboarding/step-props";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
@@ -28,7 +28,7 @@ export const MEMBER_CANNOT_BUY =
  * intervals and the button. The gate has its own, fuller box below
  * (`TrialPriceBox`).
  */
-export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, compact = false, initialPlan = "starter", surface }: { canBuy?: boolean; returnTo?: string; secondary?: { href: string; label: string }; compact?: boolean; initialPlan?: SelfServePlan; surface?: TrialSurface }) {
+export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, compact = false, initialPlan = "starter", surface, taxAdded = false }: { canBuy?: boolean; returnTo?: string; secondary?: { href: string; label: string }; compact?: boolean; initialPlan?: SelfServePlan; surface?: TrialSurface; /** VAT is switched on for checkout (STRIPE_TAX_ENABLED). Checkout still decides per price (lib/billing/tax-guard.ts), so the box says "may". */ taxAdded?: boolean }) {
   const [plan, setPlan] = useState<SelfServePlan>(initialPlan);
   const [interval, setInterval] = useState<BillingInterval>("month");
   const [error, setError] = useState<string | null>(null);
@@ -46,13 +46,23 @@ export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, 
         </button>)}
     </div>
     <div className="mb-3 grid grid-cols-2 gap-2">
-      {([{id:"month",label:"Monthly",price:monthly,unit:"month"},{id:"year",label:"Yearly",price:yearly,unit:"year"}] as const).map((option) =>
+      {([{id:"month",label:"Monthly",price:`${monthly} per month`},{id:"year",label:"Yearly · 2 months free",price:`${yearlyPerMonth(plan)} per month, billed ${yearly} per year`}] as const).map((option) =>
         <button key={option.id} type="button" aria-pressed={interval === option.id} onClick={() => { setInterval(option.id); setError(null); }} className={`rounded-lg border p-3 text-left ${interval === option.id ? "border-accent bg-accent/10" : "border-line"}`}>
-          {option.label} · <span className="whitespace-nowrap">{option.price} per {option.unit}</span>
+          {option.label}
+          <span className="mt-0.5 block text-[12.5px] text-ink-2">{option.price}</span>
         </button>)}
     </div>
+    {/* What the price buys, in the pricing page's words: the box used to ask
+        for a card with a price and no line about what it is for. */}
+    <ul className="m-0 mb-3 flex list-none flex-col gap-1 p-0" aria-label="What the plan includes">
+      {planDetails(plan).map((line) =>
+        <li key={line} className="flex items-start gap-2 text-[13px] leading-[1.5] text-ink-2">
+          <span className="mt-[3px] shrink-0 text-ok-ink" aria-hidden><Icons.check size={11} /></span>
+          {line}
+        </li>)}
+    </ul>
     {/* The first charge is not a renewal: said as the charge it is. */}
-    <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}. {CANCEL_LINE}</p>
+    <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}{taxAdded ? " (VAT may be added at checkout)" : ""}. {CANCEL_LINE}</p>
     <StartTrialButton plan={plan} interval={interval} returnTo={returnTo} onError={setError} surface={surface} embed={surface === "preview" ? "inline" : "sheet"} />
     {secondary && <Link className="ml-4 text-accent underline" href={secondary.href}>{secondary.label}</Link>}
     {error && <p role="alert" className="mt-2 text-sm text-err-ink">{error} <Link className="underline" href="/checkout/cancelled">Manage open checkout</Link></p>}

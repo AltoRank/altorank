@@ -22,8 +22,10 @@ const PreviewTrial = createContext<((action: Action) => void) | null>(null);
 export const usePreviewTrial = () => useContext(PreviewTrial);
 
 /** The dashboard stays mounted behind checkout. The client never grants access. */
-export function PreviewTrialProvider({ children, enabled, canBuy, site }: {
+export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded = false }: {
   children: React.ReactNode; enabled: boolean; canBuy: boolean; site?: string;
+  /** VAT is switched on for checkout (STRIPE_TAX_ENABLED), read on the server. */
+  taxAdded?: boolean;
 }) {
   const [prompt, setPrompt] = useState<{ action: Action; returnTo: string } | null>(null);
   useEffect(() => {
@@ -55,8 +57,10 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site }: {
       )}
       {children}
       {enabled && prompt && (
-        <Dialog open onOpenChange={(open) => { if (!open) setPrompt(null); }} title={prompts[prompt.action][0]} description={prompts[prompt.action][1]}>
-          {canBuy ? <TrialOffer returnTo={prompt.returnTo} compact surface="preview" /> :
+        <Dialog open onOpenChange={(open) => { if (!open) setPrompt(null); }} title={prompts[prompt.action][0]} description={prompts[prompt.action][1]}
+          // The card form opens inside this box: taller than a short window, its title left the screen.
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          {canBuy ? <TrialOffer returnTo={prompt.returnTo} compact surface="preview" taxAdded={taxAdded} /> :
             <p className="text-sm">Ask the account owner to start the trial.</p>}
           <button type="button" className="mt-4 text-sm text-ink-2 underline underline-offset-2" onClick={() => setPrompt(null)}>
             Keep exploring for free

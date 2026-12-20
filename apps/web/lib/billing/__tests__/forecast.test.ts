@@ -68,6 +68,11 @@ describe("jobForSpend", () => {
     expect(jobForSpend({ provider: "dataforseo", operation: "/dataforseo_labs/google/ranked_keywords/live", job: "cron.analyze" })).toBe("analyze");
   });
 
+  it("keeps a public tool's calls out of every scheduled job", () => {
+    expect(jobForSpend({ provider: "dataforseo", operation: "/backlinks/backlinks/live", job: "public-tool.backlink-checker" })).toBeNull();
+    expect(jobForSpend({ provider: "dataforseo", operation: "/serp/google/organic/live/advanced", job: "public-tool.google-rank-checker" })).toBeNull();
+  });
+
   it("files setup's spend under the first look, never under the writer", () => {
     expect(jobForSpend({ provider: "anthropic", operation: "onboarding/business-profile", job: "onboarding" })).toBe("analyze");
     expect(jobForSpend({ provider: "dataforseo", operation: "/serp/google/organic/live/advanced", job: "onboarding" })).toBe("analyze");

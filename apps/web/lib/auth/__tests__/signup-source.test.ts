@@ -78,6 +78,14 @@ describe("parseSignupSource", () => {
     }
   });
 
+  it("reads `tool`, the free tools run in the visit, as lowercase comma-separated slugs", () => {
+    expect(parseSignupSource({ tool: "backlink-checker" })).toEqual({ tool: "backlink-checker" });
+    expect(parseSignupSource({ tool: "Backlink-Checker,keyword-research" })).toEqual({ tool: "backlink-checker,keyword-research" });
+    for (const bad of ["backlink checker", "a,,b", ",a", "a-", "<b>", "a".repeat(201)]) {
+      expect(parseSignupSource({ tool: bad, src: "/" })).toEqual({ src: "/" });
+    }
+  });
+
   it("does not read `from`, which is the tools signup's mode and not attribution", () => {
     expect(parseSignupSource({ from: "tools", return_to: "https://altorank.co/tools/x/" })).toEqual({});
   });
@@ -125,13 +133,14 @@ describe("parseSignupSource", () => {
 });
 
 describe("carrying the source through the form and redirects", () => {
-  const source = parseSignupSource({ src: "/check/", lp: "/tools/x/", ref: "t.co", utm_source: "x", utm_campaign: "spring sale" });
+  const source = parseSignupSource({ src: "/check/", lp: "/tools/x/", ref: "t.co", tool: "x", utm_source: "x", utm_campaign: "spring sale" });
 
   it("lists one field per value, in a stable order", () => {
     expect(signupSourceFields(source)).toEqual([
       ["src", "/check/"],
       ["lp", "/tools/x/"],
       ["ref", "t.co"],
+      ["tool", "x"],
       ["utm_source", "x"],
       ["utm_campaign", "spring sale"],
     ]);
@@ -198,10 +207,10 @@ describe("the Referer header as the fallback `ref`", () => {
 });
 
 describe("recording the source", () => {
-  it("records { src, lp, ref, utm } with utm keyed by its short name", () => {
+  it("records { src, lp, ref, tool, utm } with utm keyed by its short name", () => {
     expect(
-      signupSourceContext(parseSignupSource({ src: "/", lp: "/blog/x/", ref: "chatgpt.com", utm_source: "a", utm_medium: "b" })),
-    ).toEqual({ src: "/", lp: "/blog/x/", ref: "chatgpt.com", utm: { source: "a", medium: "b" } });
+      signupSourceContext(parseSignupSource({ src: "/", lp: "/blog/x/", ref: "chatgpt.com", tool: "backlink-checker", utm_source: "a", utm_medium: "b" })),
+    ).toEqual({ src: "/", lp: "/blog/x/", ref: "chatgpt.com", tool: "backlink-checker", utm: { source: "a", medium: "b" } });
     expect(signupSourceContext({})).toEqual({});
   });
 
@@ -209,6 +218,7 @@ describe("recording the source", () => {
     const attribution = signupSourceContext(
       parseSignupSource({
         src: "/pricing/",
+        tool: "backlink-checker",
         lp: "/alternatives/outrank/",
         ref: "perplexity.ai",
         utm_source: "s",
@@ -232,6 +242,9 @@ describe("recording the source", () => {
     );
     // Landed and signed up on the same page: said once.
     expect(describeSignupSource(parseSignupSource({ src: "/", lp: "/" }))).toBe("from /");
+    expect(describeSignupSource(parseSignupSource({ lp: "/tools/backlink-checker/", tool: "backlink-checker,keyword-research" }))).toBe(
+      "(landed on /tools/backlink-checker/) after running backlink-checker, keyword-research",
+    );
     expect(describeSignupSource({})).toBe("source unknown");
   });
 });

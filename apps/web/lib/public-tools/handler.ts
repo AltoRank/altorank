@@ -1,8 +1,8 @@
 // Validate, require a verified account for paid kinds, then consult the
 // cache. Only a fresh paid run takes a shared database reservation.
 import type { ToolAccess } from "./viewer";
-import { withSpendJob } from "@/lib/billing/spend-scope";
 import { takeToolRateLimit, rateLimitHeaders } from "@/lib/tools/rate-limit";
+import { withSpendScope } from "@/lib/billing/spend-scope";
 import type { Block } from "./blocks";
 import { denied, STATUS_BY_CODE, ToolError, type ToolErrorCode } from "./errors";
 import { getTool as defaultGetTool, type AnyPublicTool } from "./registry";
@@ -29,6 +29,11 @@ export interface HandlerDeps {
   reserveSpend?: typeof defaultReserveSpend;
   fetch?: SafeFetch;
   deadlineMs?: number;
+}
+
+/** provider_spend.job for a public tool's calls: `public-tool.backlink-checker`. */
+export function publicToolJob(slug: string): string {
+  return `public-tool.${slug}`;
 }
 
 function fail(code: ToolErrorCode, error: string, headers: Record<string, string> = {}): ToolResponse {
@@ -90,9 +95,15 @@ export async function handleToolRequest(
   });
 
   try {
+    // Every provider call the run makes is filed under this tool in
+    // provider_spend.job, so the real bill per tool can be read back (the
+    // daily cap only knows the estimate). Without it the rows had no job and
+    // the Operations schedule filed a backlink lookup under the weekly
+    // backlink sync and a rank check under article generation.
     const blocks = await Promise.race([
-      withSpendJob("public-tool." + slug, () =>
-        tool.run(input, { ip, signal: controller.signal, fetch: deps.fetch ?? safeFetch })),
+      withSpendScope({ job: publicToolJob(slug) }, () =>
+        tool.run(input, { ip, signal: controller.signal, fetch: deps.fetch ?? safeFetch }),
+      ),
       deadline,
     ]);
     if (!Array.isArray(blocks)) throw new Error(`tool ${slug} returned no blocks`);

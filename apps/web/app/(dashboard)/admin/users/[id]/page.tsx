@@ -12,6 +12,8 @@ import {
   FUNNEL_STAGES,
   accountActivity,
   buildJourney,
+  draftEvidence,
+  wasWritten,
   firstStepsByUser,
   runOutcome,
   spanLabel,
@@ -89,7 +91,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
       ? admin.from("workspaces").select("id, domain, status, detected_platform, language, created_at, first_analysed_at").eq("account_id", accountId).order("created_at")
       : none,
     accountId
-      ? admin.from("onboarding_runs").select("id, account_id, status, started_at, finished_at, article_id, keywords_found, phases, error").eq("account_id", accountId).order("started_at")
+      ? admin.from("onboarding_runs").select("id, account_id, workspace_id, status, started_at, finished_at, article_id, keywords_found, phases, error").eq("account_id", accountId).order("started_at")
       : none,
     accountId ? admin.from("sent_emails").select("email_type, sent_at").eq("account_id", accountId).order("sent_at") : none,
     accountId ? admin.from("gate_visits").select("day, seen_at").eq("account_id", accountId).order("seen_at") : none,
@@ -103,7 +105,6 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
 
   const account = (accountRows?.[0] ?? undefined) as AccountRow | undefined;
   const workspaces = (workspaceRows ?? []) as WorkspaceRow[];
-  const runs = (runRows ?? []) as Array<FunnelRun & { id: string }>;
   const events = ((eventRows ?? []) as EventRow[]).slice().reverse();
   const workspaceIds = workspaces.map((w) => w.id);
 
@@ -114,6 +115,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
     workspaceIds.length ? admin.from("provider_spend").select("provider, cost_usd").in("workspace_id", workspaceIds).limit(10000) : none,
   ]);
   const articles = (articleRows ?? []) as ArticleRow[];
+  const { runs, firstArticleAt } = draftEvidence(articles, (runRows ?? []) as Array<FunnelRun & { id: string }>);
   const spend = new Map<string, { calls: number; usd: number }>();
   for (const s of (spendRows ?? []) as Array<{ provider: string; cost_usd: number | string | null }>) {
     const row = spend.get(s.provider) ?? { calls: 0, usd: 0 };
@@ -133,10 +135,10 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
     page: typeof ctx.lp === "string" ? ctx.lp : typeof ctx.src === "string" ? ctx.src : null,
     account,
     site: workspaces[0]?.domain ?? null,
-    steps: firstStepsByUser(events.filter((e) => e.source === STEP_EVENT_SOURCE)).get(id),
+    steps: firstStepsByUser(events.filter((e) => e.source === STEP_EVENT_SOURCE), () => accountId).get(id),
     activity: accountId ? accountActivity(events.filter((e) => e.source === STEP_EVENT_SOURCE)).get(accountId) : undefined,
     runs,
-    firstArticleAt: articles[0]?.created_at ?? null,
+    firstArticleAt,
   });
   const domainOf = new Map(workspaces.map((w) => [w.id, w.domain ?? "site"]));
 
@@ -159,7 +161,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
           : []),
       ];
     }),
-    ...articles.map((a): TimelineEntry => ({ at: a.created_at, kind: "article", level: "info", what: `Article drafted: ${a.title ?? a.keyword ?? "untitled"}`, detail: [domainOf.get(a.workspace_id), a.status, a.word_count ? `${a.word_count} words` : null].filter(Boolean).join(" · ") })),
+    ...articles.map((a): TimelineEntry => ({ at: a.created_at, kind: "article", level: "info", what: `${wasWritten(a) ? "Article drafted" : "Article record created"}: ${a.title ?? a.keyword ?? "untitled"}`, detail: [domainOf.get(a.workspace_id), a.status, a.word_count ? `${a.word_count} words` : null].filter(Boolean).join(" · ") })),
     ...articles.filter((a) => a.published_at).map((a): TimelineEntry => ({ at: a.published_at as string, kind: "article", level: "info", what: `Article published: ${a.title ?? a.keyword ?? "untitled"}`, detail: null })),
     ...articles.filter((a) => a.found_on_site_at).map((a): TimelineEntry => ({ at: a.found_on_site_at as string, kind: "article", level: "info", what: `Article found on their site: ${a.title ?? a.keyword ?? "untitled"}`, detail: null })),
     ...((emailRows ?? []) as Array<{ email_type: string; sent_at: string }>).map((e): TimelineEntry => ({ at: e.sent_at, kind: "email", level: "info", what: `Email sent: ${e.email_type}`, detail: null })),

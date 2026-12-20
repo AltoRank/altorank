@@ -5,6 +5,7 @@ import {
   activationCounts,
   checkoutRows,
   buildJourney,
+  draftEvidence,
   firstStepsByUser,
   funnelRows,
   isInternalEmail,
@@ -49,7 +50,51 @@ const journey = (over: Partial<Parameters<typeof buildJourney>[0]> = {}): Journe
     ...over,
   });
 
+describe("draft evidence across an account’s sites", () => {
+  const article = { id: "a", workspace_id: "site", status: "review", word_count: 600, created_at: "2026-11-16T07:01:00Z" };
+  const linked = run({ workspace_id: "site", article_id: "a" });
+
+  it.each([
+    { status: "drafting", word_count: 300 },
+    { status: "error", word_count: 0 },
+    { status: "review", word_count: 0 },
+    { status: "live", word_count: null },
+  ])("excludes unfinished rows even with a pointer ($status, $word_count)", (change) => {
+    const j = journey(draftEvidence([{ ...article, ...change }], [linked]));
+    expect(j.at.draft_written).toBeUndefined();
+    expect(j.firstRun).toBe("missed");
+    expect(j.runOutcome).not.toBeNull();
+  });
+
+  it("counts a different site’s article for the account but never credits it to the wrong run", () => {
+    const other = { ...article, workspace_id: "other" };
+    const j = journey(draftEvidence([other], [linked]));
+    expect(j.at.draft_written).toBe(other.created_at);
+    expect(j.firstRun).toBe("missed");
+  });
+
+  it("keeps a later recovery after archiving and ignores earlier empty placeholders", () => {
+    const second = { ...article, id: "b", status: "archived" };
+    const placeholder = { ...article, word_count: 0, created_at: "2026-11-16T06:14:00Z" };
+    const retry = run({ workspace_id: "site", article_id: "b", started_at: "2026-11-16T07:00:00Z", finished_at: "2026-11-16T07:05:00Z" });
+    const j = journey(draftEvidence([second, placeholder], [retry, linked]));
+    expect(j.firstRun).toBe("recovered");
+    expect(j.at.draft_written).toBe(second.created_at);
+  });
+});
+
 describe("firstStepsByUser", () => {
+  it("excludes events from accounts the owner joined later and retains legacy user-only events", () => {
+    const context = { userId: "owner", step: "offer_seen" };
+    const scoped = firstStepsByUser([
+      { account_id: "invited", created_at: "2026-11-16T06:12:20Z", context },
+      { account_id: "primary", created_at: "2026-11-16T06:13:20Z", context },
+      { account_id: null, created_at: "2026-11-16T06:12:10Z", context: { ...context, step: "wizard_opened" } },
+    ], () => "primary");
+    expect(scoped.get("owner")?.get("offer_seen")).toBe("2026-11-16T06:13:20Z");
+    expect(scoped.get("owner")?.get("wizard_opened")).toBe("2026-11-16T06:12:10Z");
+  });
+
   it("keeps each user's first time at each step and skips rows without a user or a step", () => {
     const steps = firstStepsByUser([
       { created_at: "2026-11-16T06:12:20Z", context: { userId: "u1", step: "gate_shown" } },

@@ -33,8 +33,29 @@ async function shot(page: Page, name: string) {
 async function startSetup(page: Page) {
   await page.goto("/onboarding");
   await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
 }
+
+test("the selected offer survives a return to the same site", async ({ page, signedIn }) => {
+  await forceGate(page);
+  await startSetup(page);
+  const box = page.locator("section", { has: page.getByRole("heading", { name: /Start your free 7-day trial/ }) });
+  await box.getByText("Plan details", { exact: true }).click({ timeout: 45_000 });
+  await box.getByRole("button", { name: /Or pay yearly/ }).click();
+  await box.getByRole("button", { name: /Try Agency instead/ }).click();
+  const price = box.getByTestId("trial-charge-line");
+  await expect(price).toContainText("€1,990/year");
+  await page.reload();
+  await expect(price).toContainText("€1,990/year");
+  await box.getByRole("button", { name: /Back to Managed/ }).click();
+  await expect(price).toContainText("€690/year");
+  await page.evaluate((id) => {
+    sessionStorage.setItem(`altorank.trial-choice:${id}`, "invalid");
+    sessionStorage.setItem("altorank.trial-choice:other", "growth:year");
+  }, signedIn.workspaces[0].id);
+  await page.reload();
+  await expect(price).toContainText("€69/month");
+});
 
 test("one clock to the gate, a price box that sells, a bar on the same plan, and a soft exit", async ({ page, signedIn }) => {
   await forceGate(page);
