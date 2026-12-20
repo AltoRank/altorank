@@ -71,7 +71,7 @@ const WORKER_EVENTS: OnboardingEvent[] = [
 /** What the draft route stamps once the draft lands. */
 const DRAFT_DONE: OnboardingEvent = { phase: "drafting", status: "done", detail: 'Wrote 1,200 words on "seo agent".' };
 const ARTICLE = { id: "a1", title: "What an SEO agent does", keyword: "seo agent", wordCount: 1200, verdict: "clean" as const };
-const ARTICLE_ROW = { id: "a1", title: "What an SEO agent does", keyword: "seo agent", word_count: 1200, fact_check_verdict: "clean", status: "review" };
+const ARTICLE_ROW = { workspace_id: "ws1", id: "a1", title: "What an SEO agent does", keyword: "seo agent", word_count: 1200, fact_check_verdict: "clean", status: "review" };
 
 describe("RunRecorder", () => {
   it("writes the row after every event, in order, with the reduced phases", async () => {
@@ -284,6 +284,16 @@ describe("startRun", () => {
 });
 
 describe("latestRun", () => {
+  it("never follows an article pointer into another workspace", async () => {
+    const db = fakeDb({
+      onboarding_runs: [{ id: "r1", workspace_id: "ws1", status: "partial", phases: [], planned: [], article_id: "a1", started_at: "2026-09-07T00:00:00Z" }],
+      articles: [{ ...ARTICLE_ROW, workspace_id: "other", created_at: "2026-09-07T00:00:00Z" }],
+    });
+    const snapshot = await latestRun(db.client, "ws1");
+    expect(snapshot.article).toBeNull();
+    expect(snapshot.drafts).toEqual([]);
+  });
+
   it("returns the newest run, its draft, and whether it is stale", async () => {
     const now = Date.now();
     const db = fakeDb({
@@ -396,6 +406,41 @@ describe("a run that made nothing emails the account; a run that made something 
       article_id: null, error: null, empty_pool: null, started_at: at, updated_at: at, finished_at: at, ...over,
     };
   };
+
+  it("sends help for a failed planned draft when the spend gate cannot confirm eligibility", async () => {
+    const db = fakeDb({
+      onboarding_runs: [failedRun("r1", 30, {
+        planned: [{ term: "first", date: "2026-09-10" }],
+        phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "failed" }],
+      })],
+      workspaces: [{ id: "ws1", domain: "acme.com" }],
+    });
+    expect(await sweep(db)).toEqual({ emailed: 1, answered: 0 });
+    expect(notifySetupFailed).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ recovery: "drafting", retryTonight: false }), expect.any(Date));
+  });
+
+  it("defers a partial run’s failure email while a later draft finishes", async () => {
+    const db = fakeDb({
+      onboarding_runs: [failedRun("r1", 30)],
+      articles: [{ workspace_id: "ws1", id: "draft", created_at: new Date().toISOString(), status: "drafting", word_count: 0 }],
+    });
+    expect(await sweep(db)).toEqual({ emailed: 0, answered: 0 });
+    Object.assign(db.tables.articles[0], { status: "review", word_count: 750 });
+    expect(await sweep(db)).toEqual({ emailed: 0, answered: 1 });
+    expect(notifySetupFailed).not.toHaveBeenCalled();
+  });
+
+  it("sends help if the later draft fails too", async () => {
+    const db = fakeDb({
+      onboarding_runs: [failedRun("r1", 30)],
+      workspaces: [{ id: "ws1", domain: "acme.com" }],
+      articles: [{ workspace_id: "ws1", id: "draft", created_at: new Date().toISOString(), status: "drafting", word_count: 0 }],
+    });
+    expect(await sweep(db)).toEqual({ emailed: 0, answered: 0 });
+    db.tables.articles[0].status = "error";
+    expect(await sweep(db)).toEqual({ emailed: 1, answered: 0 });
+  });
 
   it("emails a run that stopped to ask its owner the question, not a failure", async () => {
     const proposal = { term: "garden office cost", angle: "What a garden office costs", why: "Every enquiry starts here.", checked: false };

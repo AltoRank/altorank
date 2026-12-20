@@ -29,19 +29,21 @@ import { failRun } from "./run-store";
 export interface DispatchDeps extends SelfInvokeDeps {
   supabase?: SupabaseClient;
   execute?: typeof executeRun;
+  previousId?: string;
 }
 
 export async function dispatchWorker(runId: string, deps: DispatchDeps = {}): Promise<void> {
   const how = selfInvocation(deps);
+  const recovery = deps.previousId ? { previousId: deps.previousId } : {};
   if ("skipped" in how) {
-    const result = await (deps.execute ?? executeRun)(runId, deps.supabase ? { supabase: deps.supabase } : {});
+    const result = await (deps.execute ?? executeRun)(runId, { ...recovery, ...(deps.supabase ? { supabase: deps.supabase } : {}) });
     await result.keepAlive;
     return;
   }
 
   const supabase = () => deps.supabase ?? createServiceClient();
   try {
-    const res = await selfInvoke("/api/onboard/run", { runId }, how);
+    const res = await selfInvoke("/api/onboard/run", { runId, ...recovery }, how);
     // 202 is the worker holding the claim; 409 is another worker holding it,
     // or the run already over. Neither is this dispatch's to judge.
     if (res.ok || res.status === 409) return;
