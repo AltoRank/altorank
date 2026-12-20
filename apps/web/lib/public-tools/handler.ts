@@ -1,24 +1,10 @@
-// ---------------------------------------------------------------------------
-// POST /api/public/tools/<slug>, as a function the tests can call
-// ---------------------------------------------------------------------------
-//
-// Order matters and is the same for every tool:
-//
-//   1. slug      unknown -> 404 not_found
-//   2. body      not JSON, or fails the tool's zod schema -> 400 invalid_input
-//   3. cache     an identical input answered recently -> 200, cached: true
-//                (before the rate limit, so a shared link costs nobody)
-//   4. per-IP    this tool's window for this connection -> 429 rate_limited
-//   5. spend     paid kinds only: reserve today's budget -> 429 daily_cap
-//   6. run       with a deadline; ToolError keeps its code, a timeout is
-//                upstream, anything else is logged and answered `unknown`
-//
-// The route file only adapts Next's request to this.
-
+// Validate, require a verified account for paid kinds, then consult the
+// cache. Only a fresh paid run takes a shared database reservation.
+import type { ToolAccess } from "./viewer";
 import { takeToolRateLimit, rateLimitHeaders } from "@/lib/tools/rate-limit";
 import { withSpendScope } from "@/lib/billing/spend-scope";
 import type { Block } from "./blocks";
-import { DAILY_CAP_MESSAGE, STATUS_BY_CODE, ToolError, type ToolErrorCode } from "./errors";
+import { denied, STATUS_BY_CODE, ToolError, type ToolErrorCode } from "./errors";
 import { getTool as defaultGetTool, type AnyPublicTool } from "./registry";
 import { reserveSpend as defaultReserveSpend } from "./spend";
 import { cacheKey, getCached, setCached } from "./cache";
@@ -39,7 +25,8 @@ export interface ToolResponse {
 
 export interface HandlerDeps {
   getTool?: (slug: string) => AnyPublicTool | undefined;
-  reserveSpend?: (tool: string, estimateCents: number) => Promise<boolean>;
+  getAccess?: () => Promise<ToolAccess>;
+  reserveSpend?: typeof defaultReserveSpend;
   fetch?: SafeFetch;
   deadlineMs?: number;
 }
@@ -74,7 +61,9 @@ export async function handleToolRequest(
   }
   const input = parsed.data;
 
-  const key = cacheKey(slug, input);
+  const viewer = tool.kind === "fetch" ? null : await deps.getAccess?.() ?? "auth_required";
+  if (typeof viewer === "string") return denied(viewer);
+  const key = cacheKey(viewer ? viewer.userId + ":" + slug : slug, input);
   const hit = getCached(key);
   if (hit) return { status: 200, body: { ok: true, data: { blocks: hit }, cached: true }, headers: {} };
 
@@ -89,9 +78,10 @@ export async function handleToolRequest(
     );
   }
 
-  if (tool.kind !== "fetch") {
+  if (viewer) {
     const reserve = deps.reserveSpend ?? defaultReserveSpend;
-    if (!(await reserve(slug, tool.estimateCents))) return fail("daily_cap", DAILY_CAP_MESSAGE, limitHeaders);
+    const result = await reserve(slug, tool.estimateCents, viewer, ip);
+    if (result !== "allowed") return denied(result);
   }
 
   const controller = new AbortController();

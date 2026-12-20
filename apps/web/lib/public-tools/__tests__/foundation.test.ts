@@ -4,7 +4,7 @@ import { z } from "zod";
 vi.mock("@/lib/billing/default-spend", () => ({ recordSpendByDefault: vi.fn(), spendClient: () => null }));
 
 import { parsePublicUrl } from "../url";
-import { reserveSpend, dailyCapCents } from "../spend";
+import { networkBucket, reserveSpend, dailyCapCents } from "../spend";
 import { askHaiku, askHaikuJson, extractJson, MAX_OUTPUT_TOKENS } from "../ai";
 import { dataforseoLive } from "../data";
 import { ToolError } from "../errors";
@@ -39,6 +39,12 @@ describe("parsePublicUrl", () => {
 });
 
 describe("reserveSpend", () => {
+  const viewer = { userId: "user", accountId: "account" };
+  it("counts alternate IPv6 and mapped IPv4 addresses together", () => {
+    expect(networkBucket("2001:0db8:0:1::1")).toBe(networkBucket("2001:db8:0:1:1111::42"));
+    expect(networkBucket("::ffff:192.0.2.1")).toBe("192.0.2.1");
+    expect(networkBucket("invalid")).toBe("unknown");
+  });
   const client = (result: { data: unknown; error: { message: string } | null } | Error) => ({
     rpc: vi.fn(async () => {
       if (result instanceof Error) throw result;
@@ -48,17 +54,18 @@ describe("reserveSpend", () => {
 
   it("passes tool, estimate and the env cap to the RPC", async () => {
     vi.stubEnv("PUBLIC_TOOLS_DAILY_CAP_CENTS", "250");
-    const c = client({ data: true, error: null });
-    expect(await reserveSpend("x", 3, c)).toBe(true);
-    expect(c.rpc).toHaveBeenCalledWith("reserve_public_tool_spend", { p_tool: "x", p_estimate_cents: 3, p_cap_cents: 250 });
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture");
+    const c = client({ data: "allowed", error: null });
+    expect(await reserveSpend("x", 3, viewer, "192.0.2.1", c)).toBe("allowed");
+    expect(c.rpc).toHaveBeenCalledWith("reserve_verified_tool_run", { p_user: "user", p_account: "account", p_network: expect.stringMatching(/^[a-f0-9]{64}$/), p_tool: "x", p_estimate_cents: 3, p_cap_cents: 250 });
   });
 
-  it("defaults the cap to 500 when billing is on, and ignores junk", () => {
+  it("defaults the cap to 100 when billing is on, and fails closed on junk", () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_x");
     vi.stubEnv("PUBLIC_TOOLS_DAILY_CAP_CENTS", "");
-    expect(dailyCapCents()).toBe(500);
+    expect(dailyCapCents()).toBe(100);
     vi.stubEnv("PUBLIC_TOOLS_DAILY_CAP_CENTS", "lots");
-    expect(dailyCapCents()).toBe(500);
+    expect(dailyCapCents()).toBe(0);
   });
 
   it("defaults the cap to 0 when billing is off, so a self-host spends nothing on anonymous visitors", () => {
@@ -78,15 +85,17 @@ describe("reserveSpend", () => {
     expect(dailyCapCents()).toBe(0);
   });
 
-  it("is false when the cap is reached", async () => {
-    expect(await reserveSpend("x", 3, client({ data: false, error: null }))).toBe(false);
+  it("reports when the cap is reached", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture");
+    expect(await reserveSpend("x", 3, viewer, "192.0.2.1", client({ data: "daily_cap", error: null }))).toBe("daily_cap");
   });
 
   it("FAILS CLOSED on an RPC error, a throw, or no client", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture");
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await reserveSpend("x", 3, client({ data: null, error: { message: "function does not exist" } }))).toBe(false);
-    expect(await reserveSpend("x", 3, client(new Error("network")))).toBe(false);
-    expect(await reserveSpend("x", 3, null)).toBe(false);
+    expect(await reserveSpend("x", 3, viewer, "192.0.2.1", client({ data: null, error: { message: "function does not exist" } }))).toBe("unavailable");
+    expect(await reserveSpend("x", 3, viewer, "192.0.2.1", client(new Error("network")))).toBe("unavailable");
+    expect(await reserveSpend("x", 3, viewer, "192.0.2.1", null)).toBe("unavailable");
     spy.mockRestore();
   });
 });

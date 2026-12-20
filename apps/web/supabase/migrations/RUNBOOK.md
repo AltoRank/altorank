@@ -175,7 +175,8 @@ m(file, applied) as (values
   ('123_first_look_replays',                to_regclass('public.first_look_replays') is not null),
   ('124_retention_offers',                  to_regclass('public.retention_offers') is not null),
   ('125_preview_setup_budget',             to_regprocedure('public.preview_budget_claim(uuid,text,numeric,numeric)') is not null and to_regprocedure('public.preview_budget_room(uuid,text)') is not null),
-  ('126_preview_limits',                    to_regprocedure('public.preview_spend_claim(uuid,uuid,text,numeric,numeric)') is not null and to_regprocedure('public.claim_preview_publication(uuid,uuid,uuid,uuid,uuid,text,timestamptz,jsonb)') is not null)
+  ('126_preview_limits',                    to_regprocedure('public.preview_spend_claim(uuid,uuid,text,numeric,numeric)') is not null and to_regprocedure('public.claim_preview_publication(uuid,uuid,uuid,uuid,uuid,text,timestamptz,jsonb)') is not null),
+  ('127_verified_tool_runs',               to_regprocedure('public.reserve_verified_tool_run(uuid,uuid,text,text,numeric,numeric)') is not null)
 )
 select file, applied from m order by file;
 ```
@@ -336,6 +337,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 123_first_look_replays.sql   # BEF
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 124_retention_offers.sql   # BEFORE its code is deployed; see its section
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 125_preview_setup_budget.sql   # before enabling FREE_PREVIEW_ENABLED
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 126_preview_limits.sql   # before enabling FREE_PREVIEW_ENABLED
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 127_verified_tool_runs.sql
 ```
 
 Re-running a file that is already applied is safe from 048 on, with one
@@ -430,6 +432,7 @@ no code in the repo references either).
 | 124_retention_offers.sql | `feat/cancel-winback` | 001, 085; **applied before its code is deployed** | yes | yes: `drop table retention_offers` (every account can be offered again) |
 | 125_preview_setup_budget.sql | `feat/free-preview` | 100, 106 | yes | yes, disable preview first |
 | 126_preview_limits.sql | `feat/free-preview` | 082, 109, 116, 125 | yes | disable preview, keep reservations |
+| 127_verified_tool_runs.sql | `feat/verified-tool-limits` | 085, 091 | yes | set PUBLIC_TOOLS_DAILY_CAP_CENTS=0 and retain counters |
 
 Bold dependencies cross PRs: **053 and 055 cannot be applied before 049.**
 If #75 or #70 merges before #60, the merged tree still contains 049 (both

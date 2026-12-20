@@ -181,6 +181,9 @@ jobs:
       - name: Verify preview permissions and limits in a rolled-back transaction
         working-directory: apps/web
         run: docker exec -i supabase_db_altorank psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/126_preview_limits.rls.sql
+      - name: Check verified tool quotas and permissions
+        working-directory: apps/web
+        run: docker exec -i supabase_db_altorank psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/127_verified_tool_runs.rls.sql
 
       - name: Run the db tests
         working-directory: apps/web

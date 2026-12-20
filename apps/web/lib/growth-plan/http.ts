@@ -14,6 +14,10 @@ const ALLOWED_ORIGINS = new Set([
   "http://127.0.0.1:4323",
 ]);
 
+export function allowedToolOrigin(origin: string): boolean {
+  return ALLOWED_ORIGINS.has(origin) && (origin.startsWith("https:") || process.env.NODE_ENV !== "production");
+}
+
 // A cross-origin page can read only the CORS-safelisted response headers
 // (Content-Type and a few others) unless the response names the rest here.
 // Without this, the altorank.co widgets read Retry-After as null and tell a
@@ -21,9 +25,11 @@ const ALLOWED_ORIGINS = new Set([
 export const EXPOSED_HEADERS = ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"] as const;
 
 export function corsHeaders(origin: string | null): Record<string, string> {
-  const allow = origin && ALLOWED_ORIGINS.has(origin) ? origin : "https://altorank.co";
+  const allow = origin && allowedToolOrigin(origin) ? origin : "https://altorank.co";
   return {
     "Access-Control-Allow-Origin": allow,
+    ...(origin && allowedToolOrigin(origin) ? { "Access-Control-Allow-Credentials": "true" } : {}),
+    "Cache-Control": "private, no-store",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Expose-Headers": EXPOSED_HEADERS.join(", "),

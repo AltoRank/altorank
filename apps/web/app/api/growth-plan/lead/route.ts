@@ -1,4 +1,6 @@
 import { NextRequest } from "next/server";
+import { toolAccess } from "@/lib/public-tools/viewer";
+import { denied } from "@/lib/public-tools/errors";
 import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/server";
 import { checkToolRateLimit } from "@/lib/tools/rate-limit";
@@ -10,7 +12,7 @@ import { sendToolResultEmail } from "@/lib/email/resend";
 const SIGNUP_URL = "https://app.altorank.co/signup";
 
 /**
- * POST /api/growth-plan/lead  { email, domain }
+ * POST /api/growth-plan/lead  { domain } (only to the verified address)
  *
  * The "email me the full plan" form under the results. Writes to the same
  * `tool_leads` table the free-tool guides use, with the domain as context, so
@@ -21,7 +23,6 @@ const SIGNUP_URL = "https://app.altorank.co/signup";
  * claim this site does not make.
  */
 const schema = z.object({
-  email: z.string().email("Please enter a valid email address"),
   domain: z.string().min(3),
 });
 
@@ -50,9 +51,17 @@ export async function POST(request: NextRequest) {
     return json({ error: "Invalid domain" }, 400, origin);
   }
 
+  const viewer = await toolAccess(request);
+  if (typeof viewer === "string") {
+    const { body, status, headers } = denied(viewer);
+    return json(body, status, origin, headers);
+  }
+  if (!checkToolRateLimit("growth-plan-email", viewer.userId, 3, 60 * 60 * 1000)) {
+    return json({ error: "Too many requests. Try again later." }, 429, origin);
+  }
   const supabase = createServiceClient();
   const { error } = await supabase.from("tool_leads").insert({
-    email: parsed.data.email,
+    email: viewer.email,
     tool_slug: "growth-plan",
     context: { domain },
   });
@@ -66,7 +75,7 @@ export async function POST(request: NextRequest) {
   if (cached?.plan) {
     try {
       const plan = cached.plan as GrowthPlan;
-      await sendToolResultEmail(parsed.data.email, growthPlanSubject(plan), renderGrowthPlanEmail(plan, SIGNUP_URL));
+      await sendToolResultEmail(viewer.email, growthPlanSubject(plan), renderGrowthPlanEmail(plan, SIGNUP_URL));
       emailed = true;
     } catch (err) {
       // Lead is saved either way; the email is the part that can fail.
