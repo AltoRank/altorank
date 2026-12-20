@@ -24,7 +24,7 @@ export const usePreviewTrial = () => useContext(PreviewTrial);
 /** The dashboard stays mounted behind checkout. The client never grants access. */
 export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded = false }: {
   children: React.ReactNode; enabled: boolean; canBuy: boolean; site?: string;
-  /** Checkout adds VAT (STRIPE_TAX_ENABLED), read on the server. */
+  /** VAT is switched on for checkout (STRIPE_TAX_ENABLED), read on the server. */
   taxAdded?: boolean;
 }) {
   const [prompt, setPrompt] = useState<{ action: Action; returnTo: string } | null>(null);

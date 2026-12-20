@@ -245,10 +245,20 @@ export async function sessionBodyLockedForWorkspace(workspaceId: string, editorA
   const { data: membership } = await supabase.from("account_members").select("role")
     .eq("account_id", ws.account_id).eq("user_id", user.id).maybeSingle();
   if (membership?.role !== "owner") return true;
-  // Choose once across the whole account, before matching the site and id.
-  // Never grant access based on a client-selected article or its sort order.
+  const first = await firstSetupDraft(ws.account_id as string);
+  return first?.workspaceId !== workspaceId || first.articleId !== editorArticleId;
+}
+
+/**
+ * The one article the free preview opens, for the account's owner: the first
+ * draft setup wrote. Chosen once across the whole account, before matching
+ * the site and id: never from a client-selected article or its sort order.
+ * Read with the service role (the run row is the server's).
+ */
+export async function firstSetupDraft(accountId: string): Promise<{ workspaceId: string; articleId: string } | null> {
   const { data: run } = await createServiceClient().from("onboarding_runs")
-    .select("workspace_id, article_id").eq("account_id", ws.account_id)
+    .select("workspace_id, article_id").eq("account_id", accountId)
     .not("article_id", "is", null).order("started_at").order("id").limit(1).maybeSingle();
-  return run?.workspace_id !== workspaceId || run.article_id !== editorArticleId;
+  if (!run?.article_id) return null;
+  return { workspaceId: run.workspace_id as string, articleId: run.article_id as string };
 }

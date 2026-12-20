@@ -28,7 +28,7 @@ export const MEMBER_CANNOT_BUY =
  * intervals and the button. The gate has its own, fuller box below
  * (`TrialPriceBox`).
  */
-export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, compact = false, initialPlan = "starter", surface, taxAdded = false }: { canBuy?: boolean; returnTo?: string; secondary?: { href: string; label: string }; compact?: boolean; initialPlan?: SelfServePlan; surface?: TrialSurface; /** Checkout adds VAT (STRIPE_TAX_ENABLED): the price is then said as before VAT. */ taxAdded?: boolean }) {
+export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, compact = false, initialPlan = "starter", surface, taxAdded = false }: { canBuy?: boolean; returnTo?: string; secondary?: { href: string; label: string }; compact?: boolean; initialPlan?: SelfServePlan; surface?: TrialSurface; /** VAT is switched on for checkout (STRIPE_TAX_ENABLED). Checkout still decides per price (lib/billing/tax-guard.ts), so the box says "may". */ taxAdded?: boolean }) {
   const [plan, setPlan] = useState<SelfServePlan>(initialPlan);
   const [interval, setInterval] = useState<BillingInterval>("month");
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +62,7 @@ export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, 
         </li>)}
     </ul>
     {/* The first charge is not a renewal: said as the charge it is. */}
-    <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}{taxAdded ? " (plus VAT where it applies)" : ""}. {CANCEL_LINE}</p>
+    <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}{taxAdded ? " (VAT may be added at checkout)" : ""}. {CANCEL_LINE}</p>
     <StartTrialButton plan={plan} interval={interval} returnTo={returnTo} onError={setError} surface={surface} embed={surface === "preview" ? "inline" : "sheet"} />
     {secondary && <Link className="ml-4 text-accent underline" href={secondary.href}>{secondary.label}</Link>}
     {error && <p role="alert" className="mt-2 text-sm text-err-ink">{error} <Link className="underline" href="/checkout/cancelled">Manage open checkout</Link></p>}

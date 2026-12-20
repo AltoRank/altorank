@@ -8,6 +8,7 @@ import { ARTICLE_STEPS, CHECKOUT_STEPS, stepProps, uuidOrUndefined } from "@/lib
 import { getImpersonation } from "@/lib/auth/impersonation";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { sessionTrialGate } from "@/lib/billing/body-lock";
+import { gateFollowupFacts } from "@/lib/email/gate-followups";
 
 // ---------------------------------------------------------------------------
 // POST /api/onboard/step — the browser says which onboarding step it reached
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
   if (!workspace) return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
   const { data: member } = await supabase
     .from("account_members")
-    .select("id")
+    .select("id, role")
     .eq("account_id", workspace.account_id)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -96,9 +97,18 @@ export async function POST(request: NextRequest) {
   // were never sent to a preview signup. Opening the workspace in preview is
   // that visit. Asked of the server, not taken from the browser: only while
   // the preview is on and this account is still before its trial.
-  if (body.step === "preview_opened" && freePreviewEnabled()
+  //
+  // And only for the person and the moment the emails are about. The owner:
+  // the day-four email says its reader read the article, and a teammate
+  // cannot open it. With a draft written: both windows count from the first
+  // visit, and the sweep skips a site with no article, so a visit during a
+  // slow or failed setup used the windows up before there was anything to
+  // send. `gateFollowupFacts` is the sweep's own test, so the two agree.
+  if (body.step === "preview_opened" && freePreviewEnabled() && (member as { role?: string }).role === "owner"
     && (await sessionTrialGate(workspace.account_id as string, user.email ?? null).catch(() => null)) === "gated") {
-    await recordGateVisit(createServiceClient(), { workspaceId: workspace.id as string, accountId: workspace.account_id as string });
+    const admin = createServiceClient();
+    const written = await gateFollowupFacts(admin, workspace.id as string, null).catch(() => null);
+    if (written) await recordGateVisit(admin, { workspaceId: workspace.id as string, accountId: workspace.account_id as string });
   }
 
   // A checkout step keys on its Stripe session, so only the account's own
