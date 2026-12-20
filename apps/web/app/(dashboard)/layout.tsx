@@ -16,6 +16,8 @@ import { getCompletedOnboardingSteps } from "@/lib/queries/onboarding";
 import { getRequestQuota } from "@/lib/queries/quota";
 import { entitledToScheduledWork } from "@/lib/billing/quota";
 import { trialGateState, trialThenLabel } from "@/lib/billing/trial";
+import { PreviewTrialProvider } from "@/components/billing/preview-trial";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { openBeforeTrial, REQUEST_PATH_HEADER } from "@/lib/billing/gate-paths";
 import { usageLine } from "@/lib/billing/usage-line";
 import { siteAllowanceFrom } from "@/lib/workspaces/allowance";
@@ -23,7 +25,7 @@ import { FeedbackWidget } from "@/components/dashboard/feedback-widget";
 import { DevToolbar } from "@/components/dashboard/dev-toolbar";
 import { getSimulation } from "@/lib/dev/simulation";
 import { getOperatorPreview } from "@/lib/auth/preview";
-import { PLAN_LABELS } from "@/lib/stripe";
+import { PLAN_LABELS, stripeTaxEnabled } from "@/lib/stripe";
 import { PreviewBanner } from "@/components/dashboard/preview-banner";
 import { PaymentFailedBanner } from "@/components/dashboard/payment-failed-banner";
 import { RunFailedBanner } from "@/components/dashboard/run-failed-banner";
@@ -182,13 +184,8 @@ export default async function DashboardLayout({
   ]);
   // The card, before the dashboard. No trial, no dashboard.
   //
-  // Whether or not the wizard is done. It used to wait for that, to keep the
-  // wizard's Search Console tab working, and so an account with a profile
-  // saved and the wizard unfinished got the calendar, the keywords, the
-  // reports and the editor's shell - an account the profile-inference cron
-  // and the setup-unfinished email both make common. Now only the pages the
-  // wizard itself opens are let through (/connect, where Google's OAuth lands:
-  // lib/billing/gate-paths.ts), by the path the middleware forwards.
+  // Check before and after the wizard finishes. In the default flow only
+  // connections open. Preview adds the product paths in gate-paths.ts.
   //
   // Only with a site in scope. With none, /dashboard and /onboarding send the
   // person to /onboarding/site to name one (or to /workspaces, when they
@@ -206,7 +203,8 @@ export default async function DashboardLayout({
   // their own, and the database refuses it to every client token
   // (lib/billing/body-lock.ts, migration 097).
   const gate = trialGateState(quota, user?.email ?? null, { simulated: simulation?.gate === true });
-  if (scopeId && gate === "gated" && !openBeforeTrial(requestHeaders.get(REQUEST_PATH_HEADER))) redirect("/onboarding");
+  const freePreview = gate === "gated" && freePreviewEnabled();
+  if (scopeId && gate === "gated" && !openBeforeTrial(requestHeaders.get(REQUEST_PATH_HEADER), freePreview)) redirect("/onboarding");
 
   // Sites the plan allows, for the switcher's "+ Add site" row. Derived from
   // the quota above and the list already loaded rather than queried again;
@@ -319,7 +317,7 @@ export default async function DashboardLayout({
           memberCount={memberCount ?? undefined}
           role={role}
           quota={
-            quota && quota.limit !== null
+            !freePreview && quota && quota.limit !== null
               ? {
                   // Same derivation as the Billing page's usage card: one
                   // function decides what the counter says, so the sidebar
@@ -346,8 +344,9 @@ export default async function DashboardLayout({
             lines the page title up with the mark. */}
         <div className="flex flex-col min-h-0 min-w-0 overflow-x-hidden bg-bg">
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {/* banners */}
-            {children}
+            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled}>
+              {children}
+            </PreviewTrialProvider>
           </main>
           <FeedbackWidget />
           {process.env.NODE_ENV === "development" && (

@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { readUnsubscribed } from "@/lib/email/preferences";
+import { wantsCategory } from "@/lib/email/categories";
 import { getSimulation } from "@/lib/dev/simulation";
 import { loadFirstLookReport } from "@/lib/onboarding/first-look-report";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getScopedWorkspaceId, openSitesOutside } from "@/lib/workspace-scope";
+import Link from "next/link";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { FreePreviewProvider } from "@/components/onboarding/free-preview";
 import { OnboardingWizard } from "@/components/onboarding/wizard";
 import type { BusinessProfile } from "@/lib/onboarding/business-profile";
 import { FREE_TIER_PACE } from "@/lib/content/pace";
@@ -78,13 +83,11 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   if (!workspace || !quotaOrNull) redirect("/workspaces");
   const quota = quotaOrNull;
 
-  // Whether this account sees the pre-trial view: the first article with no
-  // preview and the card, instead of the plain finish. The same answer the
-  // dashboard layout redirects on (lib/billing/trial.ts), so the kill switch
-  // turns both off together. A bypassed address still sees it here - that is
-  // what the bypass is for - and is let into the dashboard beside it.
-  const preTrial =
-    trialGateState(quota, auth.user.email ?? null, { simulated: simulation?.gate === true }) !== "open";
+  // The same trial state as the dashboard. Bypassed addresses can still
+  // inspect the original gate without being restricted on other pages.
+  const gate = trialGateState(quota, auth.user.email ?? null, { simulated: simulation?.gate === true });
+  const freePreview = gate === "gated" && freePreviewEnabled();
+  const preTrial = gate !== "open";
 
   // The workspace's first article, as its shape only. A fact about the site,
   // not about the latest run: read whenever the card could be on screen,
@@ -96,7 +99,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   // attempted - a first draft that failed after its research was bought
   // keeps its claim, and the screen offered a "Run setup again" the server
   // refused every time (round-5 review).
-  const [firstArticle, otherSites, preTrialSetup] = preTrial
+  const [firstArticle, otherSites, preTrialSetup, draftEmails] = preTrial
     ? await Promise.all([
         loadFirstArticle(supabase, workspace.id, workspace.domain),
         // A person who also belongs to an account the gate lets them into is
@@ -107,8 +110,15 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
           workspaceId: workspace.id as string,
           action: "setup",
         }).then((gate): PreTrialSetup => ({ setupAllowed: gate.allowed, firstAttempted: quota.used >= PRE_TRIAL_DRAFTS })),
+        // A refresh can happen while a run is in progress, even after the
+        // profile is saved. Check the owner's settings alongside that run.
+        auth.role === "owner" && auth.user.email
+          ? readUnsubscribed(createServiceClient(), auth.user.email)
+              .then((prefs) => wantsCategory(prefs, "drafts"))
+              .catch(() => null)
+          : undefined,
       ])
-    : [null, [], OPEN_SETUP];
+    : [null, [], OPEN_SETUP, undefined];
 
   // What the gate screen shows behind its lock: the month this account
   // already had planned for it, and the analysis already run on its site.
@@ -165,8 +175,15 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   return (
     <>
     {status === "cancelled" && <TrackStep step="checkout_cancelled" workspaceId={workspace.id as string} />}
-    {status === "cancelled" && !welcomeShown && <p role="status" className="p-4 text-center text-sm">Checkout was cancelled. Nothing was charged, and your first article and plan are saved. Start the trial below whenever you are ready.</p>}
+    {status === "cancelled" && !welcomeShown && <p role="status" className="p-4 text-center text-sm">Checkout was cancelled. Nothing was charged, and your first article and plan are saved. {freePreview ? "You can keep exploring for free." : "Start the trial below whenever you are ready."}</p>}
+    {freePreview && Boolean(workspace.business_profile) && (
+      <Link href="/dashboard" className="block p-3 text-center text-sm font-medium text-accent-ink underline underline-offset-2">
+        Explore my workspace
+      </Link>
+    )}
+    <FreePreviewProvider enabled={freePreview}>
     <OnboardingWizard
+      draftEmails={draftEmails}
       canBuy={auth.role === "owner"}
       workspaceId={workspace.id}
       userId={auth.user.id}
@@ -217,6 +234,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
       // unless ONBOARDING_AUTOSTART=0 puts the check screen back first.
       autoStart={simulation?.autostart ?? process.env.ONBOARDING_AUTOSTART !== "0"}
     />
+    </FreePreviewProvider>
     </>
   );
 }

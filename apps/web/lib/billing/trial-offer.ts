@@ -93,8 +93,8 @@ export function priceAnswerLines(weeklyPace: number | null | undefined, plan: Se
   const perArticle = each === null ? "" : `, about €${each.toFixed(2)} an article`;
   return [
     monthly > 0
-      ? `${PLAN_PRICES[plan]} a month is about ${monthly} articles at ${after} a week${perArticle}: each one researched for your site, written and fact-checked.`
-      : `${PLAN_PRICES[plan]} a month covers up to ${PLAN_ARTICLE_LIMITS[plan]} articles, each one researched for your site, written and fact-checked.`,
+      ? `${PLAN_PRICES[plan]} a month is about ${monthly} articles at ${after} a week${perArticle}: each one researched and written for your site, ready for your review.`
+      : `${PLAN_PRICES[plan]} a month covers up to ${PLAN_ARTICLE_LIMITS[plan]} articles, each one researched and written for your site, ready for your review.`,
     `Paying yearly is ${PLAN_YEARLY_PRICES[plan]}: two months free (save €${yearlySaving(plan).toLocaleString("en")}).`,
     `Either way it is €0 today. ${CANCEL_LINE}`,
   ];
@@ -108,6 +108,15 @@ function euros(price: string): number {
 /** What a year on yearly saves against twelve months on monthly, in euros: €138 for Managed. */
 export function yearlySaving(plan: SelfServePlan = "starter"): number {
   return euros(PLAN_PRICES[plan]) * 12 - euros(PLAN_YEARLY_PRICES[plan]);
+}
+
+/**
+ * A year on yearly, per month, in whole euros: €58 for Managed, €166 for
+ * Agency. The pricing page quotes yearly this way ("€58/mo billed yearly"),
+ * so the offer inside the app says the same number.
+ */
+export function yearlyPerMonth(plan: SelfServePlan = "starter"): string {
+  return `€${Math.round(euros(PLAN_YEARLY_PRICES[plan]) / 12).toLocaleString("en")}`;
 }
 
 /** "€69/month" or "€690/year" (Managed), "€199/month" or "€1,990/year" (Agency). */
@@ -143,8 +152,8 @@ export const NEXT_ARTICLES_SHOWN = 3;
  */
 export function nextArticlesLine(named: boolean): string {
   return named
-    ? "Start your trial to have these written. Review each article, then copy it to your website."
-    : "Start your trial to have articles written for your site. Review each article, then copy it to your website.";
+    ? "Start your trial to have these written. Review each article, then copy it to your website. CMS setup is available on request."
+    : "Start your trial to have articles written for your site. Review each article, then copy it to your website. CMS setup is available on request.";
 }
 
 /** The plan's terms, folded under "Plan details": true in code (see the header). */

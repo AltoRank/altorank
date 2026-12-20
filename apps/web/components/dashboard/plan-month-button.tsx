@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Icons } from "@/components/ui";
@@ -31,7 +33,9 @@ export function PlanMonthButton({
   // its empty state until the whole page re-renders at once.
   const { setPlanning } = usePlanning();
 
+  const ask = usePreviewTrial();
   async function run() {
+    if (ask) return ask("automate");
     setPending(true);
     setPlanning(true);
     setNote(null);

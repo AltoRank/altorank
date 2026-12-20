@@ -65,7 +65,7 @@ describe("wizardNextLine", () => {
   it("says the article is free to read only to someone who can read it before the trial", () => {
     const owner = wizardNextLine({ preTrial: true, canRead: true, freeDrafts: 1 });
     expect(owner.full).toBe(
-      "Next: we read your site, pick your first topic and write your first article while you watch, in about 3 minutes. Read it free; the 7-day trial lets you publish it and writes the rest.",
+      "Next: we read your site, pick your first topic and write your first article while you watch, in about 3 minutes. Read it free. Editing and export require a 7-day trial with a card.",
     );
     expect(owner.short).toBe("About 3 minutes. Read your first article free.");
     const member = wizardNextLine({ preTrial: true, canRead: false, freeDrafts: 1 });

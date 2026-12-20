@@ -59,11 +59,11 @@ export function wizardNextLine(opts: { preTrial: boolean; canRead: boolean; free
     const lead = `${start} your first topic and write your first article while you watch, in ${minutes}.`;
     return opts.canRead
       ? {
-          full: `${lead} Read it free; the ${TRIAL_DAYS}-day trial lets you publish it and writes the rest.`,
+          full: `${lead} Read it free. Editing and export require a ${TRIAL_DAYS}-day trial with a card.`,
           short: `About ${FIRST_LOOK_MINUTES} minutes. Read your first article free.`,
         }
       : {
-          full: `${lead} The ${TRIAL_DAYS}-day trial opens it, lets you publish it and writes the rest.`,
+          full: `${lead} The ${TRIAL_DAYS}-day trial opens it for reading, editing and export. A card is required.`,
           short: `About ${FIRST_LOOK_MINUTES} minutes. Watch your first article being written.`,
         };
   }

@@ -50,7 +50,7 @@ describe("the trial offer", () => {
   });
 
   it("says what the trial is for under the topics it names, and keeps the plan's terms for Plan details", () => {
-    expect(nextArticlesLine(true)).toBe("Start your trial to have these written. Review each article, then copy it to your website.");
+    expect(nextArticlesLine(true)).toBe("Start your trial to have these written. Review each article, then copy it to your website. CMS setup is available on request.");
     expect(nextArticlesLine(false)).not.toMatch(/these/);
     expect(planDetails()).toEqual([
       `Up to ${PLAN_ARTICLE_LIMITS.starter} articles a month, written at the pace you set`,
@@ -98,12 +98,12 @@ describe("the trial offer", () => {
     const [buys, yearly, today] = priceAnswerLines(FREE_TIER_PACE);
     const monthly = monthlyFromPace(PLAN_DEFAULT_PACE.starter);
     const each = (Number(PLAN_PRICES.starter.replace(/[^\d.]/g, "")) / monthly).toFixed(2);
-    expect(buys).toBe(`${PLAN_PRICES.starter} a month is about ${monthly} articles at ${PLAN_DEFAULT_PACE.starter} a week, about €${each} an article: each one researched for your site, written and fact-checked.`);
+    expect(buys).toBe(`${PLAN_PRICES.starter} a month is about ${monthly} articles at ${PLAN_DEFAULT_PACE.starter} a week, about €${each} an article: each one researched and written for your site, ready for your review.`);
     expect(yearly).toBe(`Paying yearly is ${PLAN_YEARLY_PRICES.starter}: two months free (save €${yearlySaving()}).`);
     expect(today).toBe("Either way it is €0 today. Cancel in Settings › Billing before the trial ends and nothing is charged.");
     // Never more than the plan includes, and no per-article price for a paused site.
     expect(priceAnswerLines(25)[0]).toContain(`about ${PLAN_ARTICLE_LIMITS.starter} articles`);
-    expect(priceAnswerLines(0)[0]).toBe(`${PLAN_PRICES.starter} a month covers up to ${PLAN_ARTICLE_LIMITS.starter} articles, each one researched for your site, written and fact-checked.`);
+    expect(priceAnswerLines(0)[0]).toBe(`${PLAN_PRICES.starter} a month covers up to ${PLAN_ARTICLE_LIMITS.starter} articles, each one researched and written for your site, ready for your review.`);
     // Nothing is discounted or made free here.
     expect(priceAnswerLines(FREE_TIER_PACE).join(" ")).not.toMatch(/discount|% off|no card|free (plan|forever)/i);
   });

@@ -208,12 +208,14 @@ export function SetupLoading({
   reconnecting = false,
   refused = null,
   understood,
+  draftEmails,
 }: {
   /**
    * What the site read found (./what-we-understood.tsx). With it the screen
    * is two columns from lg: the facts the run is building on, and the run.
    */
   understood?: React.ReactNode;
+  draftEmails?: boolean | null;
   workspaceId: string;
   /** The screen has lost the server for a few polls and is trying again; the run is not over. */
   reconnecting?: boolean;
@@ -241,6 +243,7 @@ export function SetupLoading({
   const reduced = useReducedMotion();
   const tick = reduced ? null : now ? Math.floor(now / 3500) : 0;
   const [openLog, setOpenLog] = useState(false);
+  const search = state.steps.find((s) => s.phase === "planning")?.checking?.terms.find((term) => term.trim());
   const firstTopic = state.planned[0]?.term ?? null;
   const planningSettled = state.steps.some((s) => s.phase === "planning" && s.status !== "pending" && s.status !== "active");
   const siteRead = state.steps.some((s) => s.phase === "scanning" && s.status !== "pending" && s.status !== "active");
@@ -252,9 +255,18 @@ export function SetupLoading({
         <h1 className="m-0 text-[22px] font-semibold leading-tight [text-wrap:balance]" aria-live="polite">
           {leadingHeadline(leading, domain)}
         </h1>
-        <p className={`m-0 mt-2 text-[13px] leading-[1.6] text-ink-2 [text-wrap:balance] ${understood ? "" : "mx-auto max-w-[440px]"}`}>
-          You can leave this page: the work carries on and this screen picks up where it is.
-        </p>
+        <div className={`m-0 mt-2 text-[13px] leading-[1.6] text-ink-2 [text-wrap:balance] ${understood ? "" : "mx-auto max-w-[440px]"}`}>
+          You can close this page. Setup will continue and your progress will be saved here.
+          {!refused && draftEmails !== undefined && (
+            <div className="mt-1">
+              {draftEmails === null
+                ? <>We couldn’t check your draft emails. <EmailWhenReady workspaceId={workspaceId} /></>
+                : draftEmails
+                  ? "Draft emails are on. Look for an email when your article is ready."
+                  : "Draft emails are off. Return here to read your article."}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className={understood ? "flex flex-col-reverse gap-4 lg:flex-row lg:items-start lg:gap-6" : undefined}>
@@ -274,36 +286,34 @@ export function SetupLoading({
               Reconnecting… The work carries on while this screen catches up.
             </p>
           ) : null}
-          {long && (
-            <div className="flex flex-col gap-1 rounded-[8px] border border-line bg-bg px-3 py-2.5 text-[12.5px] text-ink-2">
-              <span>This one is taking longer than usual. You can leave: the work carries on without this page.</span>
-              <EmailWhenReady workspaceId={workspaceId} className="self-start" />
-            </div>
-          )}
+          {long && !refused && <p className="m-0 text-[12.5px] text-ink-2">This is taking longer than usual. Setup is still running.</p>}
         </div>
 
-        <ol className="m-0 flex list-none flex-col gap-3 p-0" aria-label="What setup is doing">
-          {PHASE_ORDER.map((phase) => {
-            const step = state.steps.find((s) => s.phase === phase) ?? { phase, status: "pending" as const };
-            const line = phaseDetail(step, state, report, tick);
-            return (
-              <li key={phase} className="flex min-h-[38px] items-start gap-3">
-                <StatusMark status={step.status} />
-                <div className="min-w-0 flex-1">
-                  <div className={`text-[13.5px] leading-5 ${step.status === "pending" ? "text-ink-3" : "text-ink"} ${step.status === "active" ? "font-medium" : ""}`}>
-                    {PHASE_NAME[phase]}
-                    <span className="sr-only">: {STATUS_WORD[step.status]}</span>
+        <details>
+          <summary className="cursor-pointer py-2 text-[13px] font-medium text-ink-2">Setup details</summary>
+          <ol className="m-0 flex list-none flex-col gap-3 p-0" aria-label="What setup is doing">
+            {PHASE_ORDER.map((phase) => {
+              const step = state.steps.find((s) => s.phase === phase) ?? { phase, status: "pending" as const };
+              const line = phaseDetail(step, state, report, tick);
+              return (
+                <li key={phase} className="flex min-h-[38px] items-start gap-3">
+                  <StatusMark status={step.status} />
+                  <div className="min-w-0 flex-1">
+                    <div className={`text-[13.5px] leading-5 ${step.status === "pending" ? "text-ink-3" : "text-ink"} ${step.status === "active" ? "font-medium" : ""}`}>
+                      {PHASE_NAME[phase]}
+                      <span className="sr-only">: {STATUS_WORD[step.status]}</span>
+                    </div>
+                    {/* Two lines at most: a narrow screen cut the active line
+                        to "From what you sell, the competitors you named a…". */}
+                    <div className="text-[12px] leading-[18px] text-ink-2" title={line || undefined}>
+                      {line ? <span key={line} className="rise-in line-clamp-2 block max-w-full">{line}</span> : " "}
+                    </div>
                   </div>
-                  {/* Two lines at most: a narrow screen cut the active line
-                      to "From what you sell, the competitors you named a…". */}
-                  <div className="text-[12px] leading-[18px] text-ink-2" title={line || undefined}>
-                    {line ? <span key={line} className="rise-in line-clamp-2 block max-w-full">{line}</span> : " "}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                </li>
+              );
+            })}
+          </ol>
+        </details>
       </div>
 
       {/* Where the first article lands: the chosen topic once there is one,
@@ -314,12 +324,17 @@ export function SetupLoading({
           <>
             <p key={firstTopic} className="rise-in m-0 text-[17px] font-semibold leading-snug text-ink">On “{firstTopic}”</p>
             <p className="m-0 mt-2 text-[12.5px] text-ink-2">
-              The topic your buyers search for that you can win first. Its title and sections land here {long ? "next" : "in a few seconds"}.
+              We chose this topic for your first draft. Its title and outline will appear here.
             </p>
+          </>
+        ) : search && !planningSettled ? (
+          <>
+            <p className="m-0 break-words text-[17px] font-semibold leading-snug text-ink">“{search}”</p>
+            <p className="m-0 mt-2 text-[13px] text-ink-2">We’re checking which pages answer this search before choosing your topic.</p>
           </>
         ) : facts.length > 0 ? (
           <>
-            <p className="m-0 mb-2.5 text-[12.5px] text-ink-2">Chosen once we know which topics you can win. So far:</p>
+            <p className="m-0 mb-2.5 text-[12.5px] text-ink-2">What we’ve found so far</p>
             <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
               {facts.map((fact) => (
                 <li key={fact} className="rise-in flex items-start gap-2 text-[13.5px] leading-[1.5] text-ink">
@@ -334,7 +349,7 @@ export function SetupLoading({
         ) : (
           <>
             <div className="mb-3 h-5 w-3/4 rounded-full bg-panel-2 motion-safe:animate-pulse" aria-hidden />
-            <p className="m-0 text-[12.5px] text-ink-2">Chosen once we know which topics you can win. Its title and sections land here.</p>
+            <p className="m-0 text-[12.5px] text-ink-2">We’ll show a potential search here as soon as we find one.</p>
           </>
         )}
       </section>

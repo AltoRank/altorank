@@ -128,7 +128,7 @@ export async function deliverArticle(
   supabase: SupabaseClient,
   article: DeliverableArticle,
   articleId: string,
-  opts: { destinationId?: string | null; inPlaceOnly?: boolean; publishMode?: PublishMode } = {},
+  opts: { destinationId?: string | null; inPlaceOnly?: boolean; publishMode?: PublishMode; preview?: PreviewApproval } = {},
 ): Promise<PublishResult & PublishContext> {
   const { data: wsIntegrations } = await supabase
     .from("workspace_integrations")
@@ -158,7 +158,7 @@ export async function deliverArticle(
   }
 
   try {
-    const result = await pushToDestination(supabase, article, articleId, cmsIntegration, context);
+    const result = await pushToDestination(supabase, article, articleId, cmsIntegration, context, opts.preview);
     return { ...result, ...context };
   } catch (err) {
     throw PublishError.wrap(err, context);
@@ -204,6 +204,13 @@ export type DeliverableArticle = {
   found_on_site_at?: string | null;
 };
 
+interface PreviewApproval {
+  ownerId: string;
+  version: string;
+  /** Called after rendering, immediately before the single outbound attempt. */
+  claim: (context: PublishContext) => Promise<void>;
+}
+
 /** Everything after the destination is known; failures here are retryable. */
 async function pushToDestination(
   supabase: SupabaseClient,
@@ -211,10 +218,12 @@ async function pushToDestination(
   articleId: string,
   cmsIntegration: { config: unknown },
   context: PublishContext,
+  preview?: PreviewApproval,
 ): Promise<PublishResult> {
   const { publishMode } = context;
   const config = decryptConfig(cmsIntegration.config as Record<string, unknown>) as CMSConfig;
   const adapter = resolveCMSAdapter(config, {
+    singleAttempt: Boolean(preview),
     /**
      * Adapters that retry over HTTP (webhook, WordPress plugin) report each
      * try. One publish_log row per attempt, marked `webhook` and carrying the
@@ -300,6 +309,12 @@ async function pushToDestination(
    * cannot.
    */
   const existingId: string | null = article.external_id ?? null;
+  if (preview) {
+    if (existingId || article.published_at || article.published_url || article.found_on_site_at) {
+      throw new Error("The free publication is for an unpublished draft only.");
+    }
+    await preview.claim(context);
+  }
   let result: PublishResult;
   if (existingId && canUpdate(adapter)) {
     result = await adapter.update(existingId, payload);
@@ -326,9 +341,10 @@ async function pushToDestination(
   // are not statuses a signed-in user's client may set (migration 109). The
   // caller's client has already shown, by reading the row, that they may act
   // on this article.
-  const { error: updateErr } = await createServiceClient()
+  const update = createServiceClient()
     .from("articles")
     .update({
+      ...(preview ? { approved_by: preview.ownerId, approved_at: publishedAt, approval_kind: "human", scheduled_at: null } : {}),
       status: heldAsDraft ? "approved" : "live",
       // Where it actually went, not where a form once said it might. A
       // republish or an unpublish reads this to reach the same system.
@@ -345,6 +361,12 @@ async function pushToDestination(
     })
     .eq("id", articleId);
 
+  // Only stamp the exact version the owner approved. If the CMS accepted
+  // it during an edit, reconcile manually without issuing another POST.
+  const { error: updateErr } = preview
+    ? await update.eq("workspace_id", article.workspace_id).eq("status", "review")
+        .eq("updated_at", preview.version).select("id").single()
+    : await update;
   if (updateErr) throw new Error(updateErr.message);
 
   /**

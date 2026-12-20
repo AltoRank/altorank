@@ -6,6 +6,9 @@ import { recordGateVisit } from "@/lib/onboarding/gate-visits";
 import { isClientStep } from "@/lib/onboarding/step-names";
 import { ARTICLE_STEPS, CHECKOUT_STEPS, stepProps, uuidOrUndefined } from "@/lib/onboarding/step-props";
 import { getImpersonation } from "@/lib/auth/impersonation";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { sessionTrialGate } from "@/lib/billing/body-lock";
+import { gateFollowupFacts } from "@/lib/email/gate-followups";
 
 // ---------------------------------------------------------------------------
 // POST /api/onboard/step — the browser says which onboarding step it reached
@@ -20,7 +23,8 @@ import { getImpersonation } from "@/lib/auth/impersonation";
 // Written with the service role, once per step per workspace
 // (lib/onboarding/step-events.ts), with only the props on the step's lists
 // (lib/onboarding/step-props.ts). `gate_shown` also records the day's visit
-// (lib/onboarding/gate-visits.ts), sent on every load of the gate.
+// (lib/onboarding/gate-visits.ts), sent on every load of the gate; in the
+// free preview, which has no gate, `preview_opened` records it instead.
 // Answers 204 whatever happens to the write: the caller does not wait for it
 // and has nothing to do with an error.
 
@@ -60,7 +64,7 @@ export async function POST(request: NextRequest) {
   if (!workspace) return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
   const { data: member } = await supabase
     .from("account_members")
-    .select("id")
+    .select("id, role")
     .eq("account_id", workspace.account_id)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -87,11 +91,37 @@ export async function POST(request: NextRequest) {
     if (!status || status === "running") return new NextResponse(null, { status: 204 });
   }
 
+  // The free preview shows no gate: the offer lives in the workspace, behind
+  // the preview bar. So nobody in it ever said `gate_shown`, no visit was
+  // recorded, and the two emails that follow a visit (lib/email/gate-followups.ts)
+  // were never sent to a preview signup. Opening the workspace in preview is
+  // that visit. Asked of the server, not taken from the browser: only while
+  // the preview is on and this account is still before its trial.
+  //
+  // And only for the person and the moment the emails are about. The owner:
+  // the day-four email says its reader read the article, and a teammate
+  // cannot open it. With a draft written: both windows count from the first
+  // visit, and the sweep skips a site with no article, so a visit during a
+  // slow or failed setup used the windows up before there was anything to
+  // send. `gateFollowupFacts` is the sweep's own test, so the two agree.
+  if (body.step === "preview_opened" && freePreviewEnabled() && (member as { role?: string }).role === "owner"
+    && (await sessionTrialGate(workspace.account_id as string, user.email ?? null).catch(() => null)) === "gated") {
+    const admin = createServiceClient();
+    const written = await gateFollowupFacts(admin, workspace.id as string, null).catch(() => null);
+    if (written) await recordGateVisit(admin, { workspaceId: workspace.id as string, accountId: workspace.account_id as string });
+  }
+
   // A checkout step keys on its Stripe session, so only the account's own
   // open session is kept; any other id is dropped and the step is kept
   // once per site and button, as if it had none.
   const service = createServiceClient();
   const checkoutId = CHECKOUT_STEPS.includes(body.step) ? await ownedCheckoutSession(service, workspace.account_id as string, body.checkoutId) : undefined;
+
+  // A close or a load failure can happen before a session exists. Opening
+  // Stripe is only counted when we verified the session for this account.
+  if (!checkoutId && (body.step === "checkout_redirecting" || body.step === "checkout_mounted")) {
+    return new NextResponse(null, { status: 204 });
+  }
 
   const signedUp = Date.parse(user.created_at ?? "");
   await recordOnboardingStep(service, {

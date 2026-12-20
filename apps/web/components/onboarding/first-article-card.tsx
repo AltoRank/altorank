@@ -45,6 +45,7 @@ export const MIN_SOURCES_SHOWN = 3;
 
 /** What the run itself knows about the draft, for the moment before the card is read. */
 export type PendingFirstArticle = {
+  id: string;
   title: string;
   keyword: string;
   wordCount: number;
@@ -98,9 +99,15 @@ export function writtenFor(brief: Pick<Opportunity, "audience"> | null | undefin
  * says what is left before it can go out. A written draft with no verdict
  * was never checked, and says so.
  */
-export function verdictLine(verdict: FirstArticleVerdict | null): string | null {
+export function verdictLine(verdict: FirstArticleVerdict | null, reason?: FirstArticleCard["unchecked"]): string | null {
   if (verdict === "clean") return null;
   if (verdict === "high_risk" || verdict === "review") return "Some claims need checking before you publish";
+  if (verdict === "unchecked" && reason === "nothing_to_check") {
+    return "The check found no figures or named authorities to verify. Review the draft before publishing.";
+  }
+  if (verdict === "unchecked" && reason === "language") {
+    return "Automatic fact checks are unavailable in this language. Review the claims before publishing.";
+  }
   return "Facts have not been checked";
 }
 
@@ -173,7 +180,7 @@ export function FirstArticleCardView({
   const liveWords = writing ? live?.words ?? 0 : 0;
   const badgeWritten = written && !settling;
   // Only over a finished body whose check is on the row: an outline has none yet.
-  const verdict = badgeWritten && article?.state === "written" ? verdictLine(article.verdict) : null;
+  const verdict = badgeWritten && article?.state === "written" ? verdictLine(article.verdict, article.unchecked) : null;
   // Running long, and nothing to read yet: only then is the owner told they
   // may leave. With the text on screen the article is finishing in front of
   // them, and "you can leave this page" invited them away at the moment the
@@ -191,9 +198,14 @@ export function FirstArticleCardView({
         </span>
       </div>
       <h2 className="m-0 text-[19px] font-semibold leading-snug text-ink">{title}</h2>
+      {brief?.status === "qualified" && brief.reason?.trim() && (
+        <p data-testid="topic-reason" className="mt-2 text-sm leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
+          <strong className="font-medium text-ink">Why this topic</strong> · {brief.reason.trim()}
+        </p>
+      )}
       {verdict && (
         <p className="m-0 mt-1.5 flex items-center gap-1.5 text-[12.5px] leading-[1.5] text-ink-2" data-testid="first-article-verdict">
-          <Icons.alert size={12} />
+          {!(article?.verdict === "unchecked" && article.unchecked === "nothing_to_check") && <Icons.alert size={12} />}
           {verdict}
         </p>
       )}

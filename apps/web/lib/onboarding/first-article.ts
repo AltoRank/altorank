@@ -48,6 +48,8 @@ export interface FirstArticleCard {
   /** Distinct outside pages the article links to as sources. */
   sources: number;
   verdict: FirstArticleVerdict | null;
+  /** Only the reason code may leave the server. Reports quote the article. */
+  unchecked?: FactCheckReport["unchecked"];
   /** Further written drafts the workspace holds beyond this one. */
   more: number;
   /** What the topic's verdict says about itself: lower confidence, unmeasured (lib/keyword-research/topic-labels.ts). */
@@ -140,6 +142,7 @@ export function toFirstArticleCard(
     keyword: string | null;
     word_count: number | null;
     fact_check_verdict: string | null;
+    fact_checks?: { unchecked?: unknown } | null;
     content: unknown;
   },
   opts: { domain: string | null | undefined; scheduledDate: string | null; more: number; verdict?: unknown; volume?: number | null },
@@ -157,6 +160,10 @@ export function toFirstArticleCard(
     wordCount: row.word_count ?? 0,
     sources: sourcesCited(html, opts.domain),
     verdict: VERDICTS.has(row.fact_check_verdict ?? "") ? (row.fact_check_verdict as FirstArticleVerdict) : null,
+    ...(row.fact_check_verdict === "unchecked" &&
+      (row.fact_checks?.unchecked === "nothing_to_check" || row.fact_checks?.unchecked === "language")
+      ? { unchecked: row.fact_checks.unchecked }
+      : {}),
     more: Math.max(0, opts.more),
     labels: topicLabels(opts.verdict ?? null, { volume: opts.volume ?? null }),
     state: "written",
@@ -235,8 +242,11 @@ export async function loadFirstArticle(
     const outlined = (writing.count ?? 0) > 0 ? await loadOutlinedCard(supabase, workspaceId) : null;
     return { article: outlined, writing: (writing.count ?? 0) > 0 };
   }
-  const [body] = await readArticlesWhole<{ content: unknown }>([found.id as string], "content");
-  const row = { ...found, content: body?.content ?? null };
+  const [body] = await readArticlesWhole<{ content: unknown; fact_checks: FactCheckReport | null }>(
+    [found.id as string],
+    "content, fact_checks",
+  );
+  const row = { ...found, content: body?.content ?? null, fact_checks: body?.fact_checks };
 
   const keywordId = (found as { keyword_id?: string | null }).keyword_id ?? null;
   const [{ data: entry }, { data: topic }] = await Promise.all([

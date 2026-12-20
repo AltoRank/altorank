@@ -26,8 +26,8 @@ export const FUNNEL_STAGES = [
   { key: "site_read", label: "Site read" },
   { key: "run_started", label: "First look started" },
   { key: "draft_written", label: "Draft written" },
-  { key: "gate_shown", label: "Saw the gate" },
-  { key: "offer_seen", label: "Read the offer" },
+  { key: "gate_shown", label: "Gate rendered" },
+  { key: "offer_seen", label: "Offer visible" },
   { key: "trial_clicked", label: "Clicked start trial" },
   { key: "trial_started", label: "Trial started" },
   { key: "paid", label: "Paying" },
@@ -57,6 +57,7 @@ export interface FunnelUser {
   createdAt: string;
 }
 export interface FunnelStepEvent {
+  account_id?: string | null;
   created_at: string;
   context: unknown;
 }
@@ -95,6 +96,10 @@ export interface Journey {
   /** How the newest first look ended, in the run's own words, when it wrote nothing. */
   runOutcome: string | null;
   runs: number;
+  firstRun: "wrote" | "recovered" | "running" | "missed" | null;
+  checkouts: CheckoutAttempt[];
+  /** Actions in the first 24h of a confirmed trial, independent of each other. */
+  trialActions: { opened: boolean; copied: boolean; approved: boolean };
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -115,6 +120,44 @@ export function firstStepsByUser(events: FunnelStepEvent[]): Map<string, Map<str
     out.set(userId, steps);
   }
   return out;
+}
+
+/** A webhook has an account but no user. Never attribute it by matching a click. */
+type CheckoutAttempt = {
+  ready?: string;
+  ui?: "hosted" | "embedded";
+  steps: Set<string>;
+};
+type AccountActivity = {
+  trial?: string;
+  actions: { step: string; at: number }[];
+  checkouts: Map<string, CheckoutAttempt>;
+};
+
+export function accountActivity(events: FunnelStepEvent[]) {
+  const byAccount = new Map<string, AccountActivity>();
+  for (const { account_id, created_at, context } of events) {
+    if (!account_id || !context || typeof context !== "object") continue;
+    const ctx = context as Record<string, unknown>;
+    const step = str(ctx.step);
+    if (!step) continue;
+    const activity: AccountActivity = byAccount.get(account_id) ?? { actions: [], checkouts: new Map() };
+    const id = str(ctx.checkoutId);
+    if (step.startsWith("checkout_") && id) {
+      const attempt: CheckoutAttempt = activity.checkouts.get(id) ?? { steps: new Set() };
+      attempt.steps.add(step);
+      if (step === "checkout_ready" && (ctx.checkout === "hosted" || ctx.checkout === "embedded")) {
+        attempt.ready = earliest(attempt.ready, created_at);
+        attempt.ui = ctx.checkout;
+      }
+      activity.checkouts.set(id, attempt);
+    } else if (step === "trial_started") activity.trial = earliest(activity.trial, created_at);
+    else if (["article_opened", "article_copied", "article_approved"].includes(step)) {
+      activity.actions.push({ step, at: Date.parse(created_at) });
+    } else continue;
+    byAccount.set(account_id, activity);
+  }
+  return byAccount;
 }
 
 /**
@@ -148,6 +191,7 @@ export function buildJourney(input: {
   site: string | null;
   steps: Map<string, string> | undefined;
   runs: FunnelRun[];
+  activity?: AccountActivity;
   /** created_at of the account's first article, from a run or the cron. */
   firstArticleAt: string | null;
 }): Journey {
@@ -159,6 +203,12 @@ export function buildJourney(input: {
     const seen = step ? steps?.get(step) : undefined;
     if (seen) at[stage.key] = seen;
   }
+  const trial = earliest(at.trial_started, input.activity?.trial);
+  if (trial) at.trial_started = trial;
+  const start = trial ? Date.parse(trial) : NaN;
+  const inDay = (name: string) => input.activity?.actions.some(
+    ({ step, at }) => step === name && at >= start && at < start + 86_400_000,
+  ) ?? false;
   // The run row is the server's own record of a start; the step event can be
   // missing for runs older than the event.
   at.run_started = earliest(at.run_started, runs[0]?.started_at);
@@ -192,6 +242,47 @@ export function buildJourney(input: {
     furthest,
     runOutcome: at.draft_written ? null : runOutcome(runs[runs.length - 1]),
     runs: runs.length,
+    firstRun: !runs.length ? null : runs[0].article_id ? "wrote" : wrote ? "recovered" : runs[0].status === "running" ? "running" : "missed",
+    checkouts: Array.from(input.activity?.checkouts.values() ?? []).filter(({ ready }) => {
+      if (!ready) return false;
+      const elapsed = Date.parse(ready) - Date.parse(user.createdAt);
+      return elapsed >= 0 && elapsed < 7 * 86_400_000;
+    }),
+    trialActions: { opened: inDay("article_opened"), copied: inDay("article_copied"), approved: inDay("article_approved") },
+  };
+}
+
+/** Outcomes can overlap. A reopened session may have been closed before it completed. */
+export function checkoutRows(journeys: Journey[]) {
+  const sessions = new Set(journeys.flatMap((j) => j.checkouts));
+  return (["hosted", "embedded"] as const).flatMap((ui) => {
+    const group = Array.from(sessions).filter((s) => s.ui === ui);
+    const count = (step: string) => group.filter((s) => s.steps.has(step)).length;
+    return group.length ? [{
+      ui, ready: group.length,
+      handoff: count(ui === "hosted" ? "checkout_redirecting" : "checkout_mounted"),
+      closed: count("checkout_closed"), failed: count("checkout_failed"),
+      completed: count("checkout_completed"), expired: count("checkout_expired"),
+    }] : [];
+  });
+}
+
+/** Allow seven days to start plus one day to act. Plan-only dates cannot time a trial. */
+export function activationCounts(journeys: Journey[], now: Date) {
+  const day = 86_400_000;
+  const mature = journeys.filter((j) => Date.parse(j.createdAt) <= now.getTime() - 8 * day);
+  const trials = mature.filter((j) => {
+    if (!j.at.trial_started || j.undated.includes("trial_started")) return false;
+    const elapsed = Date.parse(j.at.trial_started) - Date.parse(j.createdAt);
+    return elapsed >= 0 && elapsed < 7 * day;
+  });
+  return {
+    mature: mature.length,
+    trials: trials.length,
+    opened: trials.filter((j) => j.trialActions.opened).length,
+    copied: trials.filter((j) => j.trialActions.copied).length,
+    approved: trials.filter((j) => j.trialActions.approved).length,
+    used: trials.filter((j) => j.trialActions.copied || j.trialActions.approved).length,
   };
 }
 

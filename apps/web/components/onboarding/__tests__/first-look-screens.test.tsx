@@ -127,6 +127,13 @@ describe("the gate's article card", () => {
     expect(clean.slice(clean.lastIndexOf("<span", clean.indexOf("Draft ready")), clean.indexOf("Draft ready"))).not.toContain("bg-ok-soft");
     // An outline has no check yet, and says nothing about one.
     expect(verdictLine("clean")).toBeNull();
+    expect(verdictLine("unchecked", "language")).toContain("unavailable in this language");
+    expect(verdictLine("high_risk", "nothing_to_check")).toContain("claims need checking");
+    const noClaims = renderToStaticMarkup(
+      <FirstArticleCardView article={{ ...OUTLINED, state: "written", verdict: "unchecked", unchecked: "nothing_to_check" }} live={live({ done: true })} />,
+    );
+    expect(text(noClaims)).toContain("no figures or named authorities to verify");
+    expect(text(noClaims)).not.toContain("Facts have not been checked");
     expect(text(renderToStaticMarkup(<FirstArticleCardView article={OUTLINED} live={live()} />))).not.toMatch(/checked|checking before/);
   });
 
@@ -202,7 +209,7 @@ describe("the gate's article card", () => {
     for (const [written, full] of [[true, true], [true, false], [false, true], [false, false]] as const) {
       expect(articleHeading(written, full, 0).lede).not.toMatch(/rest of the week|more topic|30-day|month/i);
     }
-    expect(articleHeading(true, true, 3).lede).toContain("the 3 more topics we found for your site");
-    expect(articleHeading(true, false, 1).lede).toContain("The 1 more topic we found for your site");
+    expect(articleHeading(true, true, 3).lede).toContain("Your plan includes 3 more topics.");
+    expect(articleHeading(true, false, 1).lede).toContain("Your plan includes 1 more topic.");
   });
 });

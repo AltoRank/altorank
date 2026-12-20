@@ -54,6 +54,7 @@ export function EmbeddedCheckoutForm({
   returnTo,
   onError,
   onSession,
+  onMounted,
 }: {
   plan: SelfServePlan;
   interval: BillingInterval;
@@ -62,16 +63,19 @@ export function EmbeddedCheckoutForm({
   onError: (message: string, stage: CheckoutFailure) => void;
   /** The Stripe Checkout Session the form was opened on, once there is one. */
   onSession?: (sessionId: string) => void;
+  onMounted?: () => void;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
   const [ready, setReady] = useState(false);
   // The latest handlers, without making them a reason to rebuild the form.
   const report = useRef(onError);
   const opened = useRef(onSession);
+  const mounted = useRef(onMounted);
   useEffect(() => {
     report.current = onError;
     opened.current = onSession;
-  }, [onError, onSession]);
+    mounted.current = onMounted;
+  }, [onError, onSession, onMounted]);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,7 +104,7 @@ export function EmbeddedCheckoutForm({
               throw new Error("Redirecting");
             }
             stage = "mount";
-            opened.current?.(result.sessionId);
+            if (!cancelled) opened.current?.(result.sessionId);
             return result.clientSecret;
           },
         });
@@ -111,6 +115,7 @@ export function EmbeddedCheckoutForm({
         current = mine;
         if (host.current) {
           mine.mount(host.current);
+          mounted.current?.();
           // Bring the form's top into view inside whatever scrolls around it
           // (the gate's rail, the sheet): it opens where the button was.
           host.current.scrollIntoView({ block: "nearest" });

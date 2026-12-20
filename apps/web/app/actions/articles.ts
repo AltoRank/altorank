@@ -8,8 +8,9 @@ import { storageAdmin } from "@/lib/storage/admin";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { z } from "zod";
 import { assertEditorialStatus } from "@/lib/articles/editorial-status";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
-import { BODY_LOCKED_MESSAGE } from "@/lib/billing/trial-refusal";
+import { BODY_LOCKED_MESSAGE, previewRefusal } from "@/lib/billing/trial-refusal";
 import { urlSlug } from "@/lib/i18n/locale";
 import { uniqueSlug } from "@/lib/content/unique-slug";
 import { approvalAfterStatusChange, approvalAfterTextEdit } from "@/lib/articles/approval";
@@ -32,6 +33,10 @@ export async function createArticle(formData: FormData) {
     keyword: formData.get("keyword"),
     cms: formData.get("cms"),
   });
+
+  if (freePreviewEnabled() && await sessionBodyLockedForWorkspace(parsed.workspace_id)) {
+    throw new Error(previewRefusal("Creating another article"));
+  }
 
   // The same fold as every other slug: an ASCII-only strip dropped every
   // accented and Turkish letter from a title typed here.
@@ -91,16 +96,14 @@ export async function updateArticle(
     data = { ...data, featured_image_url: src };
   }
   const supabase = await createClient();
-  // The editor is what the trial opens. Before it the reads hand the editor
-  // an article with its body withheld (lib/billing/body-lock.ts), and a Save
-  // from that screen would write the empty document over the real one.
+  // Recheck the same draft entitlement as the editor before saving.
   const { data: row } = await supabase
     .from("articles")
     .select("workspace_id, status, approved_by")
     .eq("id", id)
     .maybeSingle();
   if (!row) throw new Error("Article not found");
-  if (await sessionBodyLockedForWorkspace(row.workspace_id as string)) throw new Error(BODY_LOCKED_MESSAGE);
+  if (await sessionBodyLockedForWorkspace(row.workspace_id as string, id)) throw new Error(BODY_LOCKED_MESSAGE);
 
   const now = new Date().toISOString();
   // Change status > Review on an approved or scheduled article used to leave
@@ -120,6 +123,7 @@ export async function updateArticle(
     .eq("id", id)
     // Against the status it was read in, so an approval that lands between
     // the read and this write is not overwritten by a decision made without it.
+    .eq("workspace_id", row.workspace_id)
     .eq("status", row.status as string)
     .select("id");
 

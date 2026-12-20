@@ -3,6 +3,13 @@ import { ownedCheckoutSession, recordOnboardingStep, stepContext, stepEventId } 
 import { ONBOARDING_STEPS, isClientStep, isOnboardingStep } from "../step-names";
 
 describe("onboarding.step events", () => {
+  it("keeps the payment event server-only and restricts preview actions to known names", () => {
+    expect(isClientStep("first_payment")).toBe(false);
+    const input = { workspaceId: "w", accountId: "a", userId: null, step: "preview_action_blocked" } as const;
+    expect(stepContext({ ...input, props: { action: "research" } })).toEqual({ step: input.step, action: "research" });
+    expect(stepContext({ ...input, props: { action: "private input" as never } })).toEqual({ step: input.step });
+  });
+
   it("carry the step, the ids and bounded numbers, nothing else", () => {
     expect(stepContext({ workspaceId: "w", accountId: "a", userId: "u", step: "site_read_finished", ms: 1234.6 })).toEqual({ step: "site_read_finished", userId: "u", ms: 1235 });
     expect(stepContext({ workspaceId: "w", accountId: null, userId: null, step: "gate_shown", secondsSinceSignup: -3, ms: Number.NaN })).toEqual({ step: "gate_shown" });
@@ -111,6 +118,16 @@ describe("onboarding.step events about a checkout", () => {
     expect(rows[0].context).toMatchObject({ checkoutId: S });
     expect(rows[1].context).toMatchObject({ checkoutId: "cs_test_another000000000" });
     expect(rows[0].id).not.toBe(rows[1].id);
+    const expired = (checkoutId: string) => recordOnboardingStep(sink, {
+      step: "checkout_expired", workspaceId: null, accountId: "a", userId: null, checkoutId,
+    });
+    await expired(S);
+    await expired(S);
+    await expired("cs_test_another000000000");
+    expect(rows[2].id).toBe(rows[3].id);
+    expect(rows[2].id).not.toBe(rows[4].id);
+    expect(await expired(S + "_secret_private")).toBe(false);
+    expect(rows).toHaveLength(5);
   });
 
   it("keep a session only when it is the one the account has open", async () => {

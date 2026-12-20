@@ -19,7 +19,10 @@ test("the main button is never blocked by competitors, and its one blocker shows
   const ws = signedIn.workspaces[0];
   await expect(page).toHaveURL(/\/onboarding$/);
   await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
-  await expect(page.getByText("tripcraft.example")).toBeVisible();
+  const rivals = page.locator("summary").filter({ hasText: "Competitors" });
+  await expect(rivals).toContainText("tripcraft.example");
+  await expect(page.getByLabel("Add a business your customers compare you with")).toBeHidden();
+  await rivals.click();
 
   // Every competitor removed, a name typed and not added.
   for (const rival of ["tripcraft.example", "wanderly.example"]) await page.getByRole("button", { name: `Remove ${rival}` }).click();
@@ -33,7 +36,7 @@ test("the main button is never blocked by competitors, and its one blocker shows
   for (const o of ["slow travel itineraries italy", "italy train route guides", "verified walking routes"]) {
     await page.getByRole("button", { name: `Remove ${o}` }).click();
   }
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
   const bar = page.locator("div.fixed.bottom-0");
   await expect(bar.getByRole("alert")).toHaveText("Add one thing people buy from you, so we know what to write about.");
   await expect(page.getByLabel("Add something people buy from you")).toBeFocused();
@@ -43,7 +46,7 @@ test("the main button is never blocked by competitors, and its one blocker shows
   await page.getByLabel("Add something people buy from you").fill("walking holidays in italy");
   await page.getByLabel("Add something people buy from you").press("Enter");
   await expect(bar.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
   await expect(page.getByRole("heading", { name: "Creating your content plan" })).toBeVisible();
 
   const { data } = await admin().from("workspaces").select("business_profile").eq("id", ws.id).single();
@@ -128,7 +131,7 @@ test.describe("on a phone", () => {
     void signedIn;
     await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
     const bar = page.locator("div.fixed.bottom-0");
-    const button = bar.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ });
+    const button = bar.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ });
     const barBox = (await bar.boundingBox())!;
     const buttonBox = (await button.boundingBox())!;
     // Full width (16px gutters) and one short line above it.
