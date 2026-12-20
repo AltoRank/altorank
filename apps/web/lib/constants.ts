@@ -43,47 +43,59 @@ export type NavItem = {
 };
 
 export const DASHBOARD_NAV: NavGroup[] = [
-  // The daily loop, flat: see what needs a yes, plan, read, pick keywords,
-  // connect the site. Until 2026-12-02 this was fourteen rows under four
-  // groups, nine of which a new account had no use for in its first week
-  // (empty until Search Console, a CMS or a few weeks of data existed).
-  // Everything else is one click further away under "More", not removed.
   {
-    group: "Main",
+    group: "Today",
     items: [
-      { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: "dashboard" },
-      // Exact, because /content/<id> is the article editor, which belongs to
-      // the list below rather than to the calendar.
-      { id: "calendar", label: "Content planner", href: "/content", icon: "calendar", exact: true },
-      // Its badge counts the drafts waiting for a yes, not every article
-      // (app/(dashboard)/layout.tsx).
+      { id: "dashboard", label: "Today", href: "/dashboard", icon: "dashboard" },
+      // The review badge and the editor belong to Articles, including when
+      // the editor is opened by a deep link under the planner URL.
       { id: "articles", label: "Articles", href: "/articles", icon: "articles", also: ["/content/"] },
-      { id: "keywords", label: "Keywords", href: "/keywords", icon: "keywords" },
-      { id: "integrations", label: "Integrations", href: "/connect", icon: "integrations" },
     ],
   },
   {
-    group: "More",
+    group: "Planning and results",
     items: [
+      {
+        id: "plan",
+        label: "Plan",
+        href: "/content",
+        icon: "calendar",
+        defaultClosed: true,
+        children: [
+          { id: "calendar", label: "Content planner", href: "/content", icon: "calendar", exact: true },
+          { id: "keywords", label: "Keywords", href: "/keywords", icon: "keywords" },
+        ],
+      },
+      {
+        id: "results",
+        label: "Results",
+        href: "/reports",
+        icon: "trend",
+        defaultClosed: true,
+        children: [
+          { id: "reports", label: "Reports", href: "/reports", icon: "reports" },
+          { id: "improvements", label: "Improvements", href: "/improvements", icon: "refresh" },
+          { id: "audits", label: "Site audits", href: "/audits", icon: "search" },
+          { id: "geo", label: "AI visibility", href: "/geo", icon: "trend" },
+          { id: "readiness", label: "Agent readiness", href: "/readiness", icon: "sparkle" },
+          { id: "backlinks", label: "Backlinks", href: "/backlinks", icon: "backlinks" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Tools",
+    items: [
+      { id: "integrations", label: "Integrations", href: "/connect", icon: "integrations" },
       {
         id: "more",
         label: "More",
-        href: "/improvements",
+        href: "/voice",
         icon: "sparkle",
         defaultClosed: true,
         children: [
-          // Rewrites of pages that already rank, each waiting for a yes.
-          { id: "improvements", label: "Improvements", href: "/improvements", icon: "refresh" },
           { id: "voice", label: "Brand voice", href: "/voice", icon: "voice" },
           { id: "linking", label: "Linking", href: "/linking", icon: "link" },
-          { id: "audits", label: "Site audits", href: "/audits", icon: "search" },
-          { id: "readiness", label: "Agent readiness", href: "/readiness", icon: "sparkle" },
-          { id: "geo", label: "AI visibility", href: "/geo", icon: "trend" },
-          { id: "reports", label: "Reports", href: "/reports", icon: "reports" },
-          // Hidden by the layout while there is nothing to show.
-          { id: "backlinks", label: "Backlinks", href: "/backlinks", icon: "backlinks" },
-          // The roster is account management, not a daily section: the
-          // sidebar switcher is where a workspace is chosen.
           { id: "workspaces", label: "Workspaces", href: "/workspaces", icon: "clients" },
         ],
       },

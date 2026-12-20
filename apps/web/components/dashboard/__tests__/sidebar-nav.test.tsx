@@ -24,20 +24,30 @@ function navLinks(at: string, hidden: string[] = ["admin"]): string[] {
 }
 
 describe("the sidebar a customer opens the app to", () => {
-  it("shows the daily loop and Settings, and nothing else, until More is opened", () => {
-    expect(navLinks("/dashboard")).toEqual(["/dashboard", "/content", "/articles", "/keywords", "/connect", "/settings"]);
+  it("keeps daily actions and settings directly accessible", () => {
+    expect(navLinks("/dashboard")).toEqual(["/dashboard", "/articles", "/connect", "/settings"]);
   });
 
-  it("opens More on its own when one of its pages is on screen", () => {
-    const links = navLinks("/voice");
-    for (const href of ["/improvements", "/voice", "/linking", "/audits", "/readiness", "/geo", "/reports", "/workspaces"]) {
-      expect(links).toContain(href);
-    }
+  it.each([
+    ["/voice", ["/voice", "/linking", "/workspaces"]],
+    ["/keywords", ["/content", "/keywords"]],
+    ["/reports", ["/reports", "/improvements", "/audits", "/readiness", "/geo", "/backlinks"]],
+  ] as const)("opens the section containing %s", (path, links) => {
+    expect(navLinks(path)).toEqual(expect.arrayContaining([...links]));
+  });
+
+  it("keeps the editor in Articles and its review badge visible", () => {
+    pathname = "/content/draft-id";
+    const html = renderToStaticMarkup(<Sidebar badges={{ articles: 3 }} hidden={["admin"]} />);
+    expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/articles"[^>]*>[\s\S]*?>3<\/span>/);
+    expect(navLinks(pathname)).not.toContain("/content");
   });
 
   it("still leaves out what the layout hides", () => {
-    expect(navLinks("/voice", ["admin", "backlinks"])).not.toContain("/backlinks");
-    expect(navLinks("/voice", ["admin"])).toContain("/backlinks");
+    expect(navLinks("/reports", ["admin", "backlinks"])).not.toContain("/backlinks");
+    expect(navLinks("/reports", ["admin"])).toContain("/backlinks");
+    expect(navLinks("/reports", [])).toContain("/admin");
+    expect(navLinks("/reports")).not.toContain("/admin");
   });
 
   it("marks Settings as the page on screen for every settings tab", () => {
