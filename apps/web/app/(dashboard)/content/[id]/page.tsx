@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getArticle } from "@/lib/queries/articles";
+import { getArticle, previewClosedArticle } from "@/lib/queries/articles";
 import { getWorkspace } from "@/lib/queries/workspaces";
 import { getIntegrations } from "@/lib/queries/integrations";
 import { getPublishingCadence } from "@/lib/queries/schedule";
@@ -13,7 +13,11 @@ import { fetchKnownPages } from "@/lib/linking/targets";
 import { getLastPublish } from "@/lib/publishing/log";
 import { readShipSchedule, shipLabelFor } from "@/lib/publishing/ship-date";
 import { getArticleValue } from "@/lib/queries/value";
-import { createClient } from "@/lib/supabase/server";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { sessionTrialGate } from "@/lib/billing/body-lock";
+import type { PreviewDelivery } from "@/components/dashboard/editor/preview-publish";
+import { PreviewDraftClosed } from "@/components/dashboard/editor/preview-draft-closed";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { liveLabel } from "@/lib/found-on-site/state";
 import { notFound } from "next/navigation";
 
@@ -30,7 +34,22 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ArticleEditorPage({ params }: Props) {
   const { id } = await params;
   const article = await getArticle(id);
-  if (!article) return notFound();
+  if (!article) {
+    // In the free preview a row the person can see may still be closed to
+    // them. Say so: a 404 reads as "this article is gone".
+    const closed = await previewClosedArticle(id);
+    if (!closed) return notFound();
+    return (
+      <>
+        <PageHead title={closed.title ?? "Article"} backHref="/articles" backLabel="Back to articles" />
+        <PreviewDraftClosed owner={closed.owner} first={closed.first} workspaceId={closed.workspaceId} />
+        {/* The trial box starts the trial of the account in scope. Without
+            this the notice described this article's account while the box
+            sold another one's (someone who owns two accounts). */}
+        <ScopeFollow workspaceId={closed.workspaceId} />
+      </>
+    );
+  }
 
   const workspace = await getWorkspace(article.workspace_id);
   if (!workspace) return notFound();
@@ -79,6 +98,18 @@ export default async function ArticleEditorPage({ params }: Props) {
   // somewhere to publish. Elsewhere Approve means "approved", not "ships".
   const shipsAt = schedule && destinations.length > 0 ? shipLabelFor(schedule, article) : null;
 
+  // getArticle has already checked owner, site and first-draft eligibility.
+  // Read only the account-wide allowance, never another site's article.
+  let previewDelivery: PreviewDelivery | null = null;
+  if (freePreviewEnabled()) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user && await sessionTrialGate(workspace.account_id, user.email ?? null) === "gated") {
+      const { data, error } = await createServiceClient().from("preview_publications")
+        .select("outcome").eq("account_id", workspace.account_id).maybeSingle();
+      previewDelivery = error ? "unavailable" : data?.outcome ?? "available";
+    }
+  }
+
   const dateStr = article.updated_at
     ? new Date(article.updated_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
     : "—";
@@ -106,7 +137,8 @@ export default async function ArticleEditorPage({ params }: Props) {
         article={article}
         workspace={workspace}
         cadence={cadence}
-        needsPlan={needsPlan}
+        needsPlan={needsPlan || Boolean(previewDelivery)}
+        previewDelivery={previewDelivery}
         destinations={destinations}
         integrations={integrations}
         linkableArticles={linkable.length}

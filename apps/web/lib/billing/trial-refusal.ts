@@ -91,3 +91,8 @@ export function trialCancelledMessage(endsAt: string): string {
     `To keep writing, choose Keep my plan on the Billing page.`
   );
 }
+
+/** The preview stays usable when a paid action is declined. */
+export function previewRefusal(action: string): string {
+  return `${action} requires a trial. See Billing for the ${TRIAL_DAYS}-day trial with a card, or keep exploring for free.`;
+}

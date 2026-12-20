@@ -88,12 +88,14 @@ export class WebhookAdapter implements CMSAdapter {
   private url: string;
   private secret: string | undefined;
   private customHeaders: Record<string, string>;
+  private singleAttempt: boolean;
   private onDelivery?: AdapterContext["onDelivery"];
 
   constructor(config: WebhookConfig, context: AdapterContext = {}) {
     this.url = config.url;
     this.secret = config.secret;
     this.customHeaders = config.headers ?? {};
+    this.singleAttempt = context.singleAttempt === true;
     this.onDelivery = context.onDelivery;
   }
 
@@ -116,6 +118,7 @@ export class WebhookAdapter implements CMSAdapter {
       send: () => fetch(this.url, { method: "POST", headers: this.headersFor(body), body }),
       what: `Webhook ${what}`,
       endpoint: this.url,
+      singleAttempt: this.singleAttempt,
       onDelivery: this.onDelivery,
     });
   }

@@ -251,9 +251,9 @@ describe("GET /api/onboard/state", () => {
 
   it("joins the draft once the row points at it", async () => {
     Object.assign(db.tables.onboarding_runs[0], { status: "done", article_id: "a1" });
-    db.tables.articles.push({ id: "a1", title: "T", keyword: "seo agent", word_count: 1200, fact_check_verdict: "clean", status: "review" });
+    db.tables.articles.push({ workspace_id: "ws1", id: "a1", title: "T", keyword: "seo agent", word_count: 1200, fact_check_verdict: "clean", status: "review" });
     const body = await (await state(get("/api/onboard/state?workspaceId=ws1"))).json();
-    expect(body.article).toEqual({ id: "a1", title: "T", keyword: "seo agent", word_count: 1200, fact_check_verdict: "clean", status: "review" });
+    expect(body.article).toMatchObject({ id: "a1", title: "T", keyword: "seo agent", word_count: 1200, fact_check_verdict: "clean", status: "review" });
   });
 
   it("another account's member gets nothing: 403 here, and RLS would hide the row anyway", async () => {

@@ -26,6 +26,7 @@ export { MAX_ATTEMPTS, RETRY_DELAYS_MS, retryable };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface DeliveryOptions {
+  singleAttempt?: boolean;
   /** One HTTP request. Called once per attempt. */
   send: () => Promise<Response>;
   /** Names the operation in the error: "Webhook publish", "WordPress plugin update". */
@@ -64,9 +65,10 @@ export async function deliverWithRetry(opts: DeliveryOptions): Promise<Response>
     }
   };
 
+  const attempts = opts.singleAttempt ? 1 : MAX_ATTEMPTS;
   let lastError = "";
   let lastStatus: number | undefined;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     let res: Response | undefined;
     try {
       res = await opts.send();
@@ -76,7 +78,7 @@ export async function deliverWithRetry(opts: DeliveryOptions): Promise<Response>
     }
 
     if (res?.ok) {
-      await report({ attempt, maxAttempts: MAX_ATTEMPTS, ok: true, status: res.status });
+      await report({ attempt, maxAttempts: attempts, ok: true, status: res.status });
       return res;
     }
 
@@ -84,10 +86,10 @@ export async function deliverWithRetry(opts: DeliveryOptions): Promise<Response>
       lastStatus = res.status;
       lastError = await describe(res);
     }
-    await report({ attempt, maxAttempts: MAX_ATTEMPTS, ok: false, status: res?.status, error: lastError });
+    await report({ attempt, maxAttempts: attempts, ok: false, status: res?.status, error: lastError });
 
     if (res && !retryable(res.status)) break;
-    if (attempt < MAX_ATTEMPTS) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 0);
+    if (attempt < attempts) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 0);
   }
   // Out of attempts, or told no by a status there is no point retrying.
   //
@@ -105,14 +107,14 @@ export async function deliverWithRetry(opts: DeliveryOptions): Promise<Response>
     level: "error",
     source: "cms.delivery",
     message: retryable(lastStatus ?? 0)
-      ? `${opts.what}: gave up after ${MAX_ATTEMPTS} attempts.`
+      ? `${opts.what}: gave up after ${attempts} ${attempts === 1 ? "attempt" : "attempts"}.`
       : `${opts.what}: the endpoint refused it.`,
     context: {
       what: opts.what,
       // A number, not the endpoint: a customer's webhook URL can carry a token
       // in its path, and the host is enough to recognise whose it is.
       host: hostOf(opts),
-      attempts: MAX_ATTEMPTS,
+      attempts,
       lastStatus: lastStatus ?? null,
       lastError,
       retryable: lastStatus === undefined ? true : retryable(lastStatus),

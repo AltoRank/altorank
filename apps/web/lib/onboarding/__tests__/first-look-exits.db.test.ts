@@ -19,6 +19,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { readRecovery } from "../recovery";
 import { connectLocalStack } from "@/lib/__tests__/support/local-db";
 
 const sendTransactionalEmail = vi.fn(async () => undefined);
@@ -74,7 +75,8 @@ describe.skipIf(!STACK)("the first look's exits and outage retry on the local da
 
   it("starts one run, for the provider-down site with no article, and only there", async () => {
     const dispatched: string[] = [];
-    const out = await retryProviderDownRuns(admin, Date.now(), { allowed: async (_db, acc) => acc === account, dispatch: async (id) => void dispatched.push(id) });
+    const sources = new Map<string, string>();
+    const out = await retryProviderDownRuns(admin, Date.now(), { allowed: async (_db, acc) => acc === account, dispatch: async (id, previous) => { dispatched.push(id); sources.set(id, previous); } });
     const mine = out.filter((o) => Object.values(sites).includes(o.workspaceId));
     expect(mine.find((o) => o.workspaceId === sites.down)?.runId).toBeTruthy();
     expect(mine.find((o) => o.workspaceId === sites.written)).toEqual({ workspaceId: sites.written, skipped: "has an article" });
@@ -82,8 +84,12 @@ describe.skipIf(!STACK)("the first look's exits and outage retry on the local da
     const { data: runs } = await admin.from("onboarding_runs").select("id, status").eq("workspace_id", sites.down);
     expect(runs?.length).toBe(2);
     expect(dispatched).toContain(mine.find((o) => o.workspaceId === sites.down)!.runId);
+    const retryId = mine.find(o => o.workspaceId === sites.down)!.runId!;
+    const { data: current } = await admin.from("onboarding_runs").select("*").eq("id", retryId).single();
+    expect((await readRecovery(admin, current!, account, sources.get(retryId)!)).stage).toBe("keywords");
+    await expect(readRecovery(admin, current!, account, randomUUID())).rejects.toThrow("could not be verified");
     // The next night it is no longer the site's latest provider-down run.
-    const again = await retryProviderDownRuns(admin, Date.now(), { allowed: async () => true, dispatch: async () => undefined });
+    const again = await retryProviderDownRuns(admin, Date.now(), { allowed: async (_db, acc) => acc === account, dispatch: async () => undefined });
     expect(again.find((o) => o.workspaceId === sites.down)).toBeUndefined();
   });
 

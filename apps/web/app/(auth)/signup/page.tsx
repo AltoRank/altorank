@@ -12,6 +12,7 @@ import { normalizeDomain, DOMAIN_PATTERN } from "@/lib/growth-plan/build";
 import { checkDomainReachable } from "@/lib/domain/reachable";
 import { EMAIL_SHAPE_MESSAGE, emailLooksDeliverable } from "@/lib/auth/email-shape";
 import { landedAway, resolveOwnSite } from "@/lib/domain/own-site";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { fullArticleOn } from "@/lib/onboarding/full-article-switch";
 import { billingEnabled, TRIAL_DAYS } from "@/lib/stripe";
 import { SignupSteps } from "@/components/auth/signup-steps";
@@ -357,13 +358,15 @@ export default async function SignUpPage(props: {
     <div className="space-y-6">
       <div className="text-center">
         <h1 className="text-2xl font-semibold tracking-tight">
-          {!billingEnabled ? "Get your first article" : fullRead ? "Read your first article before you start a trial" : "Preview your first outline before you start a trial"}
+          {billingEnabled && freePreviewEnabled() ? "Get your first draft" : !billingEnabled ? "Get your first article" : fullRead ? "Read your first article before you start a trial" : "Preview your first outline before you start a trial"}
         </h1>
         <p className="mt-2 text-sm text-ink-2">
-          {prefilled ? "We’ll read " + prefilled : "Paste your website. We’ll read it"}, find topics for your audience and draft your first article.
+          {prefilled ? "We’ll read " + prefilled : "Paste your website. We’ll read it"}, find topics for your audience and {billingEnabled && freePreviewEnabled() ? "write your first draft" : "draft your first article"}.
           {billingEnabled && (
             <span className="mt-2 block">
-              {fullRead ? "Read it free. Editing and export" : "Preview the outline free. Full access and export"} require a {TRIAL_DAYS}-day trial with a card.
+              {freePreviewEnabled()
+                ? "Edit and export your first draft free. No card required."
+                : <>{fullRead ? "Read it free. Editing and export" : "Preview the outline free. Full access and export"} require a {TRIAL_DAYS}-day trial with a card.</>}
             </span>
           )}
         </p>

@@ -1,3 +1,4 @@
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import type { Metadata } from "next";
 import { readNotice } from "@/lib/auth/notice";
 import { redirect } from "next/navigation";
@@ -59,7 +60,9 @@ export default async function FirstSitePage(props: {
         <div className="text-center">
           <h1 className="text-2xl font-semibold tracking-tight">What&rsquo;s your website?</h1>
           <p className="mt-2 text-sm text-ink-3">
-            We read it, plan your next month and write the first article. You read it before we ask for a card.
+            {freePreviewEnabled()
+              ? "We’ll look for topics that fit your site. Edit and export your first draft without a card."
+              : "We read your site and look for a topic for your first article."}
           </p>
         </div>
 

@@ -210,10 +210,11 @@ const num = (v: unknown): number => {
  * settle that times out leaves the claim at its estimate; a room that cannot
  * be read is null.
  */
-export function runBudget(db: SupabaseClient, runId: string): RunBudget {
+export function runBudget(db: SupabaseClient, runId: string, preview = false): RunBudget {
   return {
     runId,
     async claim(stage, wantUsd, minUsd) {
+      if (preview) return previewClaim(db, runId, null, stage, wantUsd, minUsd);
       const { data, error } = await bounded(db.rpc("run_budget_claim", { p_run_id: runId, p_stage: stage, p_want: wantUsd, p_min: minUsd }));
       if (error) throw new Error(error.message);
       return data === null || data === undefined ? null : num(data);
@@ -223,10 +224,32 @@ export function runBudget(db: SupabaseClient, runId: string): RunBudget {
       if (error) throw new Error(error.message);
     },
     async room(stage) {
-      const { data, error } = await bounded(db.rpc("run_budget_room", { p_run_id: runId, p_stage: stage }));
+      const { data, error } = await bounded(db.rpc(preview ? "preview_budget_room" : "run_budget_room", { p_run_id: runId, p_stage: stage }));
       if (error || data === null || data === undefined) return null;
       return num(data);
     },
+  };
+}
+
+async function previewClaim(
+  db: SupabaseClient, runId: string | null, doorId: string | null, stage: SpendStage, wantUsd: number, minUsd: number,
+): Promise<number | null> {
+  const { data, error } = await bounded(db.rpc("preview_spend_claim", {
+    p_run_id: runId, p_door_id: doorId, p_stage: stage, p_want: wantUsd, p_min: minUsd,
+  }));
+  if (error) throw new Error(error.message);
+  const grant = Number(data);
+  return Number.isFinite(grant) && grant > 0 && grant >= minUsd && grant <= wantUsd ? grant : null;
+}
+
+/** One persisted wizard press. Gross reservations stay charged even when a
+ * provider supplies no price. Actual charges still go to provider_spend. */
+export function wizardBudget(db: SupabaseClient, doorId: string): RunBudget {
+  return {
+    runId: doorId,
+    claim: (stage, want, min) => previewClaim(db, null, doorId, stage, want, min),
+    async settle() {},
+    async room() { return null; },
   };
 }
 
@@ -276,9 +299,12 @@ export async function openRunBudget(
 export async function openFirstLookBudget(
   db: SupabaseClient,
   run: { runId: string; workspaceId: string | null },
+  preview = false,
 ): Promise<{ budget: RunBudget; read: () => Promise<RunBudgetState | null> }> {
   const opened = await openRunBudget(db, run).catch(() => null);
-  if (opened) return { budget: opened, read: () => readRunBudget(db, run.runId).catch(() => null) };
+  if (opened) return { budget: preview ? runBudget(db, run.runId, true) : opened, read: () => readRunBudget(db, run.runId).catch(() => null) };
+  // No local fallback can account for another worker's prior claims.
+  if (preview) throw new Error("Cannot verify the free setup budget. Please try again later.");
   console.error(`[spend] run ${run.runId}: the first look is bounded in memory instead; apply migration 106`);
   const ceilingUsd = firstLookCeiling();
   const memory = memoryRunBudget(run.runId, ceilingUsd, firstLookReserves(ceilingUsd));
@@ -298,7 +324,9 @@ export async function loadRunBudget(db: SupabaseClient, runId: string): Promise<
  * migration 106, a run the worker opened before this shipped) - the draft's
  * reserve alone, held in this invocation. Never unbounded.
  */
-export async function loadDraftBudget(db: SupabaseClient, runId: string): Promise<RunBudget> {
+export async function loadDraftBudget(db: SupabaseClient, runId: string, preview = false): Promise<RunBudget> {
+  // A missing row or unavailable RPC refuses all preview claims.
+  if (preview) return runBudget(db, runId, true);
   const loaded = await loadRunBudget(db, runId).catch(() => null);
   if (loaded) return loaded;
   console.error(`[spend] run ${runId}: no budget row for its first draft; the draft is held to its reserve in memory`);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { WhatWeUnderstood } from "../what-we-understood";
+import { FreePreviewContext } from "../free-preview";
 import { EMPTY_PROFILE } from "@/lib/onboarding/profile-shape";
 
 // The panel beside a live first look, as markup: the restart it offers while
@@ -36,6 +37,18 @@ describe("What we understood: correcting it before the first article", () => {
     expect(text(html)).toContain("Something off? Settings opens when your trial starts.");
     // The old line promised Settings "once you are in", which the trial gate keeps shut.
     expect(text(html)).not.toContain("once you are in");
+  });
+
+  it("does not say Settings waits for a trial in the free preview, where it is open", () => {
+    const html = text(
+      renderToStaticMarkup(
+        <FreePreviewContext.Provider value>
+          <WhatWeUnderstood profile={EMPTY_PROFILE} domain="example.com" />
+        </FreePreviewContext.Provider>,
+      ),
+    );
+    expect(html).toContain("Change it in Settings once your first draft is ready");
+    expect(html).not.toContain("when your trial starts");
   });
 
   it("says it is stopping while the stop is on its way, and cannot be pressed twice", () => {

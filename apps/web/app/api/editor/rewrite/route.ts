@@ -3,7 +3,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@/lib/supabase/server";
 import { canSpend } from "@/lib/billing/spend-gate";
 import { sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
-import { BODY_LOCKED_MESSAGE } from "@/lib/billing/trial-refusal";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { BODY_LOCKED_MESSAGE, previewRefusal } from "@/lib/billing/trial-refusal";
 import { takeDoor } from "@/lib/billing/spend-doors";
 import { withSpendScope } from "@/lib/billing/spend-scope";
 import { readArticlesWhole } from "@/lib/articles/body-read";
@@ -90,7 +91,7 @@ export async function POST(request: NextRequest) {
   // actions refused a gated account (app/actions/editor-ai.ts) and this one
   // did not, so the body lock is asked here the same way.
   if (await sessionBodyLockedForWorkspace(article.workspace_id as string)) {
-    return Response.json({ error: BODY_LOCKED_MESSAGE, reason: "trial_required" }, { status: 403 });
+    return Response.json({ error: freePreviewEnabled() ? previewRefusal("AI rewriting") : BODY_LOCKED_MESSAGE, reason: "trial_required" }, { status: 403 });
   }
 
   // Billed to the article's account, read through the person's client so RLS
