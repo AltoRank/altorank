@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -42,6 +44,7 @@ function paceButtonLabel(pace: number | null | undefined): string {
  * not otherwise need.
  */
 export function ArticlesPlanPopover() {
+  const ask = usePreviewTrial();
   const { active } = useWorkspace();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -67,7 +70,7 @@ export function ArticlesPlanPopover() {
 
   return (
     <div className="relative" ref={wrapRef}>
-      <Button size="sm" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog">
+      <Button size="sm" onClick={() => ask ? ask("automate") : setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog">
         <Icons.calendar size={13} />
         {paceButtonLabel(active.auto_generate_weekly_limit ?? null)}
         <Icons.caretDown size={12} className="text-ink-3" />

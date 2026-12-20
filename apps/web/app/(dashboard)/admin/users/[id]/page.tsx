@@ -10,6 +10,7 @@ import { STEP_EVENT_SOURCE } from "@/lib/onboarding/step-names";
 import { signupEventsByUser, userOrigin, type SignupEventRow } from "@/lib/admin/user-origin";
 import {
   FUNNEL_STAGES,
+  accountActivity,
   buildJourney,
   firstStepsByUser,
   runOutcome,
@@ -37,7 +38,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Enough for any one account's history; a busier one says it was cut. */
 const EVENT_LIMIT = 500;
 
-type EventRow = { id: string; created_at: string; level: "info" | "warn" | "error"; source: string; message: string; context: Record<string, unknown> | null };
+type EventRow = { id: string; account_id: string | null; created_at: string; level: "info" | "warn" | "error"; source: string; message: string; context: Record<string, unknown> | null };
 type WorkspaceRow = { id: string; domain: string | null; status: string | null; detected_platform: string | null; language: string | null; created_at: string; first_analysed_at: string | null };
 type ArticleRow = { id: string; workspace_id: string; title: string | null; keyword: string | null; status: string; word_count: number | null; created_at: string; published_at: string | null; found_on_site_at: string | null };
 type AccountRow = { id: string; name: string; plan: PlanTier | null; plan_status: string | null; trial_ends_at: string | null; attribution_source: string | null; attribution_note: string | null; created_at: string };
@@ -94,7 +95,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
     accountId ? admin.from("gate_visits").select("day, seen_at").eq("account_id", accountId).order("seen_at") : none,
     admin
       .from("system_events")
-      .select("id, created_at, level, source, message, context")
+      .select("id, account_id, created_at, level, source, message, context")
       .or(accountId ? `account_id.eq.${accountId},context->>userId.eq.${id}` : `context->>userId.eq.${id}`)
       .order("created_at", { ascending: false })
       .limit(EVENT_LIMIT),
@@ -133,6 +134,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
     account,
     site: workspaces[0]?.domain ?? null,
     steps: firstStepsByUser(events.filter((e) => e.source === STEP_EVENT_SOURCE)).get(id),
+    activity: accountId ? accountActivity(events.filter((e) => e.source === STEP_EVENT_SOURCE)).get(accountId) : undefined,
     runs,
     firstArticleAt: articles[0]?.created_at ?? null,
   });

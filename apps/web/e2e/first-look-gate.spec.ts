@@ -3,6 +3,7 @@ import { admin, signIn } from "./fixtures/account";
 import { fakeStripe, liveCheckouts } from "./fixtures/fake-stripe";
 import type { Page } from "@playwright/test";
 import { createHmac } from "node:crypto";
+import { readableHtml } from "@/lib/onboarding/readable-html";
 import { SERVICE_ROLE_KEY } from "./fixtures/env";
 
 /**
@@ -32,7 +33,7 @@ async function shot(page: Page, name: string) {
 async function startSetup(page: Page) {
   await page.goto("/onboarding");
   await expect(page.getByRole("heading", { name: "Check what we found" })).toBeVisible();
-  await page.getByRole("button", { name: /^(Write my first article|Plan my first articles)$/ }).click();
+  await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
 }
 
 test("one clock to the gate, a price box that sells, a bar on the same plan, and a soft exit", async ({ page, signedIn }) => {
@@ -135,7 +136,12 @@ test("with auto-start on, the run starts by itself and shows what it read beside
   await expect(page.getByText("about 3 minutes in all")).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Check what we found" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "What we understood" })).toBeVisible();
+  await expect(page.getByText("Draft emails are on.", { exact: false })).toBeVisible();
+  const details = page.getByText("Setup details", { exact: true });
+  await expect(page.getByRole("list", { name: "What setup is doing" })).toBeHidden();
   await shot(page, "v2-build-1280");
+  await details.click();
+  await expect(page.getByRole("list", { name: "What setup is doing" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Your first article is (written|being written)/ })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("aside[aria-label='Your trial']")).toBeVisible();
 });
@@ -443,6 +449,30 @@ test.describe("the article's table on a phone", () => {
     viewport: { width: 375, height: 740 },
     isMobile: true,
     hasTouch: true,
+  });
+
+  test("a keyboard reaches both citations and the trial terms with reduced motion", async ({ page, account }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await seedOutlinedArticle(account);
+    await forceGate(page);
+    const sources = '<p><a href="https://example.org/a">First source</a> and <a href="https://example.org/b">Second source</a></p>';
+    await streamArticle(page, readableHtml(sources + articleHtml()), { slices: 0 });
+    await signIn(page, account.email, "/onboarding");
+    const first = page.getByRole("link", { name: "First source" });
+    const second = page.getByRole("link", { name: "Second source" });
+    await expect(second).toBeVisible();
+    await first.focus();
+    await page.keyboard.press("Tab");
+    await expect(second).toBeFocused();
+    await expect(second).toHaveCSS("outline-style", "solid");
+    await expect(second).toHaveAttribute("target", "_blank");
+    await page.keyboard.press("Shift+Tab");
+    await expect(first).toBeFocused();
+    const jump = page.locator('a[href="#start-trial"]').first();
+    await jump.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#start-trial")).toBeFocused();
+    await expect(page.locator("#start-trial")).toBeInViewport();
   });
 
   test("keeps its words whole and scrolls sideways", async ({ page, account }) => {

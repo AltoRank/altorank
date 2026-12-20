@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { recordOnboardingStep } from "@/lib/onboarding/step-events";
+import { after, NextResponse } from "next/server";
 import type Stripe from "stripe";
 import {
   getStripe,
@@ -280,10 +281,22 @@ export async function POST(request: Request) {
 
 async function handleEvent(supabase: ReturnType<typeof createServiceClient>, event: Stripe.Event): Promise<void> {
   switch (event.type) {
+    case "checkout.session.expired":
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
       const accountId =
         session.metadata?.account_id ?? session.metadata?.agency_id ?? session.client_reference_id ?? undefined;
+      // Stripe can expire an attempt when a person switches plans, too.
+      // Neither terminal session state by itself establishes a trial.
+      if (accountId && session.id) {
+        after(async () => {
+          await recordOnboardingStep(supabase, {
+            accountId, workspaceId: null, userId: null, checkoutId: session.id,
+            step: event.type === "checkout.session.expired" ? "checkout_expired" : "checkout_completed",
+          });
+        });
+      }
+      if (event.type === "checkout.session.expired") break;
       const subscriptionId =
         typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
       const customerId = typeof session.customer === "string" ? session.customer : session.customer?.id;
@@ -669,6 +682,13 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
       // A reinstatement that did not land left a paid account past due, and
       // lapsing, under a 200. Thrown so Stripe delivers the payment again.
       if (error) throw new Error(`invoice.paid: could not reinstate the plan (${error.message})`);
+      // Keep zero-dollar trial invoices and one-off charges out of conversion.
+      // An account key deduplicates webhook retries and subsequent renewals.
+      if (invoice.amount_paid > 0 && invoice.parent?.subscription_details?.subscription) {
+        await recordOnboardingStep(supabase, {
+          step: "first_payment", accountId: account.id, workspaceId: null, userId: null,
+        });
+      }
       break;
     }
   }

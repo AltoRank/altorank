@@ -62,6 +62,7 @@ export function OnboardingProgress({
   onStartedAt,
   onRun,
   understood,
+  draftEmails,
   articleExists = false,
   foldsInto = null,
 }: {
@@ -115,6 +116,7 @@ export function OnboardingProgress({
   onRun?: (runId: string) => void;
   /** What the site read found, shown beside the loading screen while the run is live. */
   understood?: React.ReactNode;
+  draftEmails?: boolean | null;
   /** The site has an article, whether or not this run wrote it (`outcomeSince`). */
   articleExists?: boolean;
 }) {
@@ -133,7 +135,9 @@ export function OnboardingProgress({
   // - the workspace list refreshing after creation, for one - cannot re-run
   // that effect and clear its timer.
   const onDoneRef = useRef(onDone);
-  onDoneRef.current = onDone;
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
   // The same, for the run id: the start effect must not re-run for it.
   const onRunRef = useRef(onRun);
   useEffect(() => {
@@ -284,7 +288,9 @@ export function OnboardingProgress({
   // draft still in flight (first-draft-live) and shows whatever did complete.
   const finished = isTerminal(state);
   const onStateRef = useRef(onState);
-  onStateRef.current = onState;
+  useEffect(() => {
+    onStateRef.current = onState;
+  }, [onState]);
   useEffect(() => {
     onStateRef.current?.(state);
   }, [state]);
@@ -339,7 +345,7 @@ export function OnboardingProgress({
 
   if (variant === "first-look") {
     if (!finished) {
-      return <SetupLoading workspaceId={workspaceId} domain={domain} state={state} report={report} startedAt={startedAt} reconnecting={reconnecting} refused={refused} understood={understood} log={<RunLog steps={state.steps} preTrial={preTrial} />} />;
+      return <SetupLoading workspaceId={workspaceId} domain={domain} state={state} report={report} startedAt={startedAt} reconnecting={reconnecting} refused={refused} understood={understood} draftEmails={draftEmails} log={<RunLog steps={state.steps} preTrial={preTrial} />} />;
     }
     const scheduledCount = state.planned.length;
     const heldCount = lockHeld ? state.held?.count ?? 0 : 0;

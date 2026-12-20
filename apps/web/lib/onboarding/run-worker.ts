@@ -18,6 +18,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/server";
 import { canSelfInvoke, dispatchFirstDraft } from "@/lib/content/fan-out";
 import { announceDraftBatch } from "@/lib/email/draft-batch";
+import { readRecovery } from "./recovery";
 import { runOnboarding } from "./pipeline";
 import { RunRecorder, RUN_COLUMNS, stampRun } from "./run-store";
 import type { OnboardingRunRow } from "./events";
@@ -45,6 +46,7 @@ export interface ExecuteResult {
 export interface ExecuteDeps {
   supabase?: SupabaseClient;
   run?: typeof runOnboarding;
+  previousId?: string;
   dispatch?: typeof dispatchFirstDraft;
   canDispatch?: () => boolean;
   announce?: typeof announceDraftBatch;
@@ -194,11 +196,13 @@ export async function runClaimed(run: OnboardingRunRow, deps: ExecuteDeps = {}):
   const watch = watchForStop(supabase, runId);
   let result: Awaited<ReturnType<typeof runOnboarding>>;
   try {
+    const recovery = deps.previousId ? await readRecovery(supabase, run, workspace.account_id, deps.previousId) : undefined;
     result = await (deps.run ?? runOnboarding)(supabase, workspace, recorder.record, {
       firstDraft: canDispatch ? "dispatch" : "inline",
       runId,
       clock,
       stop: watch.signal,
+      recovery,
       // Every phase so far on the row first: a stop decided on "still finding
       // searches" then either landed before this look or is refused by the
       // row it reads (run-store.ts, stopRunToChange).

@@ -51,6 +51,24 @@ describe("a first look's reads, kept for replay", () => {
     await expect(replayOf(stored).serp("never read")).rejects.toThrow(/No stored results page/);
   });
 
+  it.each(["same", "other-site", "other-market", "other-profile"])("checks saved topics against live results on a retry (%s)", async (variant) => {
+    const { db, tables } = seed();
+    tables.first_look_replays = [{
+      run_id: "source", workspace_id: variant === "other-site" ? "ws2" : "ws1",
+      version: FIRST_LOOK_REPLAY_VERSION, outcome: "provider", language_code: "en",
+      location_code: variant === "other-market" ? 2840 : 2826,
+      asked: { suggested: [topic("how much does a garden office cost")], secondAsk: [],
+        ...(variant === "other-profile" ? { fingerprint: "changed" } : {}) },
+    }];
+    const ask = vi.fn(async () => JSON.stringify({ topics: [topic("how to insulate a garden office")] }));
+    const serp = vi.fn(async (q: string) => articles(q));
+    const result = await planFirstLook(db, "ws1", { ...options, firstLook: { serps: new Map() }, ask, serp, previousRunId: "source" });
+    expect(serp).toHaveBeenCalled();
+    expect(result.plan[0]?.term).toBe(variant === "same" ? "how much does a garden office cost" : "how to insulate a garden office");
+    expect(ask).toHaveBeenCalledTimes(variant === "same" ? 0 : 1);
+    expect(result.asked.fingerprint).toBeTruthy();
+  });
+
   it("writes one row per run, and never holds the run when the write fails", async () => {
     const { db, tables } = memoryDb({ first_look_replays: [] });
     const row = replayRow({ runId: "run1", workspaceId: "ws1", languageCode: "en", locationCode: 2826, result: { outcome: "none", summary: { suggested: 1, rejected: {}, resultsRead: 0, resultsFailed: 0, noEvidence: 0, planned: 0, ready: 0, modelCalls: 1 }, reads: [], asked: { suggested: [topic("garden office cost") as never], secondAsk: [] } } });

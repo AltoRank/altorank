@@ -12,6 +12,9 @@ import { normalizeDomain, DOMAIN_PATTERN } from "@/lib/growth-plan/build";
 import { checkDomainReachable } from "@/lib/domain/reachable";
 import { EMAIL_SHAPE_MESSAGE, emailLooksDeliverable } from "@/lib/auth/email-shape";
 import { landedAway, resolveOwnSite } from "@/lib/domain/own-site";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { fullArticleOn } from "@/lib/onboarding/full-article-switch";
+import { billingEnabled, TRIAL_DAYS } from "@/lib/stripe";
 import { SignupSteps } from "@/components/auth/signup-steps";
 import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_MAX_AGE, PENDING_SIGNUP_USER_COOKIE, TAKEN_SIGNUP_COOKIE, TAKEN_SIGNUP_MAX_AGE } from "@/lib/auth/pending-signup";
 import { isAddressTaken } from "@/lib/auth/address-taken";
@@ -303,6 +306,7 @@ export default async function SignUpPage(props: {
   const shownError = readNotice(searchParams);
   const domain = normalizeDomain(searchParams?.domain ?? "");
   const prefilled = DOMAIN_PATTERN.test(domain) ? domain : null;
+  const fullRead = !billingEnabled || fullArticleOn();
   // Read the same way the action reads them, so only values that pass the
   // shape checks are ever echoed into the form. A visitor who came straight
   // here (an AI answer's link, a bookmark) brings no `ref`, so the Referer
@@ -353,11 +357,18 @@ export default async function SignUpPage(props: {
   return (
     <div className="space-y-6">
       <div className="text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Read your first article before you start a trial</h1>
-        <p className="mt-2 text-sm text-ink-3">
-          {prefilled
-            ? `We read ${prefilled}, plan your next month and write the first article. You read it before we ask for a card.`
-            : "Paste your website. We read it, plan your next month and write the first article. You read it before we ask for a card."}
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {billingEnabled && freePreviewEnabled() ? "Get your first draft" : !billingEnabled ? "Get your first article" : fullRead ? "Read your first article before you start a trial" : "Preview your first outline before you start a trial"}
+        </h1>
+        <p className="mt-2 text-sm text-ink-2">
+          {prefilled ? "We’ll read " + prefilled : "Paste your website. We’ll read it"}, find topics for your audience and {billingEnabled && freePreviewEnabled() ? "write your first draft" : "draft your first article"}.
+          {billingEnabled && (
+            <span className="mt-2 block">
+              {freePreviewEnabled()
+                ? "Edit and export your first draft free. No card required."
+                : <>{fullRead ? "Read it free. Editing and export" : "Preview the outline free. Full access and export"} require a {TRIAL_DAYS}-day trial with a card.</>}
+            </span>
+          )}
         </p>
       </div>
 

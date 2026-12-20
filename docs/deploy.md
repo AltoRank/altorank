@@ -306,6 +306,7 @@ route stops handling any of them or this table drifts from that list:
 
 | Event | Without it |
 |---|---|
+| `checkout.session.expired` | expired checkout attempts are invisible in onboarding events |
 | `checkout.session.completed` | `plan_status` never becomes active after checkout |
 | `customer.subscription.trial_will_end` | no reminder email three days before a card trial's first charge, though the trial-started email promises one |
 | `customer.subscription.created` | a subscription started outside our checkout is never mapped to an account |

@@ -48,6 +48,21 @@ describe("the loading screen's centre", () => {
     expect(html).not.toMatch(/usually about 1:32/);
   });
 
+  it("shows a real candidate before a topic has been chosen, with email status from the start", () => {
+    const checking = state({
+      steps: [{ phase: "planning", status: "active", checking: { terms: ["which acme kit"], judged: 0, qualified: 0 } }],
+    });
+    const view = (draftEmails?: boolean | null) => text(renderToStaticMarkup(
+      <SetupLoading workspaceId="ws1" domain="acme-shop.example" state={checking} report={null} startedAt={null} log={null} draftEmails={draftEmails} />,
+    ));
+    expect(view(true)).toContain("Draft emails are on");
+    expect(view(false)).toContain("Draft emails are off");
+    expect(view(null)).toContain("Check draft email settings");
+    expect(view()).not.toContain("Draft emails");
+    expect(view()).toContain("“which acme kit” We’re checking");
+    expect(view()).not.toContain("We chose this topic");
+  });
+
   it("says when it lost the server for a moment, without ending anything", () => {
     const html = text(renderToStaticMarkup(<SetupLoading workspaceId="ws1" domain="acme-shop.example" state={state()} report={null} startedAt={null} log={null} reconnecting />));
     expect(html).toContain("Reconnecting");

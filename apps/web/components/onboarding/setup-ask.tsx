@@ -14,12 +14,10 @@
 // topics instead of filtering them (lib/onboarding/first-look-plan.ts), so a
 // new run no longer ends here; a run recorded before that still renders it.
 
-import { MEMBER_CANNOT_BUY, TrialOffer, TrialPriceBox } from "@/components/billing/trial-offer";
-import { StartTrialButton } from "@/components/billing/start-trial-button";
+import { TrialOffer, TrialPriceBox } from "@/components/billing/trial-offer";
 import type { BillingInterval, SelfServePlan } from "@/lib/stripe";
-import { priceLine, stickyOfferLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
-import { asksForCard, asksWithOffer, type SetupEnding } from "@/lib/onboarding/setup-retry";
-import { TRIAL_DAYS } from "@/lib/stripe";
+import type { TrialOfferFacts } from "@/lib/billing/trial-offer";
+import { asksForCard, type SetupEnding } from "@/lib/onboarding/setup-retry";
 import { judgedRows, type EmptyPool } from "@/lib/onboarding/events";
 import { trackStep } from "@/lib/onboarding/track-step";
 import { currentViewport } from "@/lib/onboarding/step-props";
@@ -105,15 +103,23 @@ export function SetupAsk({
         <p className="m-0 text-[12.5px] text-ink-2">Nothing has been charged, and nothing is written until you say so.</p>
       </>
     );
-  // Our provider's outage: no card, no retry button, nobody promised beyond
-  // what the heading says (the overnight retry and its email).
-  if (ending === "provider-down")
+  // The free attempt may already be spent. Never offer an ineligible retry
+  // or make a subscription the remedy for a missing first article.
+  if (ending === "first-failed" || ending === "no-article" || ending === "recovering" || ending === "provider-down") {
     return (
       <>
         {shown}
-        <NothingPlannedNote />
+        <div className="rounded-[10px] border border-line bg-panel p-5" data-testid="setup-recovery">
+          <p className="m-0 text-sm font-medium">Nothing has been charged.</p>
+          <p className="mt-2 text-sm text-ink-2">
+            Email us with your website address so we can look into the missing draft.
+          </p>
+          <a className="inline-flex min-h-11 items-center text-sm text-accent-ink underline underline-offset-4"
+            href="mailto:hello@altorank.co?subject=Help%20with%20my%20first%20draft">hello@altorank.co</a>
+        </div>
       </>
     );
+  }
   if (!asksForCard(ending))
     return (
       <>
@@ -121,41 +127,6 @@ export function SetupAsk({
         <NothingPlannedNote />
       </>
     );
-  // No article to show for it: say nothing was charged first, and keep the
-  // trial as one quiet button rather than the full box.
-  if (!asksWithOffer(ending)) {
-    return (
-      <>
-        {shown}
-        <TrackStep step="gate_shown" />
-        <div className="rounded-[10px] border border-line bg-panel p-5" data-testid="quiet-trial-ask">
-          <p className="m-0 text-[13.5px] font-medium text-ink">Nothing has been charged.</p>
-          {canBuy ? (
-            <>
-              {/* first-failed: the heading already says the trial writes it
-                  again. no-article: nothing was ever written, so "again" was
-                  false (verified finding "quiet-box-329", 2026-10-18). */}
-              {ending === "no-article" && (
-                <p className="m-0 mt-1.5 text-[13px] leading-[1.6] text-ink-2">
-                  Start the {TRIAL_DAYS}-day trial and your first article is written from the plan.
-                </p>
-              )}
-              {/* The price before the click, as the full box says it. */}
-              <p className="m-0 mt-1.5 text-[13px] leading-[1.6] text-ink-2" data-testid="quiet-trial-price">
-                {offer ? priceLine("month", offer.facts) : stickyOfferLine("month")}
-              </p>
-              <div className="mt-3">
-                <StartTrialButton returnTo={returnTo} variant="default" surface="quiet_box" />
-              </div>
-            </>
-          ) : (
-            <p className="m-0 mt-1.5 text-[13px] leading-[1.6] text-ink-2">{MEMBER_CANNOT_BUY}</p>
-          )}
-        </div>
-        {below}
-      </>
-    );
-  }
   // The gate is the card ask: shown is when this renders it (onboarding.step).
   return (
     <>

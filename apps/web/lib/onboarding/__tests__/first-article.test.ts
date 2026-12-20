@@ -106,6 +106,17 @@ describe("toFirstArticleCard", () => {
     expect(bytes).not.toContain("research.example");
   });
 
+  it("keeps the unchecked reason without exposing any report text", () => {
+    const card = (unchecked: string) => {
+      const fact_checks = { unchecked, claims: [{ sentence: INTRO }] };
+      return toFirstArticleCard({ ...row, fact_check_verdict: "unchecked", fact_checks }, { domain: null, scheduledDate: null, more: 0 });
+    };
+    expect(card("nothing_to_check").unchecked).toBe("nothing_to_check");
+    expect(card("language").unchecked).toBe("language");
+    expect(card(INTRO).unchecked).toBeUndefined();
+    expect(JSON.stringify(card("nothing_to_check"))).not.toContain(INTRO);
+  });
+
   it("says nothing about a verdict it does not recognise", () => {
     expect(toFirstArticleCard({ ...row, fact_check_verdict: null }, { domain: null, scheduledDate: null, more: 0 }).verdict).toBeNull();
   });
@@ -195,7 +206,7 @@ describe("loadFirstArticle", () => {
   it("reads the text on the server, for the one article, and never through the caller's client", async () => {
     const fact = await loadFirstArticle(fakeClient({ written, entry: null }), "ws", "acme-agency.example");
     expect(fact.article?.outline).toEqual(["Neden önemli", "Nasıl başlanır"]);
-    expect(serverReads).toEqual([["a1", "content"]]);
+    expect(serverReads).toEqual([["a1", "content, fact_checks"]]);
     const bytes = JSON.stringify(fact);
     expect(bytes).not.toContain(INTRO);
     expect(bytes).not.toContain(PARAGRAPH);

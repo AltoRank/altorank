@@ -23,6 +23,15 @@ async function settle<T>(p: Promise<T>): Promise<T> {
 }
 
 describe("WebhookAdapter retries", () => {
+  it("does not replay a one-time publication after an ambiguous connection failure", async () => {
+    const attempts: DeliveryAttempt[] = [];
+    const adapter = new WebhookAdapter(config, { singleAttempt: true, onDelivery: (a) => void attempts.push(a) });
+    mockFetch.mockRejectedValueOnce(new Error("ECONNRESET"));
+    await expect(settle(adapter.publish({ id: "a1", title: "T", html: "<p>x</p>", slug: "t" }))).rejects.toThrow();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(attempts).toMatchObject([{ attempt: 1, maxAttempts: 1, ok: false }]);
+  });
+
   it("retries on a network error and a 5xx, then succeeds, reporting every attempt", async () => {
     const attempts: DeliveryAttempt[] = [];
     const adapter = new WebhookAdapter(config, { onDelivery: (a) => void attempts.push(a) });

@@ -19,6 +19,7 @@ vi.mock("@/lib/billing/quota", async (importOriginal) => {
   return { ...actual, getQuota: (...args: unknown[]) => getQuota(...args) };
 });
 
+import { withSpendScope } from "../spend-scope";
 const { canSpend } = await import("../spend-gate");
 
 const quota = (over: Partial<Quota> = {}): Quota => ({
@@ -276,6 +277,31 @@ describe("a trial-gated account spends on setup and nothing after it", () => {
   // the editor's whole-article rewrite, keyword suggestions over the agent
   // API and a re-crawl all ran before the trial.
   const gated = (used: number) => freeTier(used, { trialEligible: true });
+
+  it.each([0, 1])("blocks optional spend even when the preview has used %i drafts", async (used) => {
+    vi.stubEnv("FREE_PREVIEW_ENABLED", "1");
+    try {
+      getQuota.mockResolvedValue(gated(used));
+      for (const action of ["draft", "keyword-research", "keyword-scoring", "site-audit", "voice-training",
+        "serp-lookup", "backlink-lookup", "refresh", "recommendations", "geo-probe", "scheduled-work"] as const) {
+        expect(await canSpend(client(), "a", { action })).toMatchObject({ allowed: false, reason: "trial-required" });
+      }
+      const budget = { runId: "run", claim: vi.fn(), settle: vi.fn(), room: vi.fn() };
+      await withSpendScope({ job: "onboarding", budget, runId: budget.runId, workspaceId: "w" }, async () => {
+        for (const workspaceId of ["w", "other"]) {
+          const result = await canSpend(client(), "a", { action: "keyword-research", workspaceId });
+          expect(result.allowed).toBe(used === 0 && workspaceId === "w");
+        }
+      });
+      for (const action of ["wizard-read", "setup"] as const) {
+        expect((await canSpend(client(), "a", { action })).allowed).toBe(used === 0);
+      }
+      getQuota.mockResolvedValue(quota({ reason: "plan", limit: 30, remaining: 29 }));
+      expect((await canSpend(client(), "a", { action: "keyword-research" })).allowed).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("allows setup: nothing is written yet", async () => {
     getQuota.mockResolvedValue(gated(0));

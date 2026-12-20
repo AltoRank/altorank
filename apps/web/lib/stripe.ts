@@ -282,6 +282,7 @@ export const PLAN_FEATURES: Record<PlanTier, string[]> = {
  * Another test checks the table in docs/deploy.md ("Stripe") against it.
  *
  * What breaks when one is missing:
+ *   checkout.session.expired        no expiration signal for checkout attempts
  *   checkout.session.completed      plan_status never goes active after checkout
  *   customer.subscription.trial_will_end
  *                                   no reminder email three days before a card
@@ -297,6 +298,7 @@ export const PLAN_FEATURES: Record<PlanTier, string[]> = {
  */
 export const REQUIRED_STRIPE_EVENTS = [
   "checkout.session.completed",
+  "checkout.session.expired",
   "customer.subscription.trial_will_end",
   "customer.subscription.created",
   "customer.subscription.updated",

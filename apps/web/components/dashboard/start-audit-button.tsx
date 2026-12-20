@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -22,6 +24,7 @@ import posthog from "posthog-js";
  */
 export function StartAuditButton({ workspaceId }: { workspaceId: string }) {
   const [pending, startTransition] = useTransition();
+  const ask = usePreviewTrial();
   const router = useRouter();
 
   return (
@@ -29,7 +32,7 @@ export function StartAuditButton({ workspaceId }: { workspaceId: string }) {
       size="sm"
       variant="accent"
       disabled={pending}
-      onClick={() =>
+      onClick={() => ask ? ask("audit") :
         startTransition(async () => {
           try {
             const res = await startDomainAudit(workspaceId);

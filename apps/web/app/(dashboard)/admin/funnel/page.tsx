@@ -10,6 +10,8 @@ import { readJourneys } from "@/lib/admin/funnel-data";
 import {
   FUNNEL_STAGES,
   acquisitionRows,
+  activationCounts,
+  checkoutRows,
   funnelRows,
   runOutcomeRows,
   signupsByDay,
@@ -108,6 +110,8 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
   const cohort: Journey[] = since ? everyone.filter((j) => j.createdAt >= since) : everyone;
 
   const funnel = funnelRows(cohort);
+  const activation = activationCounts(cohort, now);
+  const attempts = cohort.filter((j) => j.firstRun !== null);
   const stage = Object.fromEntries(funnel.map((r) => [r.key, r]));
   const outcomes = runOutcomeRows(cohort);
   const labelOf = Object.fromEntries(FUNNEL_STAGES.map((s) => [s.key, s.label]));
@@ -148,7 +152,7 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
         stats={[
           { label: "Signups", value: cohort.length, delta: lastSignup ? `last on ${day(lastSignup)}` : "none yet" },
           { label: "Draft written", value: stage.draft_written.reached, delta: `${pct(stage.draft_written.ofCohort)} of signups` },
-          { label: "Saw the gate", value: stage.gate_shown.reached, delta: `${pct(stage.gate_shown.ofCohort)} of signups` },
+          { label: "Gate rendered", value: stage.gate_shown.reached, delta: `${pct(stage.gate_shown.ofCohort)} of signups` },
           { label: "Clicked start trial", value: stage.trial_clicked.reached, delta: `${pct(stage.trial_clicked.ofCohort)} of signups` },
           { label: "Trials", value: stage.trial_started.reached, delta: `${stage.paid.reached} paying` },
         ]}
@@ -183,6 +187,46 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
           />
         </Card>
 
+        <Card
+          className="shrink-0"
+          title="First attempt and recovery"
+          meta="First recorded run per owner. A recovery means a later run linked a draft. Offer visible means at least half the price box entered the viewport."
+          flush
+        >
+          <Table
+            head={["First attempt", "Signups", "Offer visible", "Trial clicked"]}
+            rows={([["wrote", "Draft on first run"], ["recovered", "Draft on later run"], ["missed", "No draft linked"], ["running", "First run in progress"]] as const).map(([key, label]) => {
+              const group = attempts.filter((j) => j.firstRun === key);
+              return [label, group.length, group.filter((j) => j.at.offer_seen).length, group.filter((j) => j.at.trial_clicked).length];
+            })}
+          />
+        </Card>
+        <Card
+          className="shrink-0"
+          title="Stripe checkout attempts"
+          meta="Distinct sessions first recorded within seven days of signup. A handoff means a redirect began or the form mounted. Outcomes can overlap. A plan change can expire a session."
+          flush
+        >
+          <Table
+            head={["Checkout", "Ready", "Handoff", "Closed in app", "Failed after setup", "Completed", "Expired"]}
+            empty="No session starts recorded for these signups."
+            rows={checkoutRows(cohort).map((r) => [
+              r.ui === "hosted" ? "Hosted" : "Embedded", r.ready, r.handoff,
+              r.ui === "embedded" ? r.closed : "—", r.failed, r.completed, r.expired,
+            ])}
+          />
+        </Card>
+        <Card
+          className="shrink-0"
+          title="First day of trial"
+          meta="Signups at least eight days old. Confirmed trial within seven days, then actions in its first 24 hours across the account. Actions can overlap."
+          flush
+        >
+          <Table
+            head={["Eligible signups", "Confirmed trials", "Opened editor", "Copied", "Approved", "Copied or approved", "Of eligible signups"]}
+            rows={[[activation.mature, activation.trials, activation.opened, activation.copied, activation.approved, activation.used, pct(activation.mature ? activation.used / activation.mature : null)]]}
+          />
+        </Card>
         <Card
           className="shrink-0"
           title="Why a first look wrote nothing"

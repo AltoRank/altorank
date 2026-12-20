@@ -1,0 +1,67 @@
+/* The sidebar changes the available width independently of the viewport.
+   Keep the same editor instance and switch only the visible pane. */
+.shell {
+  container: editor / inline-size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.panes {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.article, .details, .rewrite {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.panes[data-pane="article"] .article,
+.panes[data-pane="details"] .details,
+.panes[data-pane="rewrite"] .rewrite { display: flex; }
+.details { overflow-y: auto; background: var(--panel); }
+.switcher {
+  display: flex;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.switcher button {
+  flex: 1 0 auto;
+  padding: 8px 4px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.switcher button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); }
+.toolbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 2px;
+  align-items: center;
+  padding: 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.toolbar button { white-space: normal; }
+@container editor (width < 560px) {
+  .toolbar { padding: 4px 8px; }
+  .toolbar button { min-height: 36px; }
+  .toolbar [role="menu"] { position: fixed; top: auto; right: 12px; bottom: 12px; left: 12px; max-height: 60dvh; overflow-y: auto; }
+}
+@container editor (width >= 1024px) {
+  .switcher { display: none; }
+  .panes { grid-template-columns: 280px minmax(0, 1fr) 340px; }
+  .panes[data-reviewing="true"] { grid-template-columns: min(440px, 30%) minmax(0, 1fr) 340px; }
+  .rewrite, .article, .details { display: flex; }
+  .article, .rewrite { border-right: 1px solid var(--line); }
+}

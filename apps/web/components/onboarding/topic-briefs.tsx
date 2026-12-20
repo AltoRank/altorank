@@ -28,7 +28,7 @@ export function TopicBriefs({ planned, title, only, folded = false }: { planned:
           <div><dt className="font-medium">The angle</dt><dd className="m-0">{brief!.angle}</dd></div>
           <div><dt className="font-medium">Who it brings to your site</dt><dd className="m-0">{brief!.audience} · {brief!.buyingJob}</dd></div>
           <div><dt className="font-medium">Your offering</dt><dd className="m-0">{brief!.offering}</dd></div>
-          <div><dt className="font-medium">Why it fits</dt><dd className="m-0">{brief!.reason}</dd></div>
+          {!only && <div><dt className="font-medium">Why it fits</dt><dd className="m-0">{brief!.reason}</dd></div>}
           <Evidence brief={brief!} linkClass="mr-3 inline-block max-w-full truncate align-bottom text-accent underline" />
         </dl>
       </Fold>

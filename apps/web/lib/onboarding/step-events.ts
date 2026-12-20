@@ -24,11 +24,15 @@ import { buildEventRow } from "@/lib/observability/event";
 import { STEP_EVENT_SOURCE, type OnboardingStepName } from "./step-names";
 import { checkoutSessionOrUndefined, stepKey, stepProps, uuidOrUndefined, type RunTrigger, type StepProps } from "./step-props";
 
-export interface StepEventInput {
-  workspaceId: string;
-  accountId: string | null;
+// Stripe sessions belong to the paying account. A webhook has no active
+// site. Its session id joins the browser events without guessing a site.
+type CheckoutLifecycle = "checkout_ready" | "checkout_completed" | "checkout_expired";
+export type StepEventInput = (
+  | { workspaceId: string; accountId: string | null; step: OnboardingStepName }
+  | { workspaceId: null; accountId: string; step: "first_payment" }
+  | { workspaceId: null; accountId: string; step: CheckoutLifecycle; checkoutId: string }
+) & {
   userId: string | null;
-  step: OnboardingStepName;
   /** How long a timed step took (the site read). */
   ms?: number | null;
   /** For `gate_shown`: seconds from the account's signup to the gate. */
@@ -99,6 +103,7 @@ export function stepEventId(workspaceId: string, step: OnboardingStepName, key =
 export async function recordOnboardingStep(db: SupabaseClient, input: StepEventInput): Promise<boolean> {
   try {
     const context = stepContext(input);
+    if (input.workspaceId === null && input.step !== "first_payment" && !context.checkoutId) return false;
     const props = stepProps(input.step, input.props);
     const extra = [
       context.ms !== undefined ? `${((context.ms as number) / 1000).toFixed(1)}s` : null,
@@ -118,7 +123,7 @@ export async function recordOnboardingStep(db: SupabaseClient, input: StepEventI
       .upsert(
         {
           id: stepEventId(
-            input.workspaceId,
+            input.workspaceId ?? `account:${input.accountId}`,
             input.step,
             stepKey(input.step, { articleId: context.articleId as string | undefined, runId: context.runId as string | undefined, checkoutId: context.checkoutId as string | undefined, props }),
           ),

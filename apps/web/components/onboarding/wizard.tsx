@@ -29,7 +29,8 @@
 // product read their site and have a reason to answer honestly; it is asked
 // and one click is not a wall.
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { FreePreviewContext } from "./free-preview";
+import { useCallback, useContext, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Icons } from "@/components/ui";
 import {
@@ -88,14 +89,25 @@ import { replaceSetupSite } from "@/app/actions/first-site";
 import { TRIAL_DAYS } from "@/lib/stripe";
 import type { TrialOfferFacts } from "@/lib/billing/trial-offer";
 import posthog from "posthog-js";
-import { EDITOR_FITS_QUERY, firstArticleReturn } from "@/lib/billing/checkout-return";
+import { firstArticleReturn } from "@/lib/billing/checkout-return";
 
 export type Destination = { id: string; name: string; description: string | null };
+
+// A different site or abandoned correction must discard the previous
+// wizard's client state. A router refresh preserves that state. Drop a
+// one-time checkout notice before reading the saved setup again.
+function reloadSetup() {
+  if (window.location.search || window.location.hash) {
+    window.history.replaceState(null, "", "/onboarding");
+  }
+  window.location.reload();
+}
 
 export function OnboardingWizard({
   workspaceId,
   userId,
   userEmail,
+  draftEmails,
   userProfileName,
   domain,
   freeDrafts,
@@ -133,6 +145,7 @@ export function OnboardingWizard({
   workspaceId: string;
   userId: string;
   userEmail?: string;
+  draftEmails?: boolean | null;
   userProfileName?: string;
   domain: string;
   weeklyLimit: number;
@@ -205,6 +218,7 @@ export function OnboardingWizard({
    */
   otherSites?: OtherSite[];
 }) {
+  const freePreview = useContext(FreePreviewContext);
   const identifiedUserId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -270,7 +284,7 @@ export function OnboardingWizard({
    */
   const leaveEditing = () => {
     if (editFrom === "run") {
-      window.location.assign("/onboarding");
+      reloadSetup();
       return;
     }
     if (beforeEdit.current) {
@@ -609,6 +623,7 @@ export function OnboardingWizard({
   if (running) {
     return (
       <RunScreen
+        draftEmails={draftEmails}
         key={runKey}
         onEdit={preTrialSetup.setupAllowed ? reopen : undefined}
         canBuy={canBuy}
@@ -637,14 +652,8 @@ export function OnboardingWizard({
   // Which sections open, decided once, when the screen first shows: a
   // section never opens or closes itself from what is being typed (the first
   // character of a sitemap URL used to snap its section shut and drop focus
-  // to the page). Fixed by field, not by a confidence the model reports
-  // about itself: on the two live runs that decided this, it was confident
-  // about Semrush as a rival of an open-source SEO tool and about a
-  // description of AltoRank with no "open source" in it. Offerings and
-  // competitors are always open, because both seed keyword research and both
-  // are what it gets wrong most; the rest collapse to one line of their actual
-  // content, so a wrong answer is still glanceable rather than hidden behind
-  // a tick. "Where your content lives" is optional and stays closed.
+  // to the page). Keep offerings visible. Optional competitors show their
+  // selections in the summary, so a wrong suggestion can still be corrected.
   // Reopened over a finished setup, the site is not looked at again.
   const looking = discovery === "pending" && !alreadyOnboarded;
   const siteLine = siteSummary(site, looking, domain);
@@ -695,6 +704,8 @@ export function OnboardingWizard({
   );
   const next = editing
     ? { full: "We read your site again with what you changed and look for a first article, in about 3 minutes. Nothing is charged.", short: "One more free try, about 3 minutes." }
+    : freePreview
+    ? { full: "Get your first draft and explore your workspace free. No card required.", short: "First draft free. No card required." }
     : wizardNextLine({ preTrial: trialEligible, canRead: fullArticle, freeDrafts, unread });
 
   return (
@@ -710,8 +721,8 @@ export function OnboardingWizard({
               : readFailure === "needs_plan"
               ? "This needs a plan."
               : initialProfile
-                ? `Here is what we have for ${domain}. Check the two lists below; the rest only needs a glance.`
-                : "Based on your website, we've filled this in. Check the two lists below; the rest only needs a glance."}
+                ? `Here is what we have for ${domain}. Check what you sell and who buys it. Competitors are optional.`
+                : "Based on your website, we've filled this in. Check what you sell and who buys it. Competitors are optional."}
           </p>
           <p aria-live="polite" className="m-0 mt-1 min-h-[1.25rem] text-[11.5px] text-ink-3">
             {draftSaved ? "Your answers are saved as you go." : ""}
@@ -755,7 +766,7 @@ export function OnboardingWizard({
               <BusinessFields profile={profile} patch={patch} />
             </Section>
             <p className="m-0 px-1 text-[12px] leading-[1.6] text-ink-3">
-              Competitors and where you publish can wait. Add them in Settings once your first article is written.
+              Competitors and where you publish can wait. Add them in Settings once your first {freePreview ? "draft" : "article"} is written.
             </p>
           </div>
         ) : (
@@ -771,11 +782,27 @@ export function OnboardingWizard({
             <BusinessFields profile={profile} patch={patch} />
           </Section>
 
-          {/* The two that cost money when wrong. Always open, no tick. */}
+          {/* Offerings seed the first search. */}
           <div className="rounded-[10px] border border-accent/40 bg-panel p-4 sm:p-5">
             <OfferingList profile={profile} patch={patch} inputId={OFFERINGS_INPUT_ID} />
           </div>
-          <div className="rounded-[10px] border border-accent/40 bg-panel p-4 sm:p-5">
+          {/* Empty is not found. An audience list the model returned nothing
+              for opens, and says so, rather than sitting closed under a tick. */}
+          <Section
+            title="Target audiences"
+            line={audienceLine}
+            initialOpen={profile.audiences.length === 0}
+            state={profile.audiences.length ? "found" : "attention"}
+          >
+            <AudienceList profile={profile} patch={patch} heading={false} />
+          </Section>
+
+          <Section
+            title="Competitors"
+            line={[...profile.competitors, ...(profile.competitorNames ?? [])].join(", ") || "We can find similar sites for you"}
+            state="optional"
+            initialOpen={false}
+          >
             <CompetitorStep
               chosen={profile.competitors}
               names={profile.competitorNames ?? []}
@@ -793,17 +820,6 @@ export function OnboardingWizard({
               }}
               resolve={(entry) => resolveCompetitor(workspaceId, entry, ownAuthority)}
             />
-          </div>
-
-          {/* Empty is not found. An audience list the model returned nothing
-              for opens, and says so, rather than sitting closed under a tick. */}
-          <Section
-            title="Target audiences"
-            line={audienceLine}
-            initialOpen={profile.audiences.length === 0}
-            state={profile.audiences.length ? "found" : "attention"}
-          >
-            <AudienceList profile={profile} patch={patch} heading={false} />
           </Section>
 
           <Section title="Where your content lives" line={siteLine.line} initialOpen={false} state={siteLine.badge}>
@@ -867,7 +883,7 @@ export function OnboardingWizard({
               disabled={pending || reading}
               aria-describedby={blocker ? BLOCKER_ID : undefined}
             >
-              {pending ? "Saving…" : editing ? "Try again with these changes" : trialEligible ? "Write my first article" : "Plan my first articles"}
+              {pending ? "Saving…" : editing ? "Try again with these changes" : trialEligible ? (freePreview ? "Write my first draft" : "Write my first article") : "Plan my first articles"}
             </Button>
           </div>
         </div>
@@ -998,7 +1014,7 @@ export function SiteUnreachable({
       const r = await replaceSetupSite(workspaceId, other).catch(() => ({ ok: false as const, error: "That did not go through. Try again in a moment." }));
       if (!r.ok) return setError(r.error);
       // A full load: everything on this screen was read for the old address.
-      window.location.assign("/onboarding");
+      reloadSetup();
     });
   }
   return (
@@ -1108,6 +1124,7 @@ function sameTerm(a: string, b: string): boolean {
  * signing out is always here.
  */
 function SignOutLine({ email, otherSites = [] }: { email?: string; otherSites?: OtherSite[] }) {
+  const router = useRouter();
   return (
     <>
     {otherSites.length > 0 && (
@@ -1123,7 +1140,8 @@ function SignOutLine({ email, otherSites = [] }: { email?: string; otherSites?: 
                 // The same cookie the dashboard's switcher writes; the
                 // dashboard then scopes to that site and its account.
                 document.cookie = `active_workspace=${site.id};path=/;max-age=${60 * 60 * 24 * 365};samesite=lax`;
-                window.location.assign("/dashboard");
+                router.push("/dashboard");
+                router.refresh();
               }}
             >
               {site.label}
@@ -1154,7 +1172,7 @@ function SignOutLine({ email, otherSites = [] }: { email?: string; otherSites?: 
  * An account whose one pre-trial article was attempted and failed after its
  * research was bought. The attempt is what the hold counts, so setup cannot
  * run again and nothing more is drafted before the trial; the honest screen
- * says the failure was ours and what the trial does about it.
+ * says the failure was ours and points to support.
  */
 const FIRST_ARTICLE_FAILED_HEADING = "Your first article did not finish";
 
@@ -1169,10 +1187,9 @@ const FIRST_ARTICLE_FAILED_HEADING = "Your first article did not finish";
 export const PROVIDER_DOWN_HEADING = "We could not reach our search data just now";
 export function providerDownLede(domain: string, retryAllowed: boolean): string {
   const lead = `We could not check what your buyers search for, because the service we get search data from did not answer. That is a problem on our side, not with ${domain || "your site"}, and nothing was charged.`;
-  return retryAllowed ? `${lead} We try again automatically, usually overnight, and email you when your first article is written.` : lead;
+  return retryAllowed ? `${lead} We try again automatically when the service recovers, usually overnight. If draft emails are on, we’ll let you know when your first article is written.` : lead;
 }
-const FIRST_ARTICLE_FAILED_LEDE =
-  `Setup started writing it and it failed on our side. It is written again once your ${TRIAL_DAYS}-day trial starts.`;
+const FIRST_ARTICLE_FAILED_LEDE = "We started writing your draft but could not finish it. The problem was on our side.";
 
 /**
  * The heading and lede for an ending, before the trial. An article's own
@@ -1183,12 +1200,16 @@ function endingWords(
   ending: SetupEnding,
   ctx: { domain: string; runState: Pick<OnboardingState, "steps" | "emptyPool"> | null; setupAllowed?: boolean },
 ): { heading: string; lede: string } {
-  const draftingDetail = ctx.runState?.steps.find((s) => s.phase === "drafting")?.detail ?? null;
   switch (ending) {
     case "article":
       return { heading: "Your first article", lede: `Start your ${TRIAL_DAYS}-day trial to read it in full, approve it and publish it.` };
     case "writing":
       return { heading: "Your first article is being written", lede: "It appears here when it is done, usually within a few minutes." };
+    case "recovering":
+      return {
+        heading: "We saved your progress",
+        lede: "We couldn’t finish your first article. We’ll check overnight and continue from the last saved step if we can. If draft emails are on, we’ll let you know when it’s ready.",
+      };
     case "provider-down":
       return { heading: PROVIDER_DOWN_HEADING, lede: providerDownLede(ctx.domain, ctx.setupAllowed ?? false) };
     case "retry":
@@ -1210,7 +1231,7 @@ function endingWords(
     case "no-article":
       return {
         heading: "No article was written in setup",
-        lede: `${draftingDetail ? `Setup said: ${draftingDetail}` : "Setup finished without writing an article."} The trial opens the calendar, where articles can be written from the plan.`,
+        lede: "We could not prepare a draft for this site. You can get help without starting a trial.",
       };
   }
 }
@@ -1462,6 +1483,7 @@ function RunScreen({
   initialHtml = null,
   preTrialSetup,
   userEmail,
+  draftEmails,
   otherSites = [],
   offer,
   profile = null,
@@ -1483,6 +1505,7 @@ function RunScreen({
   firstArticleWriting: boolean;
   preTrialSetup: PreTrialSetup;
   userEmail?: string;
+  draftEmails?: boolean | null;
   otherSites?: OtherSite[];
 }) {
   const router = useRouter();
@@ -1662,7 +1685,7 @@ function RunScreen({
               ) : null
             }
             firstArticle={firstArticle}
-            pending={runDraft ? { title: runDraft.title, keyword: runDraft.keyword, wordCount: runDraft.wordCount, outlined: runDraft.outlined === true } : null}
+            pending={runDraft}
             planned={planned}
             fullArticle={fullArticle}
             initialHtml={initialHtml}
@@ -1690,6 +1713,7 @@ function RunScreen({
             onStartedAt={setRunStartedAt}
             onRun={onRun}
             understood={understood}
+            draftEmails={draftEmails}
             articleExists={firstArticle?.state === "written"}
             foldsInto={trialStep ? railNode : null}
           />
@@ -1703,9 +1727,7 @@ function RunScreen({
     );
   }
 
-  // "Open my first draft" opens that draft, not /review (the filtered
-  // Articles list), on a screen the editor fits; a phone gets the dashboard,
-  // whose Next up links it, as after checkout (firstArticleReturn).
+  // The responsive editor can open this article on every screen.
   const next = planned.length > 0
     ? { href: "/content", label: "Open my plan" }
     : draft
@@ -1768,7 +1790,7 @@ function RunScreen({
                   onClick={() =>
                     router.push(
                       "articleId" in next
-                        ? firstArticleReturn(next.articleId, window.matchMedia?.(EDITOR_FITS_QUERY).matches ?? true)
+                        ? firstArticleReturn(next.articleId)
                         : next.href,
                     )
                   }

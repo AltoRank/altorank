@@ -119,5 +119,7 @@ export interface DeliveryAttempt {
 }
 
 export interface AdapterContext {
+  /** Never replay a one-time manual delivery after an ambiguous response. */
+  singleAttempt?: boolean;
   onDelivery?: (attempt: DeliveryAttempt) => Promise<void> | void;
 }

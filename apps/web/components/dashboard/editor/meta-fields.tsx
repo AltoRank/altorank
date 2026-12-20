@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -84,7 +86,9 @@ function AiField({
   const [busy, setBusy] = useState(false);
   const [proposal, setProposal] = useState<string | null>(null);
 
+  const askTrial = usePreviewTrial();
   const run = async (action: MicroAction, prompt?: string) => {
+    if (askTrial) return askTrial("rewrite");
     if (!value.trim()) {
       toast.info(`Write a ${label.toLowerCase()} first, or ask the AI for one.`);
       if (action !== "ask") return;
