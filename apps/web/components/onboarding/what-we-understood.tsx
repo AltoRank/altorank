@@ -20,7 +20,9 @@
 // setup run. Otherwise the panel says where a correction can go, and that
 // Settings opens with the trial (lib/billing/gate-paths.ts).
 
+import { useContext } from "react";
 import type { BusinessProfile } from "@/lib/onboarding/profile-shape";
+import { FreePreviewContext } from "./free-preview";
 import { businessLine, localeLine } from "@/lib/onboarding/wizard-rules";
 
 function Chips({ items, empty }: { items: string[]; empty: string }) {
@@ -61,6 +63,7 @@ export function WhatWeUnderstood({
   /** Why the last stop was refused, kept after the link goes. */
   restartError?: string | null;
 }) {
+  const preview = useContext(FreePreviewContext);
   const offerings = (profile.offerings ?? []).filter((o) => o.trim());
   const rivals = [...profile.competitors, ...(profile.competitorNames ?? [])].filter((r) => r.trim());
   return (
@@ -110,7 +113,10 @@ export function WhatWeUnderstood({
             <span className="mt-0.5 block">This setup stops, and you correct what we found before it runs again.</span>
           </p>
         ) : (
-          <p className="m-0">Something off? Settings opens when your trial starts. Change it there, and the articles after this one follow it.</p>
+          <p className="m-0">{preview
+            // Settings is open in the free preview (lib/billing/gate-paths.ts, PREVIEW_PATHS).
+            ? "Something off? Change it in Settings once your first draft is ready, and the articles after this one follow it."
+            : "Something off? Settings opens when your trial starts. Change it there, and the articles after this one follow it."}</p>
         )}
         {restartError && (
           <p role="alert" className="m-0 mt-1.5 text-[12px] leading-[1.5] text-ink-2">

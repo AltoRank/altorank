@@ -766,7 +766,7 @@ export function OnboardingWizard({
               <BusinessFields profile={profile} patch={patch} />
             </Section>
             <p className="m-0 px-1 text-[12px] leading-[1.6] text-ink-3">
-              Competitors and where you publish can wait. Add them in Settings once your first article is written.
+              Competitors and where you publish can wait. Add them in Settings once your first {freePreview ? "draft" : "article"} is written.
             </p>
           </div>
         ) : (
@@ -883,7 +883,7 @@ export function OnboardingWizard({
               disabled={pending || reading}
               aria-describedby={blocker ? BLOCKER_ID : undefined}
             >
-              {pending ? "Saving…" : editing ? "Try again with these changes" : trialEligible ? "Write my first article" : "Plan my first articles"}
+              {pending ? "Saving…" : editing ? "Try again with these changes" : trialEligible ? (freePreview ? "Write my first draft" : "Write my first article") : "Plan my first articles"}
             </Button>
           </div>
         </div>
