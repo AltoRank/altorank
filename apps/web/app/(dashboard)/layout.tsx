@@ -25,7 +25,7 @@ import { FeedbackWidget } from "@/components/dashboard/feedback-widget";
 import { DevToolbar } from "@/components/dashboard/dev-toolbar";
 import { getSimulation } from "@/lib/dev/simulation";
 import { getOperatorPreview } from "@/lib/auth/preview";
-import { PLAN_LABELS } from "@/lib/stripe";
+import { PLAN_LABELS, stripeTaxEnabled } from "@/lib/stripe";
 import { PreviewBanner } from "@/components/dashboard/preview-banner";
 import { PaymentFailedBanner } from "@/components/dashboard/payment-failed-banner";
 import { RunFailedBanner } from "@/components/dashboard/run-failed-banner";
@@ -344,7 +344,7 @@ export default async function DashboardLayout({
             lines the page title up with the mark. */}
         <div className="flex flex-col min-h-0 min-w-0 overflow-x-hidden bg-bg">
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId}>
+            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled}>
               {children}
             </PreviewTrialProvider>
           </main>

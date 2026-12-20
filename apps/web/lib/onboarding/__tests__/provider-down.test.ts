@@ -93,6 +93,7 @@ describe("a provider outage, as the screen decides it", () => {
     const promised = renderSetupFailed({ domain: "acme-shop.example", ...facts, retryTonight: true });
     expect(promised.html).toContain("problem on our side, not with acme-shop.example");
     expect(promised.html).toContain("We try again automatically");
+    expect(promised.html).toContain("If draft emails are on");
     expect(promised.html).not.toMatch(/Try again now|>Try again</);
     const notPromised = renderSetupFailed({ domain: "acme-shop.example", ...facts, retryTonight: false });
     expect(notPromised.html).not.toContain("We try again");
@@ -101,7 +102,7 @@ describe("a provider outage, as the screen decides it", () => {
 
 describe("the overnight retry", () => {
   /** Just enough of the client for the sweep's reads. */
-  function client(rows: ReturnType<typeof row>[], opts: { latest?: string; articles?: number } = {}) {
+  function client(rows: ReturnType<typeof row>[], opts: { latest?: string; articles?: number | null; articleError?: boolean } = {}) {
     const chain = (result: unknown) => {
       const c: Record<string, unknown> = {};
       for (const k of ["select", "eq", "neq", "lte", "gte", "order", "limit", "range", "in"]) c[k] = () => c;
@@ -116,20 +117,72 @@ describe("the overnight retry", () => {
           runsCalls += 1;
           return runsCalls === 1 ? chain({ data: rows, error: null }) : chain({ data: { id: opts.latest ?? rows[0]?.id } });
         }
-        if (table === "articles") return chain({ count: opts.articles ?? 0 });
+        if (table === "articles") return chain({ count: opts.articles === undefined ? 0 : opts.articles, error: opts.articleError ? { message: "offline" } : null });
         return chain({ data: null });
       },
     } as never;
   }
+
+  it.each([{ articles: null }, { articleError: true }])("skips an unreadable draft count (%o)", async (opts) => {
+    const start = vi.fn();
+    const dispatch = vi.fn();
+    const result = await retryProviderDownRuns(client([row()], opts), NOW, { allowed: async () => true, start, dispatch });
+    expect(result).toEqual([{ workspaceId: "ws1", skipped: "could not verify articles" }]);
+    expect(start).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { change: { articles: 1 }, reason: "has an article" },
+    { change: { latest: "new" }, reason: "newer run" },
+    { change: { articleError: true }, reason: "could not verify articles" },
+  ])("rechecks before spending when state changes to $reason", async ({ change, reason }) => {
+    const site = { articles: 0 };
+    const dispatch = vi.fn();
+    const result = await retryProviderDownRuns(client([row()], site), NOW, {
+      allowed: async () => true,
+      start: async (_db, _workspace, _now, opts) => {
+        Object.assign(site, change);
+        const refused = await opts?.mayCreate?.();
+        return refused ? { refused } : { created: true, runId: "duplicate" };
+      },
+      dispatch,
+    });
+    expect(result).toEqual([{ workspaceId: "ws1", skipped: reason }]);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 
   it("starts one run for a provider-down first look the gate allows, and dispatches it", async () => {
     const start = vi.fn(async () => ({ runId: "r2", created: true }));
     const dispatch = vi.fn(async () => undefined);
     const out = await retryProviderDownRuns(client([row()]), NOW, { allowed: async () => true, start: start as never, dispatch });
     expect(out).toEqual([{ workspaceId: "ws1", runId: "r2" }]);
-    expect(dispatch).toHaveBeenCalledWith("r2");
+    expect(dispatch).toHaveBeenCalledWith("r2", "r1");
     // The funnel says this run was the overnight retry, not the person (onboarding.step).
     expect(recordRunStarted).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ workspaceId: "ws1", runId: "r2", userId: null, trigger: "provider_retry" }));
+  });
+
+  it("continues an interrupted plan or saved draft, while leaving decisions and refusals alone", async () => {
+    const planned = [{ term: "first", date: "2026-10-13" }];
+    const interrupted = row({ planned, phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "failed" }] });
+    const dispatch = vi.fn(async () => undefined);
+    const start = vi.fn(async () => ({ runId: "retry", created: true as const }));
+    const attempt = (r: ReturnType<typeof row>) => retryProviderDownRuns(client([r]), NOW, {
+      allowed: async () => true, start, dispatch, balance: async () => null,
+    });
+    expect(setupEnding(stateFromRun(interrupted, null), GATED)).toBe("recovering");
+    expect(asksForCard("recovering")).toBe(false);
+    await attempt(interrupted);
+    await attempt(row({ status: "error", error: "timeout", phases: [{ phase: "planning", status: "active" }] }));
+    await attempt(row({ phases: [{ phase: "planning", cause: "needs_owner_input", status: "skipped" }] }));
+    await attempt(row({ planned, phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "skipped" }] }));
+    await attempt(row({ article_id: "owed" }));
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    const facts = { domain: "example.com", transient: false, line: "Failed", recovery: "drafting" as const, beforeTrial: true };
+    expect(renderSetupFailed({ ...facts, retryTonight: true }).html).toContain("last saved step");
+    const help = renderSetupFailed({ ...facts, retryTonight: false }).html;
+    expect(help).toContain("reply with your website address");
+    expect(help).not.toMatch(/overnight|Try again/);
   });
 
   it("starts nothing while the search-data balance is empty, and goes on when it is not or is unknown", async () => {

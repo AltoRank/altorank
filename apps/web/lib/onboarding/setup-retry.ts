@@ -23,6 +23,7 @@
 // Pure and client-safe: the wizard reads it on the live run, the page on the
 // stored one.
 
+import { recoveryStage } from "./recovery";
 import { isTerminal, onboardingOutcome, providerDown, stateFromRun, type OnboardingRunSnapshot, type OnboardingState } from "./events";
 
 /** The stored run as the state the screen renders, or null when there has never been one. */
@@ -116,7 +117,7 @@ export function firstArticleFailed(fact: { hasArticle: boolean; writing: boolean
  * 2026-09-28 and were shown "Setup finished without writing an article. The
  * trial opens the calendar" beside a card form, over an empty calendar.
  */
-export type SetupEnding = "article" | "writing" | "provider-down" | "retry" | "first-failed" | "nothing-planned" | "no-article" | "proposal" | "owner-question";
+export type SetupEnding = "article" | "writing" | "provider-down" | "recovering" | "retry" | "first-failed" | "nothing-planned" | "no-article" | "proposal" | "owner-question";
 
 export function setupEnding(
   run: OnboardingState | null,
@@ -145,7 +146,9 @@ export function setupEnding(
   // that, the ordinary endings below, with a retry button where the gate
   // allows one, instead of a dead end promising a retry that never comes
   // (review, 2026-10-12).
-  if (run && isTerminal(run) && !run.error && providerDown(run) && fact.setupAllowed && fact.providerRetryOpen !== false) return "provider-down";
+  if (run && isTerminal(run) && fact.setupAllowed && !fact.firstAttempted && fact.providerRetryOpen !== false && recoveryStage(run)) {
+    return providerDown(run) ? "provider-down" : "recovering";
+  }
   if (offerSetupRetry(run, fact)) return "retry";
   if (firstArticleFailed(fact)) return "first-failed";
   if (run && isTerminal(run) && onboardingOutcome(run).tone === "nothing_planned") return "nothing-planned";

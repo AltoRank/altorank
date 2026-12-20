@@ -95,6 +95,7 @@ import { BudgetRefusedError, claimSpend, currentSpendScope, withStage } from "@/
 import { FIRST_DRAFT_MIN_USD, FIRST_LOOK_BUYER_TEST_ROOM_USD, FIRST_LOOK_QUALIFY_ROOM_USD, firstLookReserves } from "@/lib/billing/run-budget";
 import type { OnboardingEvent } from "../events";
 import type { FirstLook } from "@/lib/keyword-research/opportunity";
+import type { Recovery } from "../recovery";
 import { FIRST_LOOK_QUALIFY_MS } from "../time-limits";
 import { currentDeadline } from "../deadline";
 
@@ -968,5 +969,49 @@ describe("runOnboarding: stopped to change what it was started on (./stop-to-cha
     expect(seen).not.toBeNull();
     stop.abort();
     expect(seen!.aborted).toBe(true);
+  });
+});
+
+describe("resuming unfinished setup", () => {
+  const recover = (stage: Recovery["stage"]): Recovery => ({
+    stage,
+    source: {
+      id: "source", workspace_id: WS.id, status: "partial", started_at: "", updated_at: "", finished_at: "",
+      keywords_found: 20, error: null, article_id: null, planned: stage === "drafting" ? [FIRST] : [],
+      phases: [{ phase: "scanning", status: "done" }, { phase: "pages", status: "done" }],
+    },
+  });
+  const resume = (stage: Recovery["stage"], existing = 0) => runOnboarding(richClient(existing), WS, () => undefined,
+    { firstDraft: "dispatch", recovery: recover(stage) });
+
+  it("retries discovery without retraining a saved voice or rechecking pages", async () => {
+    await resume("keywords");
+    expect(analyse).toHaveBeenCalledOnce();
+    expect(assess).not.toHaveBeenCalled();
+    expect(voice).not.toHaveBeenCalled();
+  });
+
+  it("continues after discovery and rechecks the topics", async () => {
+    expect((await resume("planning")).pendingDraft?.term).toBe(FIRST.term);
+    expect(plan).toHaveBeenCalledWith(expect.anything(), WS.id, expect.objectContaining({ previousRunId: "source" }));
+    expect(analyse).not.toHaveBeenCalled();
+    expect(scrape).not.toHaveBeenCalled();
+  });
+
+  it("drafts only the saved first topic and still respects the quota and existing article", async () => {
+    queued.mockResolvedValue([FIRST]);
+    expect((await resume("drafting")).pendingDraft?.term).toBe(FIRST.term);
+    expect((await resume("drafting", 1)).pendingDraft).toBeNull();
+    quota.mockResolvedValue({ limit: 1, used: 1, remaining: 0, reason: "no-plan" });
+    expect((await resume("drafting")).pendingDraft).toBeNull();
+    expect(analyse).not.toHaveBeenCalled();
+    expect(plan).not.toHaveBeenCalled();
+  });
+
+  it("stops if the calendar was changed, even when another topic is available", async () => {
+    queued.mockResolvedValue([SECOND]);
+    await expect(resume("drafting")).rejects.toThrow("saved plan has changed");
+    expect(plan).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 });
