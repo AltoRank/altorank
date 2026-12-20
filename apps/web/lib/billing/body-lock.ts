@@ -32,9 +32,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getQuota } from "@/lib/billing/quota";
 import { getRequestQuota } from "@/lib/queries/quota";
 import { getSimulation } from "@/lib/dev/simulation";
-import { createClient } from "@/lib/supabase/server";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { trialGateState, type TrialGateState } from "@/lib/billing/trial";
-import { BODY_LOCKED_MESSAGE } from "@/lib/billing/trial-refusal";
+import { BODY_LOCKED_MESSAGE, previewRefusal } from "@/lib/billing/trial-refusal";
 import { ARTICLE_BODY_COLUMNS, readArticlesWhole } from "@/lib/articles/body-read";
 
 export { ARTICLE_BODY_COLUMNS };
@@ -208,6 +209,7 @@ export async function articleForSession<T extends object = Record<string, unknow
 export async function articleBodyForSession<T = Record<string, unknown>>(
   articleId: string,
   columns: string = "*",
+  purpose: "action" | "manual-export" = "action",
 ): Promise<T> {
   const supabase = await createClient();
   const { data: seen, error } = await supabase
@@ -217,7 +219,9 @@ export async function articleBodyForSession<T = Record<string, unknown>>(
     .maybeSingle();
   if (error) throw new Error(`article read: could not check the article (${error.message})`);
   if (!seen) throw new Error("Article not found");
-  if (await sessionBodyLockedForWorkspace(seen.workspace_id as string)) throw new Error(BODY_LOCKED_MESSAGE);
+  if (await sessionBodyLockedForWorkspace(seen.workspace_id as string, purpose === "manual-export" ? articleId : undefined)) {
+    throw new Error(freePreviewEnabled() ? previewRefusal("This action") : BODY_LOCKED_MESSAGE);
+  }
   const [row] = await readArticlesWhole<T>([articleId], columns);
   if (!row) throw new Error("Article not found");
   return row;
@@ -227,12 +231,34 @@ export async function articleBodyForSession<T = Record<string, unknown>>(
  * Whether the signed-in caller may read bodies in this workspace's account.
  * For routes and actions that hand one article's text back.
  */
-export async function sessionBodyLockedForWorkspace(workspaceId: string): Promise<boolean> {
+export async function sessionBodyLockedForWorkspace(workspaceId: string, editorArticleId?: string): Promise<boolean> {
   const user = await sessionUser();
   if (!user) return true;
   const supabase = await createClient();
   const { data: ws, error } = await supabase.from("workspaces").select("account_id").eq("id", workspaceId).maybeSingle();
   if (error) throw new Error(`article lock: could not read the site (${error.message})`);
   if (!ws) return true;
-  return (await sessionTrialGate(ws.account_id as string, user.email ?? null)) === "gated";
+  if ((await sessionTrialGate(ws.account_id as string, user.email ?? null)) !== "gated") return false;
+  // Only manual reading, editing and export supply an id. AI and other actions
+  // still need the regular account entitlement, even for this same article.
+  if (!editorArticleId || !freePreviewEnabled()) return true;
+  const { data: membership } = await supabase.from("account_members").select("role")
+    .eq("account_id", ws.account_id).eq("user_id", user.id).maybeSingle();
+  if (membership?.role !== "owner") return true;
+  const first = await firstSetupDraft(ws.account_id as string);
+  return first?.workspaceId !== workspaceId || first.articleId !== editorArticleId;
+}
+
+/**
+ * The one article the free preview opens, for the account's owner: the first
+ * draft setup wrote. Chosen once across the whole account, before matching
+ * the site and id: never from a client-selected article or its sort order.
+ * Read with the service role (the run row is the server's).
+ */
+export async function firstSetupDraft(accountId: string): Promise<{ workspaceId: string; articleId: string } | null> {
+  const { data: run } = await createServiceClient().from("onboarding_runs")
+    .select("workspace_id, article_id").eq("account_id", accountId)
+    .not("article_id", "is", null).order("started_at").order("id").limit(1).maybeSingle();
+  if (!run?.article_id) return null;
+  return { workspaceId: run.workspace_id as string, articleId: run.article_id as string };
 }

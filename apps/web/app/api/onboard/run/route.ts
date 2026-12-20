@@ -35,7 +35,7 @@ export const maxDuration = 300;
 export async function POST(request: NextRequest) {
   if (!authorised(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  let body: { runId?: string };
+  let body: { runId?: string; previousId?: string };
   try {
     body = await request.json();
   } catch {
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
   const runId = body.runId;
   after(async () => {
     try {
-      const result = await runClaimed(claim.run, { supabase });
+      const result = await runClaimed(claim.run, { supabase, ...(body.previousId ? { previousId: body.previousId } : {}) });
       // The draft request and the fan-out were fired, not awaited. Keep the
       // instance alive until they have answered so they are not frozen in
       // its socket buffer.

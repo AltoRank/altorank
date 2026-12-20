@@ -2,19 +2,8 @@
 // Which dashboard pages an account before its trial may still open
 // ---------------------------------------------------------------------------
 //
-// No trial, no dashboard: the layout sends an account that has not started
-// its trial to /onboarding, where the first article's card and the trial
-// offer are (app/(dashboard)/layout.tsx). One exception, because setup itself
-// needs it: "Connect Search Console" on the wizard opens /connect/google in a
-// new tab, and Google's OAuth callback lands on /connect or /connect/google
-// (app/api/auth/google/callback/route.ts). Gating those would break the
-// connection for every new signup. Neither page shows an article.
-//
-// The exception used to be "the whole dashboard, until the wizard is done",
-// which let an account with a saved profile and an unfinished wizard into the
-// calendar, the keywords, the reports and the editor's shell - and the
-// profile-inference cron and the setup-unfinished email both make that
-// account common.
+// By default only the connection flow opens. The optional preview permits
+// browsing known product areas. Actions and body reads enforce access separately.
 //
 // This module has no imports on purpose: middleware.ts runs it on the edge.
 
@@ -27,12 +16,17 @@ export const REQUEST_PATH_HEADER = "x-altorank-path";
 
 /** The dashboard paths the wizard opens, and nothing else. */
 const OPEN_BEFORE_TRIAL = ["/connect"];
+const PREVIEW_PATHS = [
+  ...OPEN_BEFORE_TRIAL, "/dashboard", "/articles", "/keywords", "/content",
+  "/audits", "/reports", "/improvements", "/geo", "/readiness", "/voice",
+  "/linking", "/backlinks", "/workspaces", "/settings", "/review",
+];
 
 /**
  * Whether a gated account may open this dashboard path. An unknown path
  * (no header, so the middleware did not run) is not one of them.
  */
-export function openBeforeTrial(path: string | null | undefined): boolean {
+export function openBeforeTrial(path: string | null | undefined, preview = false): boolean {
   if (!path) return false;
-  return OPEN_BEFORE_TRIAL.some((p) => path === p || path.startsWith(`${p}/`));
+  return (preview ? PREVIEW_PATHS : OPEN_BEFORE_TRIAL).some((p) => path === p || path.startsWith(`${p}/`));
 }

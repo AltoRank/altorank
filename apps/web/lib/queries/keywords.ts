@@ -39,6 +39,7 @@ export type PlannerKeyword = Pick<
 > & {
   /** What the topic's verdict says about itself (lib/keyword-research/topic-labels.ts). */
   labels: TopicLabel[];
+  reason?: string;
 };
 
 /**
@@ -56,8 +57,11 @@ export async function getPlannerKeywords(workspaceId: string, keywordIds: string
     .eq("workspace_id", workspaceId)
     .in("id", ids);
   if (error) throw new Error(error.message);
-  // The verdict itself stays on the server: the card gets its labels.
-  return ((data ?? []) as Array<PlannerKeyword & { opportunity?: unknown }>).map(({ opportunity, ...k }) => ({ ...k, labels: topicLabels(opportunity, { volume: k.volume }) }));
+  // Keep the full verdict server-side. Only expose the saved explanation.
+  return ((data ?? []) as Array<PlannerKeyword & { opportunity?: { reason?: unknown } | null }>).map(({ opportunity, ...k }) => {
+    const reason = typeof opportunity?.reason === "string" ? opportunity.reason.trim().slice(0, 400) : "";
+    return { ...k, ...(reason ? { reason } : {}), labels: topicLabels(opportunity, { volume: k.volume }) };
+  });
 }
 
 /**

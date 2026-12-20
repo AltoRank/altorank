@@ -1,3 +1,4 @@
+import type { PlannerWindow } from "@/lib/plan/day-groups";
 import { createClient } from "@/lib/supabase/server";
 import type { CalendarEntry } from "@/lib/types";
 import { readShipSchedule, shipDateFor, type ShipSchedule } from "@/lib/publishing/ship-date";
@@ -65,7 +66,7 @@ function place(a: ArticleRow, slot: Date | null = null): { date: string; status:
 
 export async function getCalendarEntries(
   workspaceId?: string,
-  month?: string,
+  month?: string | PlannerWindow,
 ): Promise<CalendarEntry[]> {
   const supabase = await createClient();
 
@@ -91,7 +92,10 @@ export async function getCalendarEntries(
   // that without three OR branches that would drift from `place`.
   let start: number | null = null;
   let end: number | null = null;
-  if (month) {
+  if (typeof month === "object") {
+    start = Date.parse(month.start);
+    end = Date.parse(month.end);
+  } else if (month) {
     const [y, m] = month.split("-").map(Number);
     start = Date.UTC(y, m - 1, 1);
     end = Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 0 : m, 1);

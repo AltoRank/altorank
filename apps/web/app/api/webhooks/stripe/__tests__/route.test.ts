@@ -231,6 +231,7 @@ function invoiceEvent(type: "payment_failed" | "paid", overrides: Record<string,
 }
 
 beforeEach(() => {
+  lifecycle.mockClear();
   writes.length = 0;
   workspaceRows = [];
   oweFails = false;
@@ -799,6 +800,17 @@ describe("invoice.payment_failed", () => {
 });
 
 describe("invoice.paid", () => {
+  it("only attributes a positive paid subscription invoice to the account", async () => {
+    accountRow = { id: "account-1", plan_status: "active", payment_failed_at: null };
+    await deliver(invoiceEvent("paid", { amount_paid: 0 }));
+    await deliver(invoiceEvent("paid", { amount_paid: 6900, parent: null }));
+    expect(lifecycle).not.toHaveBeenCalled();
+    await deliver(invoiceEvent("paid", { amount_paid: 6900 }));
+    expect(lifecycle).toHaveBeenCalledWith(expect.anything(), {
+      step: "first_payment", accountId: "account-1", workspaceId: null, userId: null,
+    });
+  });
+
   it("reinstates a past-due plan and clears the mark", async () => {
     accountRow = { id: "account-1", plan_status: "past_due", payment_failed_at: "2026-09-01T00:00:00.000Z" };
     await deliver(invoiceEvent("paid"));

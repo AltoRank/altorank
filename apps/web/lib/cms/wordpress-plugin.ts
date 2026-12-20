@@ -104,11 +104,13 @@ type PluginListResponse = {
 export class WordPressPluginAdapter implements CMSAdapter {
   private baseUrl: string;
   private token: string;
+  private singleAttempt: boolean;
   private onDelivery?: AdapterContext["onDelivery"];
 
   constructor(config: WordPressPluginConfig, context: AdapterContext = {}) {
     this.baseUrl = config.siteUrl.replace(/\/+$/, "");
     this.token = config.token;
+    this.singleAttempt = context.singleAttempt === true;
     this.onDelivery = context.onDelivery;
   }
 
@@ -125,6 +127,7 @@ export class WordPressPluginAdapter implements CMSAdapter {
       send: () => siteFetch(url, { method: init.method, headers: this.headers(), body: init.body }),
       what: `WordPress plugin ${what}`,
       endpoint: url,
+      singleAttempt: this.singleAttempt,
       onDelivery: this.onDelivery,
       describe: async (res) => (await this.failure(res, what)).message,
       fail: (lastError) => new Error(lastError),

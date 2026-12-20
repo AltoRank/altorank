@@ -41,6 +41,33 @@ beforeEach(() => {
 });
 
 describe("executeRun", () => {
+  it.each(["current", "newer", "other-site", "other-account", "late-article", "expired"])("checks recovery after the worker claim (%s)", async (variant) => {
+    const d = db();
+    const at = Date.now();
+    d.tables.onboarding_runs[0].started_at = new Date(at).toISOString();
+    const previous = {
+      id: "previous", workspace_id: variant === "other-site" ? "ws2" : "ws1",
+      account_id: variant === "other-account" ? "ag2" : "ag1", status: "partial",
+      phases: [{ phase: "planning", status: "skipped", cause: "provider" }],
+      started_at: new Date(at - 4 * 86400000).toISOString(),
+      finished_at: new Date(at - (variant === "expired" ? 4 * 86400000 : 3600000)).toISOString(),
+    };
+    d.tables.onboarding_runs.push(previous);
+    if (variant === "newer") d.tables.onboarding_runs.push({ ...previous, id: "later", started_at: new Date(at - 1800000).toISOString() });
+    if (variant === "late-article") d.tables.articles.push({ workspace_id: "ws1", status: "review", id: "saved" });
+    const run = pipeline({ pendingDraft: PENDING });
+    const result = await executeRun("r1", { previousId: "previous", supabase: d.client, run, dispatch: dispatch as never, canDispatch: () => true });
+    await result.keepAlive;
+    if (variant === "current") {
+      expect(run).toHaveBeenCalledWith(d.client, expect.anything(), expect.anything(),
+        expect.objectContaining({ recovery: { source: previous, stage: "planning" } }));
+      expect(dispatch).toHaveBeenCalledOnce();
+    } else {
+      expect(run).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+    }
+  });
+
   it("claims the row and persists every phase before dispatching the draft, then leaves it running", async () => {
     const d = db();
     const run = pipeline({ pendingDraft: PENDING }, [{ phase: "drafting", status: "active", detail: 'Writing "seo agent" now.' }]);

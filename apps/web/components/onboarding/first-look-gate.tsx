@@ -32,14 +32,16 @@
 // the heading, the card and the reader together; when the body lands the
 // page is read again for the real word count and sources.
 
-import { useEffect, useRef, useState } from "react";
+import { FreePreviewContext } from "./free-preview";
+import Link from "next/link";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "@/components/billing/start-trial-button";
 import type { FirstArticleCard } from "@/lib/onboarding/first-article";
 import type { OnboardingPlanned } from "@/lib/onboarding/events";
 import { asksWithOffer, type SetupEnding } from "@/lib/onboarding/setup-retry";
-import type { BillingInterval, SelfServePlan } from "@/lib/stripe";
+import { useTrialSelection } from "./use-trial-selection";
 import { priceLine, type TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { firstArticleReturn } from "@/lib/billing/checkout-return";
 import { FirstArticleCardView, type PendingFirstArticle } from "./first-article-card";
@@ -186,12 +188,8 @@ export function GateTop({
   const brief = keyword ? planned.find((p) => sameTerm(p.term, keyword))?.brief ?? null : null;
   useRefreshWhileRefused(live.refused && hasArticle && !saved, router);
 
-  // The interval is the gate's: the price box and the sticky bar open the
-  // same checkout. The bar's button used to start a monthly one whatever the
-  // box said (UX audit 2026-10-12, #9).
-  const [interval, setInterval] = useState<BillingInterval>("month");
-  // So is the plan: Managed unless the owner switches to Agency in the box.
-  const [plan, setPlan] = useState<SelfServePlan>("starter");
+  // Share the same plan and interval across the price box, FAQ and sticky bar.
+  const { plan, setPlan, interval, setInterval } = useTrialSelection(workspaceId);
 
   // The slim bar keeps the trial a click away whenever the offer is off
   // screen - the whole time the article is being written, since the offer
@@ -257,6 +255,31 @@ export function GateTop({
     const t = setTimeout(() => setAnnounced(shownHeading), 400);
     return () => clearTimeout(t);
   }, [shownHeading]);
+
+  const preview = useContext(FreePreviewContext);
+  if (preview && ending === "article" && hasArticle) {
+    return (
+      <section className="mx-auto flex w-full max-w-2xl flex-col gap-5 py-8">
+        {notice}
+        <p className="text-sm font-medium text-accent-ink">Free preview</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">
+          {saved ? "Your first draft is ready" : "Your first draft is being written"}
+        </h1>
+        {title && <p className="text-lg text-ink">{title}</p>}
+        <p className="text-sm text-ink-2">
+          {canBuy ? "Edit and export your first draft free. You can also approve one delivery to a connected CMS. No card required." : "Explore your plan while the account owner reviews the draft."}
+        </p>
+        <div className="flex flex-wrap items-center gap-4 text-sm font-medium">
+          {canBuy && saved && afterCheckout !== "/dashboard" && (
+            <Link href={afterCheckout} className="inline-flex items-center rounded-[7px] border border-accent bg-accent px-4 py-2.5 text-sm font-medium text-white transition-[background,border-color] duration-150 hover:border-accent-2 hover:bg-accent-2">Edit my first draft</Link>
+          )}
+          <Link href="/content" className="text-accent-ink underline underline-offset-2">View my calendar</Link>
+        </div>
+        {railExtra}
+        <div ref={railSlot} className="empty:hidden" />
+      </section>
+    );
+  }
 
   // The ask, held in view and scrolling on its own when taller than the
   // screen: Stripe's form opens here at about 820px, and a pinned rail that

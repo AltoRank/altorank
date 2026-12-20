@@ -17,6 +17,8 @@ import { heldTopics } from "./plan";
 import { FREE_TIER_PACE } from "@/lib/content/pace";
 import { planHoldApplies } from "@/lib/billing/trial-hold";
 import { accountTrialGate } from "@/lib/billing/body-lock";
+import { recoveryFor } from "./recovery";
+import { providerRetryWindowOpen } from "./provider-retry-window";
 import { providerRetryAllowed } from "./provider-retry-gate";
 import { checkProviderBalance } from "@/lib/seo/balance";
 import type { EmptyPool, OnboardingHeld } from "./events";
@@ -27,6 +29,7 @@ import {
   providerDown,
   plannedNothingCleanly,
   isRunStale,
+  readableRunArticle,
   RUN_STALE_MS,
   reduceOnboarding,
   runStatusFrom,
@@ -73,7 +76,7 @@ export async function latestRun(
 
   let article: OnboardingRunArticle | null = null;
   if (run.article_id) {
-    const { data: row } = await supabase.from("articles").select(ARTICLE_COLUMNS).eq("id", run.article_id).maybeSingle();
+    const { data: row } = await supabase.from("articles").select(ARTICLE_COLUMNS).eq("workspace_id", workspaceId).eq("id", run.article_id).maybeSingle();
     article = (row as OnboardingRunArticle | null) ?? null;
   }
   // Everything the run wrote, for the trial step's list: the inline first
@@ -366,9 +369,7 @@ type ClosingRow = Pick<OnboardingRunRow, "id" | "workspace_id" | "status" | "pha
  * one (pipeline.ts), with `word_count > 0` standing for "has content" so the
  * body is not read to check it.
  */
-const READABLE_STATUSES = new Set(["review", "approved", "scheduled", "live"]);
 type ArticleFacts = { id: string; status: string | null; word_count: number | null };
-const readable = (a: ArticleFacts) => READABLE_STATUSES.has(a.status ?? "") && (a.word_count ?? 0) > 0;
 
 /**
  * What a run has written, read from the rows: its plan, and the one draft it
@@ -405,11 +406,12 @@ async function writtenByRun(
       .from("articles")
       .select("id, status, word_count")
       .eq("id", row.article_id)
+      .eq("workspace_id", row.workspace_id)
       .maybeSingle();
     if (ownError) throw new Error(`could not read the run's draft: ${ownError.message}`);
     own = (found as ArticleFacts | null) ?? null;
   }
-  const articleId = own && readable(own) ? own.id : (since.find(readable)?.id ?? null);
+  const articleId = own && readableRunArticle(own) ? own.id : (since.find(readableRunArticle)?.id ?? null);
   return { planned, articleId, writing: since.some((a) => a.status === "drafting") };
 }
 
@@ -659,7 +661,7 @@ export async function sendHeldSetupFailures(
   }
   for (const run of (data ?? []) as Array<OnboardingRunRow & { account_id: string | null }>) {
     if (!run.workspace_id || !run.account_id || !run.finished_at) continue;
-    if ((run.planned ?? []).length > 0 || run.error === STOPPED_TO_CHANGE) continue;
+    if (run.error === STOPPED_TO_CHANGE || (run.planned?.length && recoveryFor(run) !== "drafting")) continue;
     // `partial` with a draft was settled on that draft. An `error` row can
     // still carry one that failed, which writtenByRun reads below.
     if (run.status === "partial" && run.article_id) continue;
@@ -683,12 +685,19 @@ export async function sendHeldSetupFailures(
         .limit(1);
       if (latestError) throw new Error(`could not read the site's runs: ${latestError.message}`);
       // A draft that landed after the run closed is something to open too.
-      if ((latest ?? [])[0]?.id !== run.id || (await writtenByRun(supabase, run)).articleId) {
+      if ((latest ?? [])[0]?.id !== run.id) {
+        out.answered += 1;
+        continue;
+      }
+      const draft = await writtenByRun(supabase, run);
+      // Leave a draft still being written for the next sweep to decide.
+      if (draft.writing && (run.status === "partial" || run.error !== STALE_RUN_ERROR)) continue;
+      if (draft.articleId) {
         out.answered += 1;
         continue;
       }
       // A send that failed released its claim (send-once.ts): the next sweep tries again.
-      const sent = await emailSetupFailed(supabase, run, { workspaceId: run.workspace_id, accountId: run.account_id }, finishedAt);
+      const sent = await emailSetupFailed(supabase, run, { workspaceId: run.workspace_id, accountId: run.account_id }, finishedAt, now);
       if (sent.sent > 0) out.emailed += 1;
     } catch (err) {
       // Left for the next sweep, which reads it again.
@@ -703,11 +712,16 @@ async function emailSetupFailed(
   run: OnboardingRunRow,
   scope: { workspaceId: string; accountId: string },
   finishedAt: Date,
+  now: number,
 ): Promise<SendOnceOutcome> {
   const { data: ws } = await supabase.from("workspaces").select("domain").eq("id", scope.workspaceId).maybeSingle();
   const facts = setupFailedFacts(run.status, run.phases, run.error ?? undefined, run.empty_pool ?? null);
   // Promised only when the overnight retry will actually be allowed to run.
-  const retryTonight = facts.provider ? await providerRetryAllowed(supabase, scope.accountId, scope.workspaceId).catch(() => false) : false;
+  const recovery = recoveryFor(run);
+  const retryTonight =
+    recovery !== null &&
+    providerRetryWindowOpen(run.finished_at, now) &&
+    (await providerRetryAllowed(supabase, scope.accountId, scope.workspaceId).catch(() => false));
   // Before the trial only /connect opens (lib/billing/gate-paths.ts), so
   // the email must not send the person to Keywords. Asked as nobody, the
   // way the other account mails ask; unreadable means the ordinary copy.
@@ -727,7 +741,7 @@ async function emailSetupFailed(
   return notifySetupFailed(
     supabase,
     { accountId: scope.accountId, workspaceId: scope.workspaceId },
-    { domain: (ws?.domain as string | null) ?? null, ...facts, retryTonight, beforeTrial, ...ask },
+    { domain: (ws?.domain as string | null) ?? null, ...facts, retryTonight, beforeTrial, ...(recovery ? { recovery } : {}), ...ask },
     finishedAt,
   );
 }

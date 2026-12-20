@@ -63,6 +63,7 @@ export interface FunnelStepEvent {
 }
 export interface FunnelRun {
   account_id: string;
+  workspace_id?: string | null;
   status: string;
   started_at: string;
   finished_at: string | null;
@@ -106,14 +107,54 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? 
 const earliest = (a: string | undefined, b: string | null | undefined): string | undefined =>
   !b ? a : !a || b < a ? b : a;
 
+export interface FunnelArticle {
+  id: string;
+  workspace_id: string;
+  status: string;
+  word_count: number | null;
+  created_at: string;
+}
+
+// Historical evidence survives archiving. A row is created before drafting
+// begins, so its existence alone cannot establish that an article was written.
+const WRITTEN = new Set(["review", "approved", "scheduled", "live", "archived"]);
+export function wasWritten(article: FunnelArticle): boolean {
+  return WRITTEN.has(article.status) && (article.word_count ?? 0) > 0;
+}
+
+/** Pass one account's articles and runs, across all of its sites. */
+export function draftEvidence<T extends FunnelRun>(articles: FunnelArticle[], runs: T[]) {
+  const siteOf = new Map<string, string>();
+  let first: string | undefined;
+  for (const article of articles) {
+    if (!wasWritten(article)) continue;
+    first = earliest(first, article.created_at);
+    siteOf.set(article.id, article.workspace_id);
+  }
+  return {
+    firstArticleAt: first ?? null,
+    runs: runs.map((run) => {
+      if (!run.article_id) return run;
+      const site = siteOf.get(run.article_id);
+      return site && site === run.workspace_id ? run : { ...run, article_id: null };
+    }),
+  };
+}
+
 /** Each user's first time at each onboarding step, by user id then step name. */
-export function firstStepsByUser(events: FunnelStepEvent[]): Map<string, Map<string, string>> {
+export function firstStepsByUser(
+  events: FunnelStepEvent[],
+  accountOf?: (userId: string) => string | null | undefined,
+): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>();
   for (const e of events) {
     const ctx = e.context && typeof e.context === "object" ? (e.context as Record<string, unknown>) : null;
     const userId = str(ctx?.userId);
     const step = str(ctx?.step);
     if (!userId || !step) continue;
+    // A user can also be a teammate in a different account. Preserve
+    // older user-only steps, but never borrow a known foreign account’s.
+    if (accountOf && e.account_id && e.account_id !== accountOf(userId)) continue;
     const steps = out.get(userId) ?? new Map<string, string>();
     const seen = steps.get(step);
     if (!seen || e.created_at < seen) steps.set(step, e.created_at);

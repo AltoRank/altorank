@@ -24,3 +24,13 @@ describe("openBeforeTrial", () => {
     expect(openBeforeTrial(path)).toBe(false);
   });
 });
+
+describe("free preview", () => {
+  it.each(["/dashboard", "/connect/google", "/content/abc", "/keywords", "/articles", "/settings/billing"])("opens %s", (path) => {
+    expect(openBeforeTrial(path, true)).toBe(true);
+  });
+
+  it.each([undefined, null, "/admin", "/dashboard-other", "/api", "/unknown"])("keeps %s closed", (path) => {
+    expect(openBeforeTrial(path, true)).toBe(false);
+  });
+});

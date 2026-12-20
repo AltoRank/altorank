@@ -17,10 +17,11 @@
 // FIRST_ARTICLE_LINK_DAILY_CAP of these a day whatever the article, so the
 // button cannot be used to mail someone over and over.
 
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { emailButton, emailLabel, emailNote, emailParagraph, EMAIL_INK } from "./layout";
 import { sendOnce, type RenderedEmail, type SendOnceOutcome } from "./send-once";
-import { esc, trialGateUrl } from "./article-emails";
+import { beforeTrialLine, esc, trialGateUrl } from "./article-emails";
 import { TRIAL_DAYS } from "@/lib/stripe";
 import { fullArticleOn } from "@/lib/onboarding/full-article-switch";
 
@@ -45,7 +46,8 @@ export type FirstArticleLinkEmail = {
 export function renderFirstArticleLink(a: FirstArticleLinkEmail): RenderedEmail {
   const site = a.domain ?? "your site";
   const title = a.title.trim() || "Your first article";
-  const readable = a.readable ?? fullArticleOn();
+  const preview = freePreviewEnabled();
+  const readable = preview || (a.readable ?? fullArticleOn());
   return {
     subject: `Your first article for ${site}`,
     preheader: `The link back to "${title}", as you asked.`,
@@ -60,7 +62,7 @@ export function renderFirstArticleLink(a: FirstArticleLinkEmail): RenderedEmail 
       ) +
       emailButton(trialGateUrl(), "Open my first article") +
       emailParagraph(
-        readable
+        preview ? beforeTrialLine(1) : readable
           ? `When you are ready, the ${TRIAL_DAYS}-day trial lets you edit it, approve it and publish it. Nothing publishes until you approve it.`
           : `When you are ready, the ${TRIAL_DAYS}-day trial lets you read it in full, edit it, approve it and publish it. Nothing publishes until you approve it.`,
       ) +

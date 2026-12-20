@@ -178,6 +178,10 @@ jobs:
       # suite's own guard refuses any database URL that is not on this runner,
       # its network guard refuses any connection that leaves it, and under CI
       # it fails rather than skips when the stack is missing.
+      - name: Verify preview permissions and limits in a rolled-back transaction
+        working-directory: apps/web
+        run: docker exec -i supabase_db_altorank psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/126_preview_limits.rls.sql
+
       - name: Run the db tests
         working-directory: apps/web
         run: npm run test:db
@@ -191,6 +195,13 @@ jobs:
         env:
           E2E_STUBS: "1"
         run: npm run e2e
+
+      - name: Verify the cardless preview and one manual CMS delivery
+        working-directory: apps/web
+        env:
+          FREE_PREVIEW_ENABLED: "1"
+          E2E_STUBS: "1"
+        run: npm run e2e -- e2e/free-preview.spec.ts
 
       - uses: actions/upload-artifact@v4
         if: failure()

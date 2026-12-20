@@ -97,6 +97,7 @@ import {
   type TopicScore,
 } from "@/lib/keyword-research/first-look-topics";
 import { intentLanguage, intentMatcher, pageIdentities } from "@/lib/keyword-research/intent";
+import { FIRST_LOOK_REPLAY_VERSION } from "./first-look-replay";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
 import { fetchTermMetrics } from "@/lib/keyword-research/metrics";
 import { approvedUnder, contextKey, existingPageIn, judgedResults, type FirstLook, type Opportunity } from "@/lib/keyword-research/opportunity";
@@ -208,10 +209,11 @@ export interface FirstLookPlanResult {
   /** Every results page read, in the order read. */
   reads: FirstLookRead[];
   /** What each ask returned, as parsed: with `reads`, the run replayed for free. */
-  asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[] };
+  asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[]; fingerprint?: string };
 }
 
 export interface FirstLookPlanOptions {
+  previousRunId?: string;
   firstLook: FirstLook;
   /** Entries this run may plan for an account the trial does not hold. */
   maxEntries?: number;
@@ -333,6 +335,21 @@ export async function planFirstLook(
   // is the one it reads back, not a pending verdict it judges again.
   const fingerprint = contextKey({ business, domain: workspace.domain ?? "", languageCode, locationCode: locale.locationCode });
   const fixture = localFixture(domain);
+  asked.fingerprint = fingerprint;
+  // Only use server-written suggestions for this exact site and market.
+  // Never reuse a verdict. The current exclusions, intent and SERP tests
+  // still apply to every topic. Older snapshots predate the profile hash.
+  let saved: SuggestedTopic[] = [];
+  if (opts.previousRunId) {
+    const { data, error } = await supabase.from("first_look_replays")
+      .select("asked").eq("workspace_id", workspaceId).eq("run_id", opts.previousRunId)
+      .eq("version", FIRST_LOOK_REPLAY_VERSION).eq("outcome", "provider")
+      .eq("language_code", languageCode).eq("location_code", locale.locationCode).maybeSingle();
+    const previous = data?.asked;
+    if (!error && previous && (!previous.fingerprint || previous.fingerprint === fingerprint)) {
+      saved = parseSuggestions(previous.suggested);
+    }
+  }
 
   // --- What the model reads ---------------------------------------------------
   const rows = (keywordRows ?? []) as KeywordRow[];
@@ -361,7 +378,7 @@ export async function planFirstLook(
     ownerOf = own.owned.length ? intentMatcher(own.owned, intentLanguage(workspace.language)) : null;
   }
   const rivals = [...new Set([...(business?.competitors ?? []), ...(business?.searchRivals ?? [])].map((r) => r.trim().toLowerCase()).filter((r) => /\./.test(r)))].slice(0, RIVALS_READ);
-  const rivalPages = fixture ? [] : await timed("rival_pages", () => (opts.rivalPages ?? readRivalPages)(rivals)).catch(() => []);
+  const rivalPages = fixture || saved.length ? [] : await timed("rival_pages", () => (opts.rivalPages ?? readRivalPages)(rivals)).catch(() => []);
 
   // --- 1. Suggest ---------------------------------------------------------------
   let topics: SuggestedTopic[];
@@ -371,6 +388,8 @@ export async function planFirstLook(
   const ask = opts.ask ?? askStructured;
   if (fixture) {
     topics = fixtureTopics(pool);
+  } else if (saved.length) {
+    topics = saved;
   } else {
     if (!opts.ask && !modelAvailable()) return nothing("provider");
     const prompt = suggestTopicsPrompt({

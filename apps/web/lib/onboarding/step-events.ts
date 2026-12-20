@@ -29,6 +29,7 @@ import { checkoutSessionOrUndefined, stepKey, stepProps, uuidOrUndefined, type R
 type CheckoutLifecycle = "checkout_ready" | "checkout_completed" | "checkout_expired";
 export type StepEventInput = (
   | { workspaceId: string; accountId: string | null; step: OnboardingStepName }
+  | { workspaceId: null; accountId: string; step: "first_payment" }
   | { workspaceId: null; accountId: string; step: CheckoutLifecycle; checkoutId: string }
 ) & {
   userId: string | null;
@@ -102,7 +103,7 @@ export function stepEventId(workspaceId: string, step: OnboardingStepName, key =
 export async function recordOnboardingStep(db: SupabaseClient, input: StepEventInput): Promise<boolean> {
   try {
     const context = stepContext(input);
-    if (input.workspaceId === null && !context.checkoutId) return false;
+    if (input.workspaceId === null && input.step !== "first_payment" && !context.checkoutId) return false;
     const props = stepProps(input.step, input.props);
     const extra = [
       context.ms !== undefined ? `${((context.ms as number) / 1000).toFixed(1)}s` : null,

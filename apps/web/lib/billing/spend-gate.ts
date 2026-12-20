@@ -61,9 +61,11 @@ import {
 } from "@/lib/billing/quota";
 import { accountPausedMessage } from "@/lib/billing/pause";
 import { formatGraceDate } from "@/lib/billing/dunning";
+import { currentSpendScope } from "./spend-scope";
+import { freePreviewEnabled } from "./free-preview";
 import { trialGateApplies } from "@/lib/billing/trial";
 import { PRE_TRIAL_DRAFTS, PRE_TRIAL_SETUP_RUNS, setupRunsStarted, trialCancelledReason } from "@/lib/billing/trial-hold";
-import { trialRefusal } from "@/lib/billing/trial-refusal";
+import { previewRefusal, trialRefusal } from "@/lib/billing/trial-refusal";
 
 /**
  * What kind of spending is being asked for.
@@ -75,6 +77,7 @@ import { trialRefusal } from "@/lib/billing/trial-refusal";
  */
 export type SpendAction =
   | "draft"
+  | "wizard-read"
   | "keyword-research"
   | "keyword-scoring"
   | "site-audit"
@@ -93,6 +96,7 @@ const DRAFTING_ACTIONS: ReadonlySet<SpendAction> = new Set<SpendAction>(["draft"
 /** What the refusal calls the thing, so one sentence serves all of them. */
 const ACTION_NOUN: Record<SpendAction, string> = {
   draft: "Writing a draft",
+  "wizard-read": "Reading your site during setup",
   "keyword-research": "Keyword research",
   "keyword-scoring": "Looking up a keyword's volume and difficulty",
   "site-audit": "Re-crawling the site",
@@ -119,7 +123,7 @@ export type SpendAllowedReason =
   | "free-allowance";
 
 export type SpendBlockedReason =
-  /** Trial-gated, and setup has written the first article: the trial opens the rest. */
+  /** The requested action needs an active trial or plan. */
   | "trial-required"
   /** The trial was cancelled before its first charge: nothing new is drafted. */
   | "trial-cancelled"
@@ -240,11 +244,26 @@ export async function canSpend(
   // bought again each time the previous run finished (round-4 review).
   //
   // The wizard's own reads before a run (the site read, the rival lookup, a
-  // typed rival) ask here as "keyword-research" and pass while `used` is
+  // typed rival) ask here as "wizard-read" and pass while `used` is
   // zero; they are bounded by their callers instead, which count each press
   // and keep what it bought (app/actions/onboarding-wizard.ts,
   // lib/billing/spend-doors.ts).
   if (trialGateApplies(quota)) {
+    // The full dashboard is visible even before the first article. Never
+    // use an unspent draft as credit for manual tools or recurring jobs.
+    // The setup planner uses the same keyword qualification as the manual
+    // tools. Only its server-side, site-bound budget may fund that lookup.
+    const scope = action === "keyword-research" && freePreviewEnabled() ? currentSpendScope() : undefined;
+    const planning = scope?.job === "onboarding" && scope.workspaceId === options.workspaceId
+      && Boolean(scope.runId && scope.budget?.runId === scope.runId);
+    if (freePreviewEnabled() && action !== "setup" && action !== "wizard-read" && !planning) {
+      return {
+        allowed: false,
+        reason: "trial-required",
+        quota,
+        message: previewRefusal(ACTION_NOUN[action]),
+      };
+    }
     if (quota.used >= PRE_TRIAL_DRAFTS) {
       // Setup gets its own sentence: the draft was attempted, which is not
       // the same as written - a first draft that failed still used the one

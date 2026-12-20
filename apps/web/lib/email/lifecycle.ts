@@ -32,6 +32,7 @@
 // for them, link to the one place they can act, and never claim a result we
 // have not measured.
 
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountRecipients, accountBillingRecipients, accountOwnerRecipients, accountSecurityRecipients, userEmail } from "./account-recipients";
 import { appLink } from "@/lib/app-url";
@@ -821,14 +822,12 @@ export type WelcomeEmail = {
  */
 export function renderWelcome(a: WelcomeEmail): RenderedEmail {
   const site = a.domain;
-  // Before the trial there is no dashboard to open and no text to read
-  // (a real signup, 2026-09-22, copied a draft before starting one), so the
-  // mail sends the person back to setup, which writes the first article and
-  // shows its shape, and says what the trial opens.
   const next = a.beforeTrial
     ? emailButton(trialGateUrl(), "Continue setup") +
       emailParagraph(
-        `${fullArticleOn() ? "Setup writes your first article while you watch." : "Setup writes your first article and shows you its title, outline and length."} ${beforeTrialLine(1)} No card is on file until you start the trial.`,
+        freePreviewEnabled()
+          ? `Add your site to set up your workspace. ${beforeTrialLine(1)}`
+          : `${fullArticleOn() ? "Setup writes your first article while you watch." : "Setup writes your first article and shows you its title, outline and length."} ${beforeTrialLine(1)} No card is on file until you start the trial.`,
       )
     : a.selfHost
       ? emailButton(appLink("/dashboard"), "Open the dashboard") +
@@ -1098,7 +1097,9 @@ export function renderSetupUnfinished(a: SetupUnfinishedEmail): RenderedEmail {
     // and links the setup screen, which shows its outline and finishes setup.
     return {
       subject: `While you were away: your first article for ${site} is written`,
-      preheader: `"${a.draft.title}" is written. The text opens when your ${TRIAL_DAYS}-day trial starts.`,
+      preheader: freePreviewEnabled()
+        ? "Your first draft is ready to edit and export without a card."
+        : `"${a.draft.title}" is written. The text opens when your ${TRIAL_DAYS}-day trial starts.`,
       footerNote,
       html:
         eyebrow(site) +
@@ -1177,6 +1178,7 @@ export type SetupFailedEmail = {
   provider?: boolean;
   /** The overnight retry will run (lib/onboarding/provider-retry-gate.ts): only then is it promised. */
   retryTonight?: boolean;
+  recovery?: "keywords" | "planning" | "drafting";
   /**
    * The account has not started its trial. Its dashboard redirects every
    * path but /connect back to /onboarding (lib/billing/gate-paths.ts), so
@@ -1244,18 +1246,31 @@ export function renderSetupFailed(a: SetupFailedEmail): RenderedEmail {
   }
   // Our provider's outage: no "try again" button, which would buy the same
   // outage (UX audit 2026-10-12, #16); the retry is ours to make.
+  if (a.recovery && !a.provider) {
+    const message = a.retryTonight
+      ? "We’ll check overnight and continue from the last saved step if we can. If draft emails are on, we’ll let you know when your article is ready."
+      : "Open setup to see what we saved. If you need help, reply with your website address.";
+    return {
+      subject: `We couldn’t finish your first draft for ${site}`,
+      preheader: message,
+      footerNote: `Sent because setup for ${site} stopped before the first draft was ready.`,
+      html: eyebrow(site) + heading("Your first draft isn’t ready yet") + emailParagraph(message)
+        + (a.beforeTrial ? emailParagraph("You don’t need to start a trial to resolve this.") : "")
+        + emailButton(appLink("/onboarding"), "Check setup"),
+    };
+  }
   if (a.provider) {
     return {
       subject: `We could not reach our search data while we set up ${site}`,
-      preheader: a.retryTonight ? "We try again overnight. Nothing to do on your side." : "A problem on our side, not your site.",
+      preheader: a.retryTonight ? "Your site is eligible for an automatic retry overnight." : "A problem on our side, not your site.",
       footerNote: `Sent because setup for ${site} on AltoRank ran and fell short. At most one of these a day.`,
       html:
         eyebrow(site) +
         heading("We could not reach our search data") +
         emailParagraph(`We could not check what your buyers search for, because the service we get search data from did not answer. That is a problem on our side, not with ${esc(site)}, and nothing was charged.`) +
         (a.retryTonight
-          ? emailParagraph(`We try again automatically, usually overnight, and email you when your first article is written. There is nothing you need to do.`)
-          : emailParagraph(`Nothing has been written or published, and nothing is wrong with your account.`)) +
+          ? emailParagraph(`We try again automatically when the service recovers, usually overnight. You can check setup here. If draft emails are on, we’ll also let you know when your first article is ready.`)
+          : emailParagraph(`Open setup to see what we saved and how to get help. You don’t need to start a trial to resolve this.`)) +
         emailButton(appLink("/onboarding"), "See where setup is"),
     };
   }
