@@ -10,6 +10,8 @@ import { generateArticle, slugFor } from "@/lib/content/generate";
 import { uniqueSlug } from "@/lib/content/unique-slug";
 import { freeAllowanceUsedMessage, getQuota, quotaExceededMessage } from "@/lib/billing/quota";
 import { accountPausedMessage } from "@/lib/billing/pause";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { trialGateApplies } from "@/lib/billing/trial";
 import { trialCancelledReason, trialHoldReason } from "@/lib/billing/trial-hold";
 import { agentBodyLocked, bodyLockedEnvelope } from "@/lib/agent/body-lock";
 import type { Article } from "@/lib/types";
@@ -179,6 +181,10 @@ export const POST = withAgent(async (request, ctx) => {
   // Spend gate, before any row is written. Null caller: a key is nobody's
   // session, the same contract the cron uses.
   const quota = await getQuota(ctx.supabase, ctx.accountId, null);
+  if (freePreviewEnabled() && trialGateApplies(quota)) {
+    await release();
+    return fail("not_available", "Agent generation requires a trial.", "Ask the account owner to start a trial in Billing.");
+  }
   // The trial hold (lib/billing/trial-hold.ts), before the row and ahead of
   // the quota's own refusal, whose sentence is about an allowance a gated
   // account no longer has: an account that must start its trial first has

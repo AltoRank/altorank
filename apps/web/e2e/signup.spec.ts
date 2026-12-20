@@ -9,7 +9,7 @@ import { admin, uniqueTag } from "./fixtures/account";
  */
 test("signup refuses an invalid domain at the first step and creates no account", async ({ page }) => {
   await page.goto("/signup");
-  await expect(page.getByRole("heading", { name: /Get your first article/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Get your first (article|draft)/ })).toBeVisible();
 
   await page.getByLabel("Your website").fill("not a domain");
   await page.getByRole("button", { name: "Continue" }).click();

@@ -42,6 +42,7 @@ import { analyseDomain, isTransientCrawlFailure } from "@/lib/audit/domain-analy
 import { refusalKind, refusalLine, refusing } from "@/lib/audit/host-circuit";
 import type { BusinessProfile } from "@/lib/onboarding/business-profile";
 import { generateArticle } from "@/lib/content/generate";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { draftHoldReason, planHold } from "@/lib/billing/trial-hold";
 import { getQuota, quotaExceededMessage } from "@/lib/billing/quota";
 import { seedKeywordsFromSearchConsole } from "@/lib/gsc/seed";
@@ -66,9 +67,12 @@ import { detectLinks } from "@/lib/linking/detect";
 import { assessExistingPages } from "./site-assessment";
 import { FREE_TIER_PACE } from "@/lib/content/pace";
 
+import type { Recovery } from "./recovery";
+
 export type Emit = (event: OnboardingEvent) => void;
 
 export interface RunOnboardingOptions {
+  recovery?: Recovery;
   /** See the header: `inline` awaits the draft here, `dispatch` returns it. */
   firstDraft?: "inline" | "dispatch";
   /** The `onboarding_runs` row, named on the run's funnel event (./funnel-event.ts). */
@@ -164,13 +168,15 @@ export async function runOnboarding(
   // instead (openFirstLookBudget), never left unbounded.
   const runId = options.runId ?? null;
   const db = spendClient() ?? supabase;
-  const opened = runId ? await openFirstLookBudget(db, { runId, workspaceId: workspace.id }) : null;
+  const preview = freePreviewEnabled() && (await planHold(supabase, workspace.id)) !== "open";
+  if (preview && !runId) throw new Error("Free setup requires a recorded run.");
+  const opened = runId ? await openFirstLookBudget(db, { runId, workspaceId: workspace.id }, preview) : null;
   const clock = options.clock;
   // One read of the site's robots.txt, sitemap and feed for the whole run
   // (lib/seo/site-urls.ts): the voice read, the readiness check, the page
   // crawl and the link pool used to fetch each of them for themselves, four
   // or five times, against hosts that ban after ten requests in forty seconds.
-  const phases = () => runPhases(supabase, workspace, emit, options.firstDraft ?? "inline", runId, opened?.read ?? null, clock ?? null, options.stillWanted ?? null);
+  const phases = () => runPhases(supabase, workspace, emit, options.firstDraft ?? "inline", runId, opened?.read ?? null, clock ?? null, options.stillWanted ?? null, options.recovery);
   const stop = options.stop;
   const run = () => withSiteReads(() => withSpendScope({ workspaceId: workspace.id, runId, job: "onboarding", budget: opened?.budget ?? null }, () =>
     stop ? withDeadline(stop, phases) : phases(),
@@ -188,8 +194,22 @@ async function runPhases(
   readSpend: (() => Promise<RunBudgetState | null>) | null = null,
   clock: RunClock | null = null,
   stillWanted: (() => Promise<boolean>) | null = null,
+  recovery?: Recovery,
 ): Promise<RunOnboardingResult> {
   const domain = workspace.domain;
+  const previous = recovery?.source;
+  const useResearch = recovery && recovery.stage !== "keywords";
+  const saved = (phase: "scanning" | "pages") => previous?.phases.find(s => s.phase === phase && s.status === "done");
+  // A retry never substitutes another topic for one the owner has moved,
+  // removed or written in the meantime.
+  let savedTopic: PlannedEntry | undefined;
+  if (recovery?.stage === "drafting") {
+    const expected = recovery.source.planned[0];
+    const queued = await readPlannedEntries(supabase, workspace.id);
+    savedTopic = queued.find(e => e.term === expected.term && e.date === expected.date);
+    if (!savedTopic || queued[0] !== savedTopic) throw new Error("The saved plan has changed. Check the calendar before continuing.");
+  }
+  if (recovery && !domain) throw new Error("This site no longer has a domain.");
   // Approvals asked twice and the floor allowed; the spend bound is the
   // scope's budget, which every paid call claims from.
   const firstLook: FirstLook = { runId, serps: new Map() };
@@ -204,7 +224,7 @@ async function runPhases(
   // `no-dns` is the only verdict that stops the run, because it is the only
   // one that is certain: there is no host. A site behind a WAF that refuses
   // our fetch still gets its full run (lib/domain/reachable.ts explains why).
-  if (domain) {
+  if (domain && !useResearch) {
     const reach = await timed("reach", () => checkDomainReachable(domain));
     if (reach.verdict === "no-dns" || reach.verdict === "invalid") {
       emit({ phase: "scanning", status: "failed", detail: reach.reason });
@@ -239,7 +259,7 @@ async function runPhases(
   // app, its own pages and articles are read through the Admin API instead
   // and stand in for the crawl (lib/shopify/store-content.ts). Null for every
   // other site, and for a store whose storefront is open.
-  const store = domain ? await timed("store_content", () => installedStoreContent(supabase, workspace.id, domain)) : null;
+  const store = domain && !useResearch ? await timed("store_content", () => installedStoreContent(supabase, workspace.id, domain)) : null;
   const storeContent = store?.locked ? store : null;
 
   // An App Store install never saw the wizard, so it arrives with no
@@ -277,7 +297,9 @@ async function runPhases(
 
   emit({ phase: "scanning", status: "active" });
   const scanning = (async () => {
-  if (!domain) {
+  if (saved("scanning") || useResearch) {
+    emit({ phase: "scanning", status: saved("scanning") ? "done" : "skipped", detail: "Continuing from the saved site profile." });
+  } else if (!domain) {
     emit({ phase: "scanning", status: "skipped", detail: "No domain on this workspace yet." });
   } else {
     try {
@@ -336,6 +358,11 @@ async function runPhases(
   let pagesStarted: Promise<void> | null = null;
   const startPages = (ranked?: RankedKeyword[]) => {
     if (pagesStarted || !domain) return pagesStarted;
+    if (saved("pages") || useResearch) {
+      emit({ phase: "pages", status: saved("pages") ? "done" : "skipped", detail: "Using the pages already checked." });
+      pagesStarted = Promise.resolve();
+      return pagesStarted;
+    }
     pagesStarted = readExistingPages(supabase, workspace.id, domain, emit, ranked);
     return pagesStarted;
   };
@@ -358,7 +385,11 @@ async function runPhases(
   let speedSettled: Promise<void> = Promise.resolve();
   // The planned topics' owner questions, written after the plan returns.
   let questionsSettled: Promise<void> = Promise.resolve();
-  if (!domain) {
+  if (useResearch) {
+    keywordsFound = recovery.source.keywords_found ?? 0;
+    researchFoundNothing = keywordsFound === 0;
+    emit({ phase: "keywords", status: keywordsFound ? "done" : "skipped", keywordsFound, detail: "Using the earlier search research." });
+  } else if (!domain) {
     emit({ phase: "keywords", status: "skipped", detail: "No domain to analyse." });
   } else if (!hasDataForSEOCredentials()) {
     emit({ phase: "keywords", status: "skipped", detail: "Keyword research is not configured on this install." });
@@ -537,7 +568,11 @@ async function runPhases(
   // used to skip the plan and the article here, profile or not.
   const knownBusiness = profileUsable(await profileReady.catch(() => storedProfile));
   const planFromProfile = knownBusiness && Boolean(domain) && hasDataForSEOCredentials() && !researchBlocked;
-  if (keywordsFound === 0 && !researchFoundNothing && !planFromProfile) {
+  if (savedTopic) {
+    plan = [savedTopic];
+    planningDetail = "Continuing with the first topic on your calendar.";
+    emit({ phase: "planning", status: "done", detail: planningDetail, planned: [{ term: savedTopic.term, date: savedTopic.date }] });
+  } else if (keywordsFound === 0 && !researchFoundNothing && !planFromProfile) {
     // With no domain or no search data the keyword phase has said why. With
     // neither a readable site nor a profile, the one thing missing is the
     // owner's answer, and the screen asks for it.
@@ -561,6 +596,7 @@ async function runPhases(
       const result = await timed("plan", () => planFirstLook(supabase, workspace.id, {
         firstLook,
         maxEntries: 5,
+        ...(recovery?.stage === "planning" ? { previousRunId: recovery.source.id } : {}),
         weeklyLimit,
         // The searches being checked, named on the screen while it happens.
         // The reducer keeps them only while the phase is active.
@@ -657,12 +693,13 @@ async function runPhases(
   try {
     // A failed or empty article is not a preview. Keep active writes protected,
     // but allow a retry when no readable first draft exists.
-    const { count } = await supabase
+    const { count, error: countError } = await supabase
       .from("articles")
       .select("id", { count: "exact", head: true })
       .or("status.eq.drafting,and(status.in.(review,approved,scheduled,live),content.not.is.null,word_count.gt.0)")
       .eq("workspace_id", workspace.id);
-    if (count && count > 0) {
+    if (countError || count == null) throw new Error("Could not verify whether a draft already exists.");
+    if (count > 0) {
       settle("skipped", "This workspace already has a draft.");
     } else {
       // A cost gate, and an honest message when it bites. A no-plan account
@@ -864,7 +901,7 @@ async function firstTopic(
   if (!entry) return null;
   const chosen = selection.get(entry.term);
   if (chosen) return { term: entry.term, keywordId: entry.keywordId, reasons: chosen.reasons, score: chosen.score, difficulty: chosen.difficulty, volume: chosen.volume };
-  const { data } = await supabase.from("keywords").select("volume, difficulty, opportunity").eq("id", entry.keywordId).maybeSingle();
+  const { data } = await supabase.from("keywords").select("volume, difficulty, opportunity").eq("workspace_id", workspaceId).eq("id", entry.keywordId).maybeSingle();
   const row = data as { volume: number | null; difficulty: number | null; opportunity: { reason?: string; firstLookScore?: { total?: number } } | null } | null;
   return {
     term: entry.term,

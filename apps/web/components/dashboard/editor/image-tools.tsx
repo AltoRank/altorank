@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useRef, useState } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { toast } from "sonner";
@@ -38,7 +40,9 @@ function useImageActions(opts: {
   const [asking, setAsking] = useState(false);
   const [prompt, setPrompt] = useState("");
 
+  const askTrial = usePreviewTrial();
   const regenerate = async (instruction?: string) => {
+    if (askTrial) return askTrial("rewrite");
     setBusy("regenerate");
     try {
       const res = await regenerateImageAction({ articleId: opts.articleId, context: opts.context, instruction });

@@ -29,7 +29,8 @@
 // product read their site and have a reason to answer honestly; it is asked
 // and one click is not a wall.
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { FreePreviewContext } from "./free-preview";
+import { useCallback, useContext, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Icons } from "@/components/ui";
 import {
@@ -217,6 +218,7 @@ export function OnboardingWizard({
    */
   otherSites?: OtherSite[];
 }) {
+  const freePreview = useContext(FreePreviewContext);
   const identifiedUserId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -702,6 +704,8 @@ export function OnboardingWizard({
   );
   const next = editing
     ? { full: "We read your site again with what you changed and look for a first article, in about 3 minutes. Nothing is charged.", short: "One more free try, about 3 minutes." }
+    : freePreview
+    ? { full: "Get your first draft and explore your workspace free. No card required.", short: "First draft free. No card required." }
     : wizardNextLine({ preTrial: trialEligible, canRead: fullArticle, freeDrafts, unread });
 
   return (
@@ -762,7 +766,7 @@ export function OnboardingWizard({
               <BusinessFields profile={profile} patch={patch} />
             </Section>
             <p className="m-0 px-1 text-[12px] leading-[1.6] text-ink-3">
-              Competitors and where you publish can wait. Add them in Settings once your first article is written.
+              Competitors and where you publish can wait. Add them in Settings once your first {freePreview ? "draft" : "article"} is written.
             </p>
           </div>
         ) : (
@@ -879,7 +883,7 @@ export function OnboardingWizard({
               disabled={pending || reading}
               aria-describedby={blocker ? BLOCKER_ID : undefined}
             >
-              {pending ? "Saving…" : editing ? "Try again with these changes" : trialEligible ? "Write my first article" : "Plan my first articles"}
+              {pending ? "Saving…" : editing ? "Try again with these changes" : trialEligible ? (freePreview ? "Write my first draft" : "Write my first article") : "Plan my first articles"}
             </Button>
           </div>
         </div>
@@ -1183,7 +1187,7 @@ const FIRST_ARTICLE_FAILED_HEADING = "Your first article did not finish";
 export const PROVIDER_DOWN_HEADING = "We could not reach our search data just now";
 export function providerDownLede(domain: string, retryAllowed: boolean): string {
   const lead = `We could not check what your buyers search for, because the service we get search data from did not answer. That is a problem on our side, not with ${domain || "your site"}, and nothing was charged.`;
-  return retryAllowed ? `${lead} We try again automatically, usually overnight, and email you when your first article is written.` : lead;
+  return retryAllowed ? `${lead} We try again automatically when the service recovers, usually overnight. If draft emails are on, we’ll let you know when your first article is written.` : lead;
 }
 const FIRST_ARTICLE_FAILED_LEDE = "We started writing your draft but could not finish it. The problem was on our side.";
 
@@ -1201,6 +1205,11 @@ function endingWords(
       return { heading: "Your first article", lede: `Start your ${TRIAL_DAYS}-day trial to read it in full, approve it and publish it.` };
     case "writing":
       return { heading: "Your first article is being written", lede: "It appears here when it is done, usually within a few minutes." };
+    case "recovering":
+      return {
+        heading: "We saved your progress",
+        lede: "We couldn’t finish your first article. We’ll check overnight and continue from the last saved step if we can. If draft emails are on, we’ll let you know when it’s ready.",
+      };
     case "provider-down":
       return { heading: PROVIDER_DOWN_HEADING, lede: providerDownLede(ctx.domain, ctx.setupAllowed ?? false) };
     case "retry":

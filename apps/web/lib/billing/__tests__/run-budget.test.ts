@@ -14,6 +14,7 @@ import {
   FIRST_LOOK_QUALIFY_ROOM_USD,
   leavingRoom,
   loadDraftBudget,
+  wizardBudget,
   memoryRunBudget,
   openFirstLookBudget,
   RELATED_LOOKUP_USD,
@@ -121,6 +122,13 @@ const brokenDb = (calls: { upserts: number }) =>
   }) as never;
 
 describe("a budget row that cannot be written", () => {
+  it("refuses a preview when shared accounting is unavailable", async () => {
+    const db = brokenDb({ upserts: 0 });
+    await expect(openFirstLookBudget(db, { runId: "run-x", workspaceId: "ws" }, true)).rejects.toThrow("free setup budget");
+    const budget = await loadDraftBudget(db, "run-x", true);
+    await expect(budget.claim("draft", 0.1, 0.1)).rejects.toThrow();
+  });
+
   it("is tried twice, then the run is bounded in memory with the same ceiling and reserves: never unbounded", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const calls = { upserts: 0 };
@@ -203,3 +211,23 @@ describe("the keyword research leaves qualification its room", () => {
   });
 });
 
+
+describe("preview provider reservations", () => {
+  it("routes both the wizard and draft worker through the shared daily limit", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 0.02, error: null });
+    const db = { rpc } as never;
+    const wizard = wizardBudget(db, "door-id");
+    const draft = await loadDraftBudget(db, "run-id", true);
+    for (const budget of [wizard, draft]) {
+      expect(await budget.claim("draft", 0.03, 0.02)).toBe(0.02);
+    }
+    expect(rpc).toHaveBeenCalledWith("preview_spend_claim", expect.objectContaining({ p_run_id: null, p_door_id: "door-id" }));
+    expect(rpc).toHaveBeenCalledWith("preview_spend_claim", expect.objectContaining({ p_run_id: "run-id", p_door_id: null }));
+    for (const data of [null, 0, -1, 0.01, 0.04, "garbage"]) {
+      rpc.mockResolvedValueOnce({ data, error: null });
+      expect(await wizard.claim("profile", 0.03, 0.02)).toBeNull();
+    }
+    rpc.mockResolvedValueOnce({ data: null, error: { message: "offline" } });
+    await expect(wizard.claim("profile", 0.03, 0.02)).rejects.toThrow("offline");
+  });
+});

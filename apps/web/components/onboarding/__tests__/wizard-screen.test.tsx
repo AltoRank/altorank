@@ -28,6 +28,7 @@ vi.mock("@/app/actions/onboarding-wizard", () => {
 import { OnboardingWizard, Section, SiteUnreachable } from "../wizard";
 import { CompetitorStep } from "../competitor-step";
 import { ChipList } from "@/components/settings/fields";
+import { FreePreviewContext } from "../free-preview";
 import { EMPTY_PROFILE, type BusinessProfile } from "@/lib/onboarding/profile-shape";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -43,8 +44,8 @@ const PROFILE: BusinessProfile = {
   competitors: [],
 };
 
-function wizard(over: Partial<Parameters<typeof OnboardingWizard>[0]> = {}) {
-  return renderToStaticMarkup(
+function wizardElement(over: Partial<Parameters<typeof OnboardingWizard>[0]> = {}) {
+  return (
     <OnboardingWizard
       workspaceId="ws1"
       userId="u1"
@@ -58,8 +59,12 @@ function wizard(over: Partial<Parameters<typeof OnboardingWizard>[0]> = {}) {
       initialSite={{ sitemapUrl: "", blogRootUrl: "https://acme-physio.example/blog/", exampleArticleUrls: [] }}
       offer={{ endsAt: "2026-10-19T12:00:00.000Z", taxAdded: false }}
       {...over}
-    />,
+    />
   );
+}
+
+function wizard(over: Partial<Parameters<typeof OnboardingWizard>[0]> = {}) {
+  return renderToStaticMarkup(wizardElement(over));
 }
 
 /** The markup of the section card whose heading is `title`. */
@@ -80,6 +85,12 @@ describe("the wizard's main button", () => {
     // Before the trial the run writes one article: the button says so.
     expect(html).toContain("Write my first article");
     expect(html).not.toContain("Plan my first articles");
+  });
+
+  it("calls it a draft in the free preview, like the screens after it", () => {
+    const html = text(renderToStaticMarkup(<FreePreviewContext.Provider value>{wizardElement()}</FreePreviewContext.Provider>));
+    expect(html).toContain("Write my first draft");
+    expect(html).not.toContain("Write my first article");
   });
 
   it("does not say free to someone who cannot read it before the trial", () => {

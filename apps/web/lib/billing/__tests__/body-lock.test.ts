@@ -19,6 +19,8 @@ type Row = Record<string, unknown>;
 let user: { id: string; email: string } | null;
 let workspaces: Row[];
 let articles: Row[];
+let members: Row[];
+let runs: Row[];
 let quotas: Record<string, Quota>;
 let simulation: { gate?: boolean } | null;
 let workspaceError: { message: string } | null;
@@ -35,7 +37,8 @@ const BODY = /\*|\b(content|meta_description|fact_checks|link_checks|seo_checks|
  */
 function client(role: "authenticated" | "service" = "authenticated") {
   const from = (table: string) => {
-    let rows = (table === "workspaces" ? workspaces : articles).slice();
+    let rows = (table === "workspaces" ? workspaces : table === "account_members" ? members
+      : table === "onboarding_runs" ? runs : articles).slice();
     if (role === "authenticated" && table === "articles") {
       const mine = new Set(workspaces.map((w) => w.id));
       rows = rows.filter((r) => mine.has(r.workspace_id));
@@ -59,6 +62,7 @@ function client(role: "authenticated" | "service" = "authenticated") {
       },
       eq: (col: string, v: unknown) => ((rows = rows.filter((r) => r[col] === v)), q),
       in: (col: string, vs: unknown[]) => ((rows = rows.filter((r) => vs.includes(r[col]))), q),
+      not: (col: string, _op: string, value: unknown) => ((rows = rows.filter((r) => r[col] !== value)), q),
       order: () => q,
       limit: () => q,
       single: async () => {
@@ -120,6 +124,8 @@ beforeEach(() => {
     { id: "ws-gated", account_id: "acc-gated" },
     { id: "ws-paying", account_id: "acc-paying" },
   ];
+  members = [{ user_id: "u1", account_id: "acc-gated", role: "owner" }];
+  runs = [{ account_id: "acc-gated", article_id: "a1", workspace_id: "ws-gated" }];
   articles = [article("a1", "ws-gated"), article("a2", "ws-paying")];
   quotas = { "acc-gated": GATED, "acc-paying": PAYING };
   simulation = null;
@@ -278,6 +284,25 @@ describe("readVisibleArticle", () => {
 });
 
 describe("sessionBodyLockedForWorkspace", () => {
+  it("only lets the owner edit the first recorded draft, leaving AI and other bodies locked", async () => {
+    const { sessionBodyLockedForWorkspace: locked, articleBodyForSession } = await import("@/lib/billing/body-lock");
+    expect(await locked("ws-gated", "a1")).toBe(true);
+    vi.stubEnv("FREE_PREVIEW_ENABLED", "1");
+    runs.push({ account_id: "acc-gated", article_id: "a3", workspace_id: "ws-gated" });
+    expect(await locked("ws-gated", "a1")).toBe(false);
+    expect(await locked("ws-gated", "a3")).toBe(true);
+    expect(await locked("ws-gated")).toBe(true);
+    await expect(articleBodyForSession("a1")).rejects.toThrow("requires a trial");
+    await expect(articleBodyForSession("a1", "id, workspace_id, meta_description", "manual-export")).resolves.toMatchObject({ id: "a1" });
+    members[0].role = "editor";
+    expect(await locked("ws-gated", "a1")).toBe(true);
+    members[0].role = "owner";
+    runs[0].workspace_id = "another";
+    expect(await locked("ws-gated", "a1")).toBe(true);
+    runs = [];
+    expect(await locked("ws-gated", "a1")).toBe(true);
+  });
+
   it("is true for a gated account's site and false for a paying one's", async () => {
     const { sessionBodyLockedForWorkspace } = await import("@/lib/billing/body-lock");
     expect(await sessionBodyLockedForWorkspace("ws-gated")).toBe(true);

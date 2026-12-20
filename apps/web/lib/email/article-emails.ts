@@ -32,6 +32,7 @@
 // grid or a media query - the value of matching the app is lost the moment the
 // mail is the one thing in the inbox that renders wrong.
 
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   emailButton,
@@ -120,6 +121,9 @@ export function trialGateUrl(): string {
  * full on the setup page now, and everyone else sees its outline.
  */
 export function beforeTrialLine(count: number, env: Record<string, string | undefined> = process.env): string {
+  if (freePreviewEnabled(env)) {
+    return `The owner can edit and export the first draft without a card and approve one delivery to a connected CMS. Sending a draft counts as that delivery. Start a ${TRIAL_DAYS}-day trial with a card for more articles, AI edits or scheduling.`;
+  }
   const approve = `Nothing publishes until you approve ${count === 1 ? "it" : "them"}.`;
   return fullArticleOn(env)
     ? `The account owner can read ${count === 1 ? "it" : "the first one"} in full on the setup page now. Editing, approving and publishing open when your ${TRIAL_DAYS}-day trial starts. ${approve}`
@@ -264,7 +268,7 @@ export function renderArticleDrafted(a: ArticleDraftedEmail, recipient?: string)
   if (a.beforeTrial) {
     return {
       subject: `Your first article for ${site} is written`,
-      preheader: fullArticleOn()
+      preheader: freePreviewEnabled() || fullArticleOn()
         ? `${a.wordCount.toLocaleString()} words on "${a.keyword}". It is on your setup page.`
         : `${a.wordCount.toLocaleString()} words on "${a.keyword}". Start your ${TRIAL_DAYS}-day trial to read it.`,
       footerNote: `Sent because AltoRank wrote this article for ${esc(site)}.`,

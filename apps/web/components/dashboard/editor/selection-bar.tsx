@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreviewTrial } from "@/components/billing/preview-trial";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getHTMLFromFragment, type Editor } from "@tiptap/react";
 import { toast } from "sonner";
@@ -57,7 +59,9 @@ export function SelectionBar({ editor, container }: { editor: Editor | null; con
     };
   }, [editor, place]);
 
+  const askTrial = usePreviewTrial();
   const run = async (action: MicroAction, prompt?: string) => {
+    if (askTrial) return askTrial("rewrite");
     if (!editor || !range) return;
     const slice = editor.state.doc.slice(range.from, range.to);
     const before = getHTMLFromFragment(slice.content, editor.schema);
