@@ -1,3 +1,4 @@
+import type { PlannerWindow } from "@/lib/plan/day-groups";
 import { createClient } from "@/lib/supabase/server";
 import type { Opportunity, TaskStatus } from "@/lib/refresh/types";
 
@@ -54,11 +55,18 @@ function first<T>(v: T | T[] | null | undefined): T | null {
  * Tasks scheduled in `month` (`YYYY-MM`) for a workspace, cancelled ones
  * excluded: a cancelled task is a decision withdrawn, not a square.
  */
-export async function getPlannerImprovements(workspaceId: string, month: string): Promise<PlannerImprovement[]> {
-  const [y, m] = month.split("-").map(Number);
-  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return [];
-  const start = `${y}-${String(m).padStart(2, "0")}-01`;
-  const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
+export async function getPlannerImprovements(workspaceId: string, month: string | PlannerWindow): Promise<PlannerImprovement[]> {
+  let start: string;
+  let next: string;
+  if (typeof month === "string") {
+    const [y, m] = month.split("-").map(Number);
+    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return [];
+    start = `${y}-${String(m).padStart(2, "0")}-01`;
+    next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
+  } else {
+    start = month.start;
+    next = month.end;
+  }
 
   const supabase = await createClient();
   const { data, error } = await supabase

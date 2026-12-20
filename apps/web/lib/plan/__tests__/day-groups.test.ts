@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildMonthCells, splitVisible, isoDay, PER_DAY } from "../day-groups";
+import { nextSevenDays, buildMonthCells, splitVisible, isoDay, PER_DAY } from "../day-groups";
 
 const at = (scheduled_date: string, id = scheduled_date) => ({ id, scheduled_date });
 const byDate = (e: { scheduled_date: string }) => e.scheduled_date;
@@ -60,5 +60,20 @@ describe("isoDay", () => {
   it("takes the date part of a date or a timestamp", () => {
     expect(isoDay("2026-09-05")).toBe("2026-09-05");
     expect(isoDay("2026-09-05T08:00:00.000Z")).toBe("2026-09-05");
+  });
+});
+
+describe("nextSevenDays", () => {
+  it.each([
+    ["2026-12-29", "2027-01-04", "2027-01-05"],
+    ["2028-02-26", "2028-03-03", "2028-03-04"],
+    ["2026-03-27", "2026-04-02", "2026-04-03"],
+  ])("includes today and six more UTC dates from %s", (start, last, end) => {
+    const week = nextSevenDays(new Date(start + "T23:59:59Z"));
+    expect(week.start).toBe(start);
+    expect(week.end).toBe(end);
+    expect(new Set(week.dates).size).toBe(7);
+    expect(week.dates[6]).toBe(last);
+    expect(week.dates).not.toContain(end);
   });
 });

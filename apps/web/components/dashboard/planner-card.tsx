@@ -116,6 +116,7 @@ export function PlannerCard({
   improvement = null,
   now,
   writeGate,
+  agenda = false,
   drag,
 }: {
   entry: CalendarEntry;
@@ -132,6 +133,7 @@ export function PlannerCard({
   /** Server clock at render, so a stalled draft reads as stalled after a reload too. */
   now: number;
   writeGate: WriteGate;
+  agenda?: boolean;
   drag?: {
     /** Why this card does not drag, or null when it does. */
     blocked: string | null;
@@ -340,15 +342,16 @@ export function PlannerCard({
         </>
       ) : (
         <>
-          <div className="text-xs text-ink leading-[1.35] line-clamp-2">{entry.keyword}</div>
+          <div className={agenda ? "text-sm font-medium leading-snug text-ink" : "text-xs text-ink leading-[1.35] line-clamp-2"}>{entry.keyword}</div>
           {label && (
             <div className="mt-1 inline-flex items-center rounded-[5px] border border-line bg-panel px-1.5 py-[1px] font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink-2">
               {label}
             </div>
           )}
           {keyword && (
-            <div className="mt-1 font-mono text-[10px] text-ink-3">
-              Vol {keyword.labels?.some((l) => l.label === "Unmeasured") ? "unmeasured" : num(keyword.volume)} · Diff {num(keyword.difficulty || null)}
+            <div className={agenda ? "mt-1 text-xs text-ink-2" : "mt-1 font-mono text-[10px] text-ink-3"}>
+              {agenda ? "Monthly searches" : "Vol"} {keyword.labels?.some((l) => l.label === "Unmeasured") ? "unmeasured" : num(keyword.volume)}
+              {" · "}{agenda ? "Difficulty" : "Diff"} {num(keyword.difficulty || null)}
             </div>
           )}
           {keyword?.labels?.filter((l) => l.label !== "Unmeasured").map((l) => (
@@ -430,7 +433,9 @@ export function PlannerCard({
       {error && !dlg && <div className="mt-1 text-[11px] leading-snug text-err-ink">{error}</div>}
 
       {(keyword || drag || improvement) && state !== "writing" && (
-        <div className="absolute -top-1 right-0 flex items-center gap-0.5 rounded-[7px] border border-line bg-bg p-0.5 shadow-sm opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+        <div className={agenda
+          ? "mt-2 flex flex-wrap items-center gap-1 [&_button]:min-h-9 [&_button]:min-w-9"
+          : "absolute -top-1 right-0 flex items-center gap-0.5 rounded-[7px] border border-line bg-bg p-0.5 shadow-sm opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"}>
           {actions.writeNow && (
             <Tooltip>
               <TooltipTrigger asChild>
