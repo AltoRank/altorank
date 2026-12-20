@@ -16,6 +16,25 @@ test("the owner can explore and edit only their first setup draft without checko
   await edit.click();
   await expect(page).toHaveURL(/\/content\/[a-f0-9-]+$/);
   await expect(page.getByText("Free preview", { exact: true })).toBeVisible();
+  // The trial box on a short window: it used to be taller than the window,
+  // centred, with its title off the top and no way to scroll to it. It now
+  // stays inside the window and scrolls within itself.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.getByRole("button", { name: "View 7-day trial" }).first().click();
+  const box = page.getByRole("dialog");
+  await expect(box.getByText("Up to 100 articles a month", { exact: false })).toBeAttached();
+  await expect.poll(async () => {
+    const b = await box.boundingBox();
+    return b ? b.y >= 0 && b.y + b.height <= 420 : false;
+  }).toBe(true);
+  await expect(box.getByRole("heading", { name: "Continue with AltoRank" })).toBeInViewport();
+  const keep = box.getByRole("button", { name: "Keep exploring for free" });
+  await keep.scrollIntoViewIfNeeded();
+  await expect(keep).toBeInViewport();
+  await keep.click();
+  await expect(box).toHaveCount(0);
+  if (size) await page.setViewportSize(size);
   await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Editor", exact: true }).click();
   const editor = page.locator('[contenteditable="true"]').first();

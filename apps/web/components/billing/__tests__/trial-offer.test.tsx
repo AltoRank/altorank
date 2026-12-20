@@ -57,9 +57,9 @@ describe("TrialOffer", () => {
     expect(text(renderToStaticMarkup(<TrialOffer initialPlan="growth" />))).toContain("€166 per month, billed €1,990 per year");
   });
 
-  it("names VAT only when checkout adds it", () => {
+  it("names VAT only when it is switched on, and does not promise it: checkout decides per price", () => {
     expect(text(renderToStaticMarkup(<TrialOffer />))).not.toContain("VAT");
-    expect(text(renderToStaticMarkup(<TrialOffer taxAdded />))).toContain("€69 per month (plus VAT where it applies).");
+    expect(text(renderToStaticMarkup(<TrialOffer taxAdded />))).toContain("€69 per month (VAT may be added at checkout).");
   });
 });
 

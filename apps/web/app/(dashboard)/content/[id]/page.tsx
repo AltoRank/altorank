@@ -42,7 +42,11 @@ export default async function ArticleEditorPage({ params }: Props) {
     return (
       <>
         <PageHead title={closed.title ?? "Article"} backHref="/articles" backLabel="Back to articles" />
-        <PreviewDraftClosed owner={closed.owner} />
+        <PreviewDraftClosed owner={closed.owner} first={closed.first} workspaceId={closed.workspaceId} />
+        {/* The trial box starts the trial of the account in scope. Without
+            this the notice described this article's account while the box
+            sold another one's (someone who owns two accounts). */}
+        <ScopeFollow workspaceId={closed.workspaceId} />
       </>
     );
   }

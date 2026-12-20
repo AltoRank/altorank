@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { Article } from "@/lib/types";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { readArticlesWhole } from "@/lib/articles/body-read";
-import { articleForSession, articlesForSession, sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
+import { articleForSession, articlesForSession, firstSetupDraft, sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
 
 // Every read here asks the caller's own client for ids only - RLS decides
 // which rows, as it always did - and hands them to the trial gate's body lock,
@@ -67,7 +67,15 @@ export const getArticle = cache(async function getArticle(
 });
 
 /** A row the caller can see, whose text the free preview keeps closed for them. */
-export type ClosedInPreview = { title: string | null; owner: boolean };
+export type ClosedInPreview = {
+  title: string | null;
+  /** The caller owns the article's account. */
+  owner: boolean;
+  /** The site the article belongs to: the page moves the scope there, so a trial asked for here is that account's. */
+  workspaceId: string;
+  /** This is the account's first setup draft, the one the preview opens for its owner. */
+  first: boolean;
+};
 
 /**
  * Why `getArticle` answered null for an article the caller's own client can
@@ -92,7 +100,13 @@ export const previewClosedArticle = cache(async function previewClosedArticle(
   if (!user || !site) return null;
   const { data: member } = await supabase.from("account_members").select("role")
     .eq("account_id", site.account_id).eq("user_id", user.id).maybeSingle();
-  return { title: (seen.title as string | null) ?? null, owner: member?.role === "owner" };
+  const first = await firstSetupDraft(site.account_id as string);
+  return {
+    title: (seen.title as string | null) ?? null,
+    owner: member?.role === "owner",
+    workspaceId: seen.workspace_id as string,
+    first: first !== null && first.workspaceId === seen.workspace_id && first.articleId === seen.id,
+  };
 });
 
 /**
