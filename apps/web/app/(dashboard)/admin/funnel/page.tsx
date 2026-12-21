@@ -12,6 +12,7 @@ import {
   acquisitionRows,
   activationCounts,
   checkoutRows,
+  firstUseRows,
   funnelRows,
   runOutcomeRows,
   signupsByDay,
@@ -71,7 +72,7 @@ function SignupBars({ days }: { days: Array<{ day: string; n: number }> }) {
 function AcquisitionTable({ rows, first, label }: { rows: AcquisitionRow[]; first: string; label?: (value: string) => string }) {
   return (
     <Table
-      head={[first, "Signups", "Draft", "Gate", "Trial click", "Trial", "Paying", "Signup → trial"]}
+      head={[first, "Signups", "Draft", "Gate or preview", "Used draft", "Trial click", "Trial", "Paying", "Signup → trial"]}
       empty="No signups in this window."
       rows={rows.map((r) => [
         <span key="v" className="font-sans text-[13px] text-ink">
@@ -80,6 +81,7 @@ function AcquisitionTable({ rows, first, label }: { rows: AcquisitionRow[]; firs
         r.signups,
         r.drafts,
         r.gate,
+        r.used,
         r.trialClicks,
         r.trials,
         r.paid,
@@ -152,7 +154,7 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
         stats={[
           { label: "Signups", value: cohort.length, delta: lastSignup ? `last on ${day(lastSignup)}` : "none yet" },
           { label: "Draft written", value: stage.draft_written.reached, delta: `${pct(stage.draft_written.ofCohort)} of signups` },
-          { label: "Gate rendered", value: stage.gate_shown.reached, delta: `${pct(stage.gate_shown.ofCohort)} of signups` },
+          { label: "Used the draft", value: stage.draft_used.reached, delta: `${pct(stage.draft_used.ofWithin)} of drafts written` },
           { label: "Clicked start trial", value: stage.trial_clicked.reached, delta: `${pct(stage.trial_clicked.ofCohort)} of signups` },
           { label: "Trials", value: stage.trial_started.reached, delta: `${stage.paid.reached} paying` },
         ]}
@@ -166,23 +168,40 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
         <Card
           className="shrink-0"
           title="Funnel"
-          meta="Each stage counts the accounts with that stage's own record. “Stopped here” is the last stage an account reached, so that column adds up to the signups."
+          meta="Each stage counts the accounts with that stage's own record. A share of an earlier stage is printed only where every account at this stage must have passed that one; the gate, the preview, the offer and the trial have more than one way in, so they show a share of signups alone. “Stopped here” is the last stage an account reached, so that column adds up to the signups."
           flush
         >
           <Table
-            head={["Stage", "Reached", "Of signups", "Of the stage before", "Stopped here", "Median time from signup", ""]}
+            head={["Stage", "Reached", "Of signups", "Of the stage it follows", "Stopped here", "Median time from signup", ""]}
             rows={funnel.map((r) => [
               <span key="s" className="font-sans text-[13px] font-medium text-ink">
                 {r.label}
               </span>,
               r.reached,
               pct(r.ofCohort),
-              pct(r.ofPrevious),
+              r.within === null ? "—" : `${pct(r.ofWithin)} of ${labelOf[r.within].toLowerCase()}`,
               r.stoppedHere || "—",
               spanLabel(r.medianMinutes),
               <span key="bar" className="block h-[6px] w-[160px] rounded-full bg-line" aria-hidden>
                 <span className="block h-full rounded-full bg-ink" style={{ width: `${Math.round(r.ofCohort * 100)}%` }} />
               </span>,
+            ])}
+          />
+        </Card>
+
+        <Card
+          className="shrink-0"
+          title="First thing they chose"
+          meta="The first act an account took on a draft we wrote, at any time since signup: one row per account. Opening the editor is not counted, since the setup screen leads there. Edits are recorded in the preview only."
+          flush
+        >
+          <Table
+            head={["First act", "Accounts", "Of drafts written", "Median time from the draft"]}
+            rows={firstUseRows(cohort).map((r) => [
+              r.label,
+              r.accounts,
+              pct(stage.draft_written.reached ? r.accounts / stage.draft_written.reached : null),
+              spanLabel(r.medianMinutesFromDraft),
             ])}
           />
         </Card>
