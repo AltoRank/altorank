@@ -81,14 +81,15 @@ describe("what --require-complete holds a case set to", () => {
   });
 
   it("fails when a usable-profile case plans no article, and says which and why", async () => {
-    // The results provider answered none of the pages.
+    // The results provider answered none of the pages: a topic is proposed to
+    // the owner, one click from an article, and that is still not an article.
     edit("providers-win-every-search", (c) => { c.serps = {}; c.expect = undefined; });
     const { report } = await runFirstLook(dir);
-    expect(report).toMatchObject({ usable: 5, planned: 4, proposed: 0 });
+    expect(report).toMatchObject({ usable: 5, planned: 4, proposed: 1 });
     expect(report.yield).toBe(0.8);
-    expect(report.nothing).toEqual([expect.objectContaining({ caseId: "providers-win-every-search", ending: "nothing", reason: expect.stringMatching(/^provider:/) })]);
+    expect(report.nothing).toEqual([expect.objectContaining({ caseId: "providers-win-every-search", ending: "proposed", reason: expect.stringMatching(/one was proposed to the owner/) })]);
     const shortfalls = firstLookShortfalls(report);
-    expect(shortfalls[0]).toBe("First-look yield is 4/5: providers-win-every-search (nothing) planned no article.");
+    expect(shortfalls[0]).toBe("First-look yield is 4/5: providers-win-every-search (proposed) planned no article.");
   });
 
   it("fails when the model did not answer either ask: that is a first look with nothing", async () => {

@@ -45,10 +45,19 @@
 // remove for good plans an article. No source is ever invented: the last
 // rung's brief cites nothing (`uncitedBrief`).
 //
-// Only when no page could be read at all (the budget refused them, or the
-// deadline came first) is the outcome `needs_owner_input`: a search nobody
-// looked at is proposed to the owner, whose "write this" is the confirmation,
-// rather than spending their one article on it blind.
+// Only when no page could be read at all (the budget refused them, the
+// results provider answered none, or the deadline came first) is the outcome
+// `needs_owner_input`: a search nobody looked at is proposed to the owner,
+// whose "write this" is the confirmation, rather than spending their one
+// article on it blind.
+//
+// The provider's silence used to end the run with nothing instead, and a
+// promise of the overnight retry. In December 2026 the search-data balance
+// ran out: every first look for a week ended there, and the retry, which
+// needs the same provider, never came. The site's profile and the model's
+// topics were in hand the whole time. Now the best of them is proposed, the
+// proposal says the provider did not answer (`unanswered`), and the retry
+// still runs for it while nobody has accepted.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readOwnPages } from "./own-pages";
@@ -477,7 +486,11 @@ export async function planFirstLook(
   // The run's budget refused a results page: nothing more is bought.
   let budgetStopped = false;
   const done = () => summary.resultsRead + summary.resultsFailed;
-  const unread = () => candidates.filter((c) => !c.page).sort((a, b) => bestCase(b.score) - bestCase(a.score) || b.score.total - a.score.total || a.order - b.order);
+  const byPromise = (a: Candidate, b: Candidate) => bestCase(b.score) - bestCase(a.score) || b.score.total - a.score.total || a.order - b.order;
+  const unread = () => candidates.filter((c) => !c.page).sort(byPromise);
+  // Searches whose results page the provider did not answer for. Out of the
+  // reading, and kept: one of them is what is proposed when none was read.
+  const unanswered: Candidate[] = [];
   const settledEnough = () => {
     if (accepted.length < room) return false;
     const floor = [...accepted].sort((a, b) => b.score.total - a.score.total)[room - 1].score.total;
@@ -505,6 +518,7 @@ export async function planFirstLook(
         console.warn(`[first look] results page for a topic: ${err instanceof Error ? err.message : err}`);
         // Out of the running: a page nobody could read is no evidence.
         candidates = candidates.filter((x) => x !== c);
+        unanswered.push(c);
         return;
       }
     }
@@ -645,17 +659,20 @@ export async function planFirstLook(
   if (!summary.floor) accepted.sort((a, b) => b.score.total - a.score.total || a.order - b.order);
   if (!accepted.length) {
     // The results provider answered none of the pages, or the deadline came
-    // before one was read: ours, and the overnight retry's to try again.
-    if (summary.resultsRead === 0 && !budgetStopped && (summary.resultsFailed > 0 || opts.firstLook.timedOut)) return nothing("provider");
+    // before one was read: ours. Not a reason to show nothing, though. The
+    // searches it did not answer for are as unread as the ones never asked.
+    const silent = summary.resultsRead === 0 && !budgetStopped && (summary.resultsFailed > 0 || Boolean(opts.firstLook.timedOut));
     // No results page was read that a hard rule left standing (the budget
-    // refused them, or the deadline came first): the best unread search is
-    // proposed to the owner, whose "write this" is the confirmation the
-    // writer's check is missing (`ownerConfirmedBrief`).
-    const best = unread()[0];
+    // refused them, the provider answered none, or the deadline came first):
+    // the best unread search is proposed to the owner, whose "write this" is
+    // the confirmation the writer's check is missing (`ownerConfirmedBrief`).
+    const best = (silent ? [...unanswered, ...unread()].sort(byPromise) : unread())[0];
     if (best) {
       summary.proposed = true;
-      return { ...nothing("needs_owner_input"), proposal: proposalOf({ topic: best.topic, score: best.score, volume: best.volume, difficulty: best.difficulty, page: best.page, organicUrls: best.organicUrls ?? [] }) };
+      return { ...nothing("needs_owner_input"), proposal: proposalOf({ topic: best.topic, score: best.score, volume: best.volume, difficulty: best.difficulty, page: best.page, organicUrls: best.organicUrls ?? [], unanswered: silent }) };
     }
+    // Nothing to propose either, and the provider is why: the overnight retry's.
+    if (silent) return nothing("provider");
     // Every suggestion named a business, looked for one site or was off topic.
     return nothing("none");
   }

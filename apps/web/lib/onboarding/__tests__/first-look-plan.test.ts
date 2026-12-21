@@ -295,11 +295,13 @@ describe("planFirstLook", () => {
     expect(broke.outcome).toBe("needs_owner_input");
     expect(broke.summary).toMatchObject({ stopped: "budget", resultsRead: 0, resultsFailed: 0 });
     expect(broke.proposal).toMatchObject({ checked: false });
-    // The results provider answered nothing: ours, and the overnight retry's.
+    // The budget's refusal is the account's own limit, not an outage: no retry is owed.
+    expect(broke.proposal).not.toHaveProperty("unanswered");
+    // The results provider answered nothing: no second ask, and the best topic is still proposed.
     const down = replies(first, [topic("how to choose a housing grant consultant")]);
     const outage = await planFirstLook(setup().db, "ws1", { ...base(), ask: down, serp: async () => { throw new Error("DataForSEO 402"); } });
     expect(down).toHaveBeenCalledTimes(1);
-    expect(outage.outcome).toBe("provider");
+    expect(outage.outcome).toBe("needs_owner_input");
   });
 
   it("plans a question search with nothing of its own to cite on a related search's article: the last floor", async () => {
@@ -347,12 +349,34 @@ describe("planFirstLook", () => {
     expect(tables.calendar_entries).toHaveLength(5);
   });
 
-  it("is ours, not the site's, when the model does not answer or no results page could be read", async () => {
+  it("is ours, not the site's, when the model does not answer", async () => {
     const { db } = setup();
     expect((await planFirstLook(db, "ws1", { ...base(), ask: vi.fn(async () => null) })).outcome).toBe("provider");
-    const failing = await planFirstLook(db, "ws1", { ...base(), ask: reply([topic("housing grant documents")]), serp: async () => { throw new Error("DataForSEO 402"); } });
-    expect(failing.outcome).toBe("provider");
-    expect(failing.summary.resultsFailed).toBe(1);
+  });
+
+  // December 2026: the search-data balance ran out, every first look ended on
+  // "provider" with nothing, and the retry that needs the same provider never
+  // came. The topics were in hand the whole time.
+  it("proposes its best topic, unchecked, when the results provider answers for none of them", async () => {
+    const { db, tables } = setup();
+    const serp = vi.fn(async () => { throw new Error("DataForSEO 402"); });
+    const out = await planFirstLook(db, "ws1", { ...base(), ask: reply([topic("housing grant documents", { fit: 2 }), topic("how to apply for a housing grant", { fit: 5 })]), serp });
+    expect(out.outcome).toBe("needs_owner_input");
+    expect(out.plan).toEqual([]);
+    expect(out.summary).toMatchObject({ resultsRead: 0, resultsFailed: 2, proposed: true });
+    // The better fit of the two, said to be unchecked, and marked as the provider's silence.
+    expect(out.proposal).toMatchObject({ term: "how to apply for a housing grant", checked: false, unanswered: true });
+    expect(out.proposal).not.toHaveProperty("results");
+    // Nothing is put on the calendar or written without the owner.
+    expect(tables.keywords).toEqual([]);
+  });
+
+  it("proposes the same way when the deadline comes before any results page is read", async () => {
+    const serp = vi.fn(async (t: string) => providers(t));
+    const out = await planFirstLook(setup().db, "ws1", { ...base(), firstLook: { serps: new Map(), deadline: Date.now() - 1 }, ask: reply([topic("housing grant documents")]), serp });
+    expect(serp).not.toHaveBeenCalled();
+    expect(out.outcome).toBe("needs_owner_input");
+    expect(out.proposal).toMatchObject({ term: "housing grant documents", checked: false, unanswered: true });
   });
 
   it("plans from the topics a cut-off reply finished, and calls a reply with none unreadable, not an outage", async () => {

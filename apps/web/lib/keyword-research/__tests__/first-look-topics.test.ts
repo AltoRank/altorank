@@ -322,7 +322,13 @@ describe("the brief", () => {
     expect(proposal).toMatchObject({ term: TOPIC.query, checked: true, why: TOPIC.why });
     // Off a run's row and back.
     expect(readProposal(JSON.parse(JSON.stringify(proposal)))).toEqual(proposal);
+    expect(proposal).not.toHaveProperty("unanswered");
     expect(readProposal({ term: "x" })).toBeNull();
+    // The provider's silence survives the row, and only as `true`.
+    const silent = proposalOf({ ...c, page: undefined, unanswered: true });
+    expect(silent).toMatchObject({ checked: false, unanswered: true });
+    expect(readProposal(JSON.parse(JSON.stringify(silent)))).toEqual(silent);
+    expect(readProposal({ ...proposal, unanswered: "yes" })).not.toHaveProperty("unanswered");
     const brief = ownerConfirmedBrief(proposal, { fingerprint, domain: "relief.example", now: new Date() });
     expect(brief).toMatchObject({ status: "qualified", confidence: "lower", rung: "owner_confirmed", evidenceUrls: [] });
     expect(brief.reason).toMatch(/confirmed by the site's owner/);

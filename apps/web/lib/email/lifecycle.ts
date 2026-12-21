@@ -1226,7 +1226,7 @@ export function renderSetupFailed(a: SetupFailedEmail): RenderedEmail {
         eyebrow(site) +
         heading("One topic to confirm") +
         emailParagraph(`We read ${esc(site)} and chose a first article: <strong>${esc(title)}</strong>, for the search &ldquo;${esc(a.ask.term)}&rdquo;.`) +
-        emailParagraph(`We could not check that search's results before setup ran out of room, so we did not start it without you. Say the word and we write it; the draft is fact-checked like any other.`) +
+        emailParagraph(`We could not check that search's results during setup, so we did not start it without you. Say the word and we write it; the draft is fact-checked like any other.`) +
         emailButton(appLink("/onboarding"), "Write this article") +
         emailParagraph(`Nothing has been written or charged, and nothing publishes without your approval.`),
     };

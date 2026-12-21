@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { providerDown, type OnboardingRunRow, type OnboardingState } from "./events";
+import { providerDown, stepProposal, type OnboardingRunRow, type OnboardingState } from "./events";
 import { STOPPED_TO_CHANGE } from "./stop-to-change";
 import { PROVIDER_RETRY_AFTER_MS, PROVIDER_RETRY_WITHIN_MS } from "./provider-retry-window";
 
@@ -11,9 +11,18 @@ export interface Recovery {
 
 // Shared by the overnight sweep, setup and the delayed email. Never turn
 // a missing owner decision, refusal or a deliberate stop into consent.
+//
+// One proposal is not a decision left to the owner alone: the one made
+// because our results provider answered nothing (`unanswered`). The topic
+// was never the question; the check was missing, and it is ours to make.
+// The retry reads the pages and writes from a checked search, as a first
+// look does when the provider answers, and never from the unchecked one.
+// Once the owner says "write this" the site has an article and the sweep
+// leaves it alone (./provider-retry.ts `checkSite`).
 export function recoveryStage(state: Pick<OnboardingState, "steps" | "planned" | "emptyPool" | "error">): RecoveryStage | null {
   const { steps, planned, error } = state;
-  if (error === STOPPED_TO_CHANGE || steps.some(s => s.cause === "needs_business" || s.cause === "needs_owner_input" || s.cause === "shopify_wall")) return null;
+  const unansweredProposal = steps.some(s => s.cause === "needs_owner_input" && stepProposal(s.proposal)?.unanswered === true);
+  if (error === STOPPED_TO_CHANGE || steps.some(s => s.cause === "needs_business" || (s.cause === "needs_owner_input" && !unansweredProposal) || s.cause === "shopify_wall")) return null;
   const planning = steps.find(s => s.phase === "planning");
   const drafting = steps.find(s => s.phase === "drafting");
   const interrupted = (status?: string) => status === "failed" || (status === "active" && !!error);

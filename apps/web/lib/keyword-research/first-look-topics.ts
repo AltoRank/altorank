@@ -659,9 +659,17 @@ export interface FirstLookProposal {
   /** What the results page showed, in a sentence, when it was read. */
   results?: string;
   organicUrls: string[];
+  /**
+   * The results provider did not answer for any search, this one included
+   * (an outage, an empty balance, the deadline). Ours, not the owner's doing:
+   * the proposal stands, and the overnight retry may still check a search and
+   * write from it if nobody has said "write this" by then
+   * (lib/onboarding/recovery.ts).
+   */
+  unanswered?: true;
 }
 
-export function proposalOf(chosen: Omit<ChosenTopic, "page"> & { page?: PageRead }): FirstLookProposal {
+export function proposalOf(chosen: Omit<ChosenTopic, "page"> & { page?: PageRead; unanswered?: boolean }): FirstLookProposal {
   const { topic } = chosen;
   return {
     term: topic.query,
@@ -677,6 +685,7 @@ export function proposalOf(chosen: Omit<ChosenTopic, "page"> & { page?: PageRead
     checked: Boolean(chosen.page),
     ...(chosen.page ? { results: chosen.page.reading.summary } : {}),
     organicUrls: chosen.organicUrls.slice(0, 10),
+    ...(chosen.unanswered ? { unanswered: true as const } : {}),
   };
 }
 
@@ -701,6 +710,7 @@ export function readProposal(raw: unknown): FirstLookProposal | null {
     checked: o.checked === true,
     ...(proposalText(o.results, 300) ? { results: proposalText(o.results, 300) } : {}),
     organicUrls: Array.isArray(o.organicUrls) ? o.organicUrls.filter((u): u is string => typeof u === "string" && Boolean(canonicalPage(u))).slice(0, 10) : [],
+    ...(o.unanswered === true ? { unanswered: true as const } : {}),
   };
 }
 

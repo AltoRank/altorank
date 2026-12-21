@@ -379,6 +379,11 @@ async function runPhases(
   // or the phase threw. Those keep their own endings and retries; a plan from
   // the profile alone is for a site that was reached and had little to read.
   let researchBlocked = false;
+  // The one blocked case that still plans: the site was read and only our
+  // search data did not answer. The planner's model call needs the profile,
+  // not the keywords, and a first look that knows the business proposes a
+  // topic rather than ending on an outage (./first-look-plan.ts).
+  let searchDataDown = false;
   // What discovery's hygiene dropped before storing anything, for the funnel.
   let screened: { generalRival: number; offProfile: number } | undefined;
   // The deferred speed test, kept alive with the rest of the run's tail.
@@ -486,6 +491,7 @@ async function runPhases(
       const providerFailedHere = keywordsFound === 0 && crawlFailed === null && keywordLayerFailed && !budgetStopped;
       researchFoundNothing = keywordsFound === 0 && crawlFailed === null && !why && !budgetStopped && !providerFailedHere;
       researchBlocked = crawlFailed !== null || providerFailedHere;
+      searchDataDown = providerFailedHere;
       if (providerFailedHere) {
         emit({
           phase: "keywords",
@@ -567,7 +573,7 @@ async function runPhases(
   // list of searches when there is none. A site with too little text to read
   // used to skip the plan and the article here, profile or not.
   const knownBusiness = profileUsable(await profileReady.catch(() => storedProfile));
-  const planFromProfile = knownBusiness && Boolean(domain) && hasDataForSEOCredentials() && !researchBlocked;
+  const planFromProfile = knownBusiness && Boolean(domain) && hasDataForSEOCredentials() && (!researchBlocked || searchDataDown);
   if (savedTopic) {
     plan = [savedTopic];
     planningDetail = "Continuing with the first topic on your calendar.";
