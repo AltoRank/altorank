@@ -70,4 +70,9 @@ export const SCHEDULED_JOBS: Record<string, ScheduledJob> = {
     does: "Reads each installed Shopify store's plan from the Partner API and records it on the account. No provider spend.",
     drivers: "—",
   },
+  "/api/cron/trial-guarantee": {
+    key: null,
+    does: "Moves the first charge of a trial that was not written for by a week, and says so. Stripe only, no provider spend.",
+    drivers: "—",
+  },
 };

@@ -117,6 +117,10 @@ vi.mock("@/lib/email/lifecycle", async (importOriginal) => ({
   notifyPaymentFailed: (...a: unknown[]) => paymentFailedEmail(...a),
 }));
 
+/** The check before the first charge (lib/billing/trial-guarantee.ts), tested on its own. */
+const guarantee = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<{ extended: boolean }> => ({ extended: false })));
+vi.mock("@/lib/billing/trial-guarantee", () => ({ honourTrialGuarantee: (...a: unknown[]) => guarantee(...a) }));
+
 vi.mock("@/lib/supabase/server", () => ({
   createServiceClient: () => ({
     from: (table: string) => ({
@@ -1037,6 +1041,24 @@ describe("customer.subscription.trial_will_end", () => {
       type: "customer.subscription.trial_will_end",
     });
     expect(trialEnding.mock.calls[0][2]).toMatchObject({ planLabel: "Agency", planPrice: "€1,990 for the year" });
+  });
+
+  it("sends no charge reminder for a trial we did not write for: its charge moved", async () => {
+    trialEnding.mockClear();
+    guarantee.mockResolvedValueOnce({ extended: true });
+    accountRow = { id: "account-1", plan_status: "trialing", payment_failed_at: null, plan: "starter", trial_ends_at: null };
+    const res = await deliver({ ...subscriptionEvent("updated", { status: "trialing", trial_end: 1_790_604_800 }), type: "customer.subscription.trial_will_end" });
+    expect(res.status).toBe(200);
+    expect(guarantee).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ accountId: "account-1", sub: expect.objectContaining({ id: "sub_1" }) }));
+    expect(trialEnding).not.toHaveBeenCalled();
+  });
+
+  it("fails when the guarantee could not be checked, so Stripe asks again before the charge", async () => {
+    trialEnding.mockClear();
+    guarantee.mockRejectedValueOnce(new Error("trial guarantee: could not count the trial's articles (down)"));
+    accountRow = { id: "account-1", plan_status: "trialing", payment_failed_at: null, plan: "starter", trial_ends_at: null };
+    await expect(deliver({ ...subscriptionEvent("updated", { status: "trialing", trial_end: 1_790_604_800 }), type: "customer.subscription.trial_will_end" })).rejects.toThrow("could not count");
+    expect(trialEnding).not.toHaveBeenCalled();
   });
 
   it("sends nothing for a trial ended by a date on or before its end", async () => {

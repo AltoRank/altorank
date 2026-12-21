@@ -29,6 +29,7 @@ const CRON_ROUTES = {
   "0 10 * * *": "/api/cron/site-pages",
   "0 11 * * *": "/api/cron/ops-digest",
   "30 8 * * *": "/api/cron/shopify-billing",
+  "30 9 * * *": "/api/cron/trial-guarantee",
 };
 
 const worker = {

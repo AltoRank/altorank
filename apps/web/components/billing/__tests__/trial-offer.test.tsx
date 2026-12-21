@@ -124,3 +124,19 @@ describe("what the trial buys, by number", () => {
     expect(buttons[0]).toMatchObject({ plan: "starter", interval: "month", surface: "price_answer", returnTo: "/articles/a1" });
   });
 });
+
+describe("the guarantee, beside every card ask", () => {
+  const facts = { endsAt: "2026-12-28T12:00:00.000Z", taxAdded: false, weeklyPace: 7 };
+  const box = (over: Partial<Parameters<typeof TrialPriceBox>[0]> = {}) => text(renderToStaticMarkup(<TrialPriceBox canBuy interval="month" onInterval={() => {}} facts={facts} {...over} />));
+
+  it("is in the gate's box, with the topics that are ready", () => {
+    expect(box({ readyTopics: 7 })).toContain("7 topics are checked and ready to write. In your trial week: up to 7 articles, one a day.");
+    expect(box()).not.toContain("ready to write");
+    expect(box()).toContain("If we write fewer than 5 new articles in your trial, we add 7 more free days before any charge.");
+  });
+
+  it("is in the plain offer, and not promised to a site its owner paused", () => {
+    expect(text(renderToStaticMarkup(<TrialOffer />))).toContain("we add 7 more free days before any charge");
+    expect(box({ facts: { ...facts, weeklyPace: 0 } })).not.toContain("more free days");
+  });
+});

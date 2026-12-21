@@ -3,7 +3,7 @@ import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, REQU
 import { isOptional } from "@/lib/email/categories";
 import { FREE_TIER_PACE, monthlyFromPace, paceOnActivation, PLAN_DEFAULT_PACE, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { thinWeek } from "@/lib/plan/resume-week";
-import { nextArticlesLine, otherIntervalLine, otherPlanLine, paceInTrial, planDetails, priceAnswerLines, priceLabel, priceLine, reassuranceLine, stickyOfferLine, TRIAL_PLAN, trialOfferFacts, trialWeekLine, yearlySaving } from "../trial-offer";
+import { trialGuaranteeLine, readyTopicsLine, nextArticlesLine, otherIntervalLine, otherPlanLine, paceInTrial, planDetails, priceAnswerLines, priceLabel, priceLine, reassuranceLine, stickyOfferLine, TRIAL_PLAN, trialOfferFacts, trialWeekLine, yearlySaving } from "../trial-offer";
 
 // The gate's price box, sentence by sentence, against the code that makes
 // each one true (UX audit 2026-10-12, #6 and #9).
@@ -106,5 +106,20 @@ describe("the trial offer", () => {
     expect(priceAnswerLines(0)[0]).toBe(`${PLAN_PRICES.starter} a month covers up to ${PLAN_ARTICLE_LIMITS.starter} articles, each one researched and written for your site, ready for your review.`);
     // Nothing is discounted or made free here.
     expect(priceAnswerLines(FREE_TIER_PACE).join(" ")).not.toMatch(/discount|% off|no card|free (plan|forever)/i);
+  });
+});
+
+describe("the guarantee", () => {
+  it("says the number the check before the first charge uses", () => {
+    expect(trialGuaranteeLine(7)).toBe("If we write fewer than 5 new articles in your trial, we add 7 more free days before any charge.");
+    expect(trialGuaranteeLine(3)).toContain("fewer than 3 new articles");
+    expect(trialGuaranteeLine(1)).toContain("fewer than 1 new article in");
+    // No pace to read: the exception is said.
+    expect(trialGuaranteeLine()).toContain("(or your own weekly number, if you set it lower)");
+  });
+
+  it("counts ready topics only when there are more than the box already names", () => {
+    expect(readyTopicsLine(3)).toBeNull();
+    expect(readyTopicsLine(7)).toBe("7 topics are checked and ready to write.");
   });
 });

@@ -23,6 +23,7 @@ import {
   notifySubscriptionCancelled,
   notifyTrialEnding,
 } from "@/lib/email/lifecycle";
+import { honourTrialGuarantee } from "@/lib/billing/trial-guarantee";
 import { activateCheckout, planForSubscription, readCheckoutSubscription, trialEndOf } from "@/lib/billing/activate-checkout";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -632,6 +633,11 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
       const endsBeforeCharge =
         sub.cancel_at_period_end || (sub.cancel_at != null && sub.trial_end != null && sub.cancel_at <= sub.trial_end);
       if (!account || sub.status !== "trialing" || endsBeforeCharge) break;
+      // The first charge waits for the articles (lib/billing/trial-guarantee.ts):
+      // a trial we did not write for is extended, and "your card is charged in
+      // three days" is not sent. Not caught: on a failed read or a refusal
+      // Stripe must ask again rather than charge.
+      if ((await honourTrialGuarantee(supabase, { accountId: account.id, sub, plan: account.plan })).extended) break;
       const plan = planForSubscription(sub) ?? (account.plan as PlanTier | null) ?? "starter";
       try {
         await notifyTrialEnding(

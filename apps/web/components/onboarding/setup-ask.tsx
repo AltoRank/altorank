@@ -63,6 +63,8 @@ export interface GateOffer {
   facts: TrialOfferFacts;
   /** The site's next topics by name, for "Your next articles". */
   nextArticles?: string[];
+  /** How many topics are checked and held for the trial. */
+  readyTopics?: number;
 }
 
 /** The card ask, or, when setup planned nothing, the note that replaces it. */
@@ -141,6 +143,7 @@ export function SetupAsk({
           onPlan={offer.onPlan}
           facts={offer.facts}
           nextArticles={offer.nextArticles}
+          readyTopics={offer.readyTopics}
           returnTo={returnTo}
           // Rendered is not seen: below lg the box sits under the article.
           onSeen={() => trackStep("offer_seen", { ...(workspaceId ? { workspaceId } : {}), props: { viewport: currentViewport() } })}

@@ -251,7 +251,7 @@ adapter needs an R2 bucket (incremental cache) and a Durable Object queue.
 
 ### Crons: the Hobby problem goes away
 
-`apps/web/vercel.json` registers twelve schedules. On Vercel Hobby a schedule
+`apps/web/vercel.json` registers fourteen schedules. On Vercel Hobby a schedule
 that fires more than once a day fails the whole deployment (see
 [deploy.md](deploy.md#crons-and-the-hobby-limitation)). Cloudflare Cron
 Triggers have no such rule, so three jobs run on the `docker/crontab`
@@ -289,7 +289,7 @@ expression. `apps/web/lib/__tests__/cron-schedules.test.ts` fails when the two
 files disagree with each other, with `vercel.json`, with `docker/crontab` or
 with the routes under `app/api/cron/`.
 
-Limits: 5 Cron Triggers per account on Workers Free, 250 on Paid. Twelve
+Limits: 5 Cron Triggers per account on Workers Free, 250 on Paid. Fourteen
 triggers therefore need the Paid plan, which the 10 ms CPU limit on Free
 requires anyway. The two GitHub workflows (`generate-cron.yml`,
 `publish-cron.yml`) are not needed on Cloudflare: the triggers above already
@@ -478,7 +478,7 @@ $25 with the VM's price and your time.
 - `apps/web/open-next.config.ts`: `defineCloudflareConfig()`, nothing else.
 - `apps/web/wrangler.jsonc`: `nodejs_compat`, compatibility date
   2025-09-01, the assets and self-reference bindings, `cpu_ms: 300000`, the
-  twelve Cron Triggers.
+  fourteen Cron Triggers.
 - `apps/web/cloudflare/worker.mjs`: `fetch` from the generated worker plus the
   `scheduled` dispatcher. Plain JavaScript, so `next build`'s type-check never
   sees it.

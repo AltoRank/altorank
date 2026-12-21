@@ -21,6 +21,8 @@
 //                        days out, relayed by the webhook as the `trial_ending`
 //                        email in the `billing` category, which cannot be
 //                        unsubscribed from (lib/email/categories.ts)
+//   the guarantee        lib/billing/trial-guarantee.ts, asked by the webhook
+//                        and by a daily job before every first charge
 //   cancel from where    Settings > Billing, open during a trial: a trialing
 //                        account is past the gate (lib/billing/trial.ts) and
 //                        the Billing page offers cancelling to any subscription
@@ -34,7 +36,7 @@
 // Pure and client-safe: the gate renders it, the tests read it.
 
 import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
-import { monthlyFromPace, paceOnActivation, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
+import { GUARANTEE_EXTENSION_DAYS, monthlyFromPace, paceOnActivation, TRIAL_GUARANTEE_ARTICLES, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { formatTrialDate } from "./trial";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -78,6 +80,24 @@ export function trialWeekLine(weeklyPace: number | null | undefined, plan: SelfS
   const week = Math.min(TRIAL_WEEK_FLOOR, after);
   const first = `In your trial week: up to ${week} ${week === 1 ? "article" : "articles"}${week === TRIAL_WEEK_FLOOR ? ", one a day" : ""}.`;
   return `${first} After that, up to ${after} a week, or the pace you set.`;
+}
+
+/**
+ * What happens when the week is not written: the first charge moves
+ * (lib/billing/trial-guarantee.ts, asked three days before every charge). The
+ * number is the one that check uses, a lower pace included; without a pace to
+ * read, the exception is said instead.
+ */
+export function trialGuaranteeLine(weeklyPace?: number | null, plan: SelfServePlan = "starter"): string {
+  const pace = weeklyPace === undefined ? null : paceInTrial(weeklyPace, plan);
+  const number = pace === null || pace <= 0 ? TRIAL_GUARANTEE_ARTICLES : Math.min(TRIAL_GUARANTEE_ARTICLES, pace);
+  const slower = pace === null ? " (or your own weekly number, if you set it lower)" : "";
+  return `If we write fewer than ${number} new ${number === 1 ? "article" : "articles"} in your trial${slower}, we add ${GUARANTEE_EXTENSION_DAYS} more free days before any charge.`;
+}
+
+/** That the trial's topics are already checked, when they are: counted, never rounded up. Null for too few to say. */
+export function readyTopicsLine(ready: number): string | null {
+  return ready > NEXT_ARTICLES_SHOWN ? `${ready} topics are checked and ready to write.` : null;
 }
 
 /**
