@@ -390,6 +390,7 @@ async function runPhases(
   let speedSettled: Promise<void> = Promise.resolve();
   // The planned topics' owner questions, written after the plan returns.
   let questionsSettled: Promise<void> = Promise.resolve();
+  let stockSettled: Promise<void> = Promise.resolve();
   if (useResearch) {
     keywordsFound = recovery.source.keywords_found ?? 0;
     researchFoundNothing = keywordsFound === 0;
@@ -542,7 +543,7 @@ async function runPhases(
   // (./stop-to-change.ts): nothing is planned, nothing is drafted, and the
   // row keeps the reason it was closed with. The next run is the owner's.
   if (stillWanted && !(await stillWanted())) {
-    return { pendingDraft: null, fanOutSettled: Promise.resolve(), tailSettled: Promise.all([speedSettled, questionsSettled]).then(() => undefined, () => undefined) };
+    return { pendingDraft: null, fanOutSettled: Promise.resolve(), tailSettled: Promise.all([speedSettled, questionsSettled, stockSettled]).then(() => undefined, () => undefined) };
   }
 
   // --- Phase 4: choose the first topic, then write it ---------------------
@@ -609,6 +610,14 @@ async function runPhases(
         onProgress: (p) => emit({ phase: "planning", status: "active", checking: { terms: p.checking, judged: p.judged, qualified: p.qualified } }),
         // Not on the way to the gate: kept alive with the run's tail.
         questionsInBackground: (pending) => { questionsSettled = pending.then(() => undefined, () => undefined); },
+        // The trial's other topics, checked while the first article is
+        // written: the gate reads what is held when it opens.
+        stockInBackground: (pending) => {
+          stockSettled = pending.then(
+            (ready) => { console.log(`[first look] ${workspace.id}: ${ready} topics held for the trial`); },
+            (err: unknown) => { console.warn(`[first look] checking the trial's topics: ${message(err)}`); },
+          );
+        },
       }));
       plan = result.plan;
       chosen = result.summary;
@@ -879,7 +888,7 @@ async function runPhases(
   // With a draft still to be written, the run is not over: the draft route
   // emits the equivalent of `ready` by settling the row when it lands.
   if (!pendingDraft) emit({ phase: "ready" });
-  return { pendingDraft, fanOutSettled, tailSettled: Promise.all([speedSettled, questionsSettled]).then(() => undefined, () => undefined) };
+  return { pendingDraft, fanOutSettled, tailSettled: Promise.all([speedSettled, questionsSettled, stockSettled]).then(() => undefined, () => undefined) };
 }
 
 /** The first draft's topic and why it was chosen, as the draft records it. */

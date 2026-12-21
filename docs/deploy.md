@@ -14,7 +14,7 @@ The Cloudflare question ("can all of it run there?") has its own page:
 |---|---|---|---|
 | `apps/web` | Next.js 16 dashboard and engine | Vercel (`fra1`) | automatically, on every push to `main` |
 | Database, auth, storage | Supabase (Postgres 17 + GoTrue + Storage) | a hosted Supabase project, or `supabase start` locally | migrations applied **by hand** |
-| Scheduled jobs | twelve `/api/cron/*` routes | Vercel Cron, plus GitHub Actions for the extra generate and publish runs | `apps/web/vercel.json` on deploy; the workflows need a repository secret |
+| Scheduled jobs | fourteen `/api/cron/*` routes | Vercel Cron, plus GitHub Actions for the extra generate and publish runs | `apps/web/vercel.json` on deploy; the workflows need a repository secret |
 
 There is also a `docker/` setup that runs `apps/web` and a cron sidecar as two
 containers against a Supabase you provide. It is the self-host path if you do
@@ -201,7 +201,7 @@ below 300 seconds will cut generation off mid-draft.
 
 ### Crons, and the Hobby limitation
 
-`apps/web/vercel.json` registers twelve schedules. Vercel reads them from the
+`apps/web/vercel.json` registers fourteen schedules. Vercel reads them from the
 deployed file, so a change to the file is live on the next deploy and
 nowhere else.
 
@@ -218,6 +218,8 @@ nowhere else.
 | `/api/cron/geo` | `0 8 * * *` | AI-visibility measurement: daily, collecting and posting each weekly sweep in slices; measures only workspaces with `geo_tracking` on and prompts in `geo_prompts`, which nothing in the app sets yet |
 | `/api/cron/publish` | `0 9 * * *` | scheduled publishing |
 | `/api/cron/site-pages` | `0 10 * * *` | re-reads one site's sitemap pages per run, stalest first, and checks whether a draft already went live on the site |
+| `/api/cron/shopify-billing` | `30 8 * * *` | reads each installed Shopify store's plan |
+| `/api/cron/trial-guarantee` | `30 9 * * *` | moves the first charge of a trial that was not written for |
 | `/api/cron/ops-digest` | `0 11 * * *` | daily operations digest to `ADMIN_EMAILS` |
 
 **The Vercel account is on Hobby.** Hobby's documented rule is one run per day
@@ -231,7 +233,7 @@ the Cloudflare triggers) run `publish` every 15 minutes, `analyze` every 10 and
 Vercel: the container has no such rule.
 
 `docker/crontab`, `apps/web/wrangler.jsonc` and `apps/web/cloudflare/worker.mjs`
-schedule the same twelve jobs; `apps/web/lib/__tests__/cron-schedules.test.ts`
+schedule the same fourteen jobs; `apps/web/lib/__tests__/cron-schedules.test.ts`
 fails when any of them misses a route under `app/api/cron/`, and when a job
 other than those three runs on a different schedule from `vercel.json`.
 
@@ -462,7 +464,7 @@ least once.
 6. **Supabase Auth URL configuration** (Site URL, redirect allow-list) and a
    verified Resend sender domain.
 7. **Keeping `docker/crontab`, `vercel.json`, `apps/web/wrangler.jsonc` and
-   `apps/web/cloudflare/worker.mjs` in step.** They schedule the same twelve
+   `apps/web/cloudflare/worker.mjs` in step.** They schedule the same fourteen
    jobs, and `cron-schedules.test.ts` fails when one misses a route. The three
    schedules Hobby forbids (`publish`, `analyze`, `generate`) differ on
    purpose between the crontab and `vercel.json`.

@@ -41,6 +41,7 @@ import { formatGraceDate } from "@/lib/billing/dunning";
 import { FREE_DRAFTS } from "@/lib/billing/quota";
 import { TRIAL_DAYS } from "@/lib/stripe";
 import { formatTrialDate } from "@/lib/billing/trial";
+import { trialGuaranteeLine } from "@/lib/billing/trial-offer";
 import { wizardStepPath } from "@/lib/onboarding/steps";
 import { sendOnce, type RenderedEmail, type SendOnceOutcome } from "./send-once";
 import type { RewriteFactCheck } from "@/lib/refresh/types";
@@ -690,6 +691,9 @@ export function renderTrialStarted(a: TrialStartedEmail): RenderedEmail {
         `Approve and publish are open, and the schedule keeps writing at the plan's pace. Your card is on file and <strong>the first charge, ${esc(a.planPrice)}, is on ${esc(ends)}</strong>.`,
       ) +
       emailParagraph(
+        `${esc(trialGuaranteeLine())} It happens by itself.`,
+      ) +
+      emailParagraph(
         `If you would rather not be charged, cancel from the Billing page before that date. It takes one confirmation, nothing is charged, and your articles stay readable.`,
       ) +
       emailButton(appLink("/articles?status=review"), "Open my drafts") +
@@ -755,6 +759,36 @@ export function renderTrialExtended(a: TrialExtendedEmail): RenderedEmail {
         `On ${esc(ends)} the card on file is charged <strong>${esc(a.planPrice)}</strong>. To stop before that, cancel from the Billing page; nothing is charged.`,
       ) +
       emailButton(appLink("/settings/billing"), "Open billing"),
+  };
+}
+
+export type TrialGuaranteeEmail = TrialExtendedEmail & {
+  /** Articles written since the trial started, and the number it guarantees. */
+  written: number;
+  wants: number;
+};
+
+/**
+ * We did not write enough, so the first charge moved by itself
+ * (lib/billing/trial-guarantee.ts). Says whose fault it is, the new date, and
+ * that there is nothing to do.
+ */
+export function renderTrialGuaranteeExtended(a: TrialGuaranteeEmail): RenderedEmail {
+  const ends = formatTrialDate(a.endsAt);
+  const wrote = a.written === 0 ? "nothing new" : `only ${a.written} new ${a.written === 1 ? "article" : "articles"}`;
+  return {
+    subject: `We are behind on your articles, so your trial now ends on ${ends}`,
+    preheader: `Nothing is charged before ${ends}.`,
+    footerNote: `Sent because you manage billing for this AltoRank account.`,
+    html:
+      heading(`${a.days} more days, on us`) +
+      emailParagraph(
+        `Your trial should hold at least ${a.wants} new ${a.wants === 1 ? "article" : "articles"} and so far we have written ${wrote}. That is our shortfall, not yours, so we moved the first charge: your ${esc(a.planLabel)} trial now ends on <strong>${esc(ends)}</strong> and nothing is charged before then.`,
+      ) +
+      emailParagraph(
+        `There is nothing to do. We keep writing, and we email you three days before the new date. The charge then is ${esc(a.planPrice)}; to stop before that, cancel from the Billing page.`,
+      ) +
+      emailButton(appLink("/articles?status=review"), "Open my drafts"),
   };
 }
 
@@ -1674,6 +1708,22 @@ export async function notifyTrialExtended(
     to,
     { type: "winback_trial_extended", subjectId: accountId, category: "billing", accountId },
     () => renderTrialExtended(data),
+  );
+}
+
+export async function notifyTrialGuaranteeExtended(
+  supabase: SupabaseClient,
+  accountId: string,
+  data: TrialGuaranteeEmail,
+  subscriptionId: string,
+): Promise<SendOnceOutcome> {
+  const to = await accountBillingRecipients(supabase, accountId);
+  // Once per date it moved to: a second short week moves it again.
+  return sendOnce(
+    supabase,
+    to,
+    { type: "trial_guarantee_extended", subjectId: trialEndingSubjectId(accountId, subscriptionId, data.endsAt), category: "billing", accountId },
+    () => renderTrialGuaranteeExtended(data),
   );
 }
 

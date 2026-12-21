@@ -339,6 +339,40 @@ describe("planFirstLook", () => {
     expect(serp.mock.calls.length).toBeLessThan(MAX_RESULTS_READS);
   });
 
+  it("checks the trial's week behind the first article, and holds what passes the bar", async () => {
+    const { db, tables } = setup();
+    const serp = vi.fn(async (term: string) => (term.endsWith("c") || term.endsWith("d") ? providers(term) : articles(term)));
+    let stocked: Promise<number> | null = null;
+    const out = await planFirstLook(db, "ws1", { ...base(), ask: reply(lettered(16)), serp, stockInBackground: (p) => { stocked = p; } });
+    expect(out.plan).toHaveLength(1);
+    const before = { ...out.summary };
+    expect(await stocked!).toBeGreaterThanOrEqual(7);
+    // Held, not scheduled: one article before the card, and what the run reported stands.
+    expect(tables.calendar_entries).toHaveLength(1);
+    const held = tables.keywords.filter((k) => k.status === "new" && (k.opportunity as { status?: string } | null)?.status === "qualified");
+    expect(held.length).toBeGreaterThanOrEqual(7);
+    expect(held.map((k) => k.term)).not.toContain("housing grant office c");
+    expect(out.summary).toEqual(before);
+    // It stops once the week is held.
+    expect(serp.mock.calls.length).toBeLessThan(16);
+  });
+
+  it("does not check the week for an account the trial does not hold, and stops when the provider goes down", async () => {
+    hold.mockResolvedValue("open");
+    const stockInBackground = vi.fn();
+    await planFirstLook(setup().db, "ws1", { ...base(), ask: reply(lettered(16)), serp: async (t) => articles(t), stockInBackground });
+    expect(stockInBackground).not.toHaveBeenCalled();
+
+    hold.mockResolvedValue("held");
+    let planned = false;
+    const serp = vi.fn(async (term: string) => { if (planned) throw new Error("402"); return articles(term); });
+    let stocked: Promise<number> | null = null;
+    await planFirstLook(setup().db, "ws1", { ...base(), ask: reply(lettered(16)), serp, stockInBackground: (p) => { stocked = p; }, decorate: async () => { planned = true; return { classified: 0, questioned: 0 }; } });
+    const reads = serp.mock.calls.length;
+    expect(await stocked!).toBeLessThan(7);
+    expect(reads).toBeLessThanOrEqual(8);
+  });
+
   it("plans up to five for an account the trial does not hold", async () => {
     hold.mockResolvedValue("open");
     const { db, tables } = setup();

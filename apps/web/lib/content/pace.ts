@@ -32,6 +32,15 @@ export const FREE_TIER_PACE = 7;
  * held to (lib/billing/trial-offer.ts `trialWeekLine`).
  */
 export const TRIAL_WEEK_FLOOR = 7;
+/**
+ * The fewest new articles a trial holds before its card is charged
+ * (lib/billing/trial-guarantee.ts). Under TRIAL_WEEK_FLOOR on purpose: the
+ * week aims for seven, and one search that did not work out should not move
+ * a charge.
+ */
+export const TRIAL_GUARANTEE_ARTICLES = 5;
+/** How far each shortfall moves the first charge, in days. */
+export const GUARANTEE_EXTENSION_DAYS = 7;
 export const PAID_DEFAULT_PACE = 7;
 
 /**

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "./start-trial-button";
 import { PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
-import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, reassuranceLine, yearlyPerMonth, type TrialOfferFacts } from "@/lib/billing/trial-offer";
+import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, readyTopicsLine, reassuranceLine, trialGuaranteeLine, yearlyPerMonth, type TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { observeSeenOnce } from "@/lib/onboarding/seen-once";
 import type { TrialSurface } from "@/lib/onboarding/step-props";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
@@ -63,6 +63,7 @@ export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, 
     </ul>
     {/* The first charge is not a renewal: said as the charge it is. */}
     <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}{taxAdded ? " (VAT may be added at checkout)" : ""}. {CANCEL_LINE}</p>
+    <p className="mb-3 text-sm" data-testid="trial-guarantee-line">{trialGuaranteeLine()}</p>
     <StartTrialButton plan={plan} interval={interval} returnTo={returnTo} onError={setError} surface={surface} embed={surface === "preview" ? "inline" : "sheet"} />
     {secondary && <Link className="ml-4 text-accent underline" href={secondary.href}>{secondary.label}</Link>}
     {error && <p role="alert" className="mt-2 text-sm text-err-ink">{error} <Link className="underline" href="/checkout/cancelled">Manage open checkout</Link></p>}
@@ -86,6 +87,7 @@ export function TrialPriceBox({
   onPlan,
   facts,
   nextArticles = [],
+  readyTopics = 0,
   returnTo = "/dashboard",
   onSeen,
 }: {
@@ -98,6 +100,8 @@ export function TrialPriceBox({
   facts: TrialOfferFacts;
   /** The site's next topics, by name, that the trial would write (lib/onboarding/next-articles.ts). */
   nextArticles?: string[];
+  /** How many topics are held for the trial, checked and writable (lib/onboarding/plan.ts `heldTopics`). */
+  readyTopics?: number;
   returnTo?: string;
   /** Told once, the first time the box is actually on screen (lib/onboarding/seen-once.ts). */
   onSeen?: () => void;
@@ -114,6 +118,7 @@ export function TrialPriceBox({
   const other: BillingInterval = interval === "month" ? "year" : "month";
   const named = nextArticles.slice(0, NEXT_ARTICLES_SHOWN);
   const weekLine = facts.weeklyPace === undefined ? null : trialWeekLine(facts.weeklyPace, plan);
+  const readyLine = readyTopicsLine(readyTopics);
   return (
     <section ref={box} aria-labelledby="trial-offer-heading" className="rounded-[10px] border border-line bg-panel p-5">
       {/* The plan's name means nothing yet to someone on their first visit,
@@ -144,7 +149,12 @@ export function TrialPriceBox({
       {/* What the week being bought holds, by number (lib/billing/trial-offer.ts). */}
       {weekLine && (
         <p className="m-0 mt-1.5 text-[13px] leading-[1.55] text-ink-2" data-testid="trial-week-line">
-          {weekLine}
+          {readyLine ? `${readyLine} ` : ""}{weekLine}
+        </p>
+      )}
+      {weekLine && (
+        <p className="m-0 mt-1.5 text-[13px] font-medium leading-[1.55] text-ink" data-testid="trial-guarantee-line">
+          {trialGuaranteeLine(facts.weeklyPace, plan)}
         </p>
       )}
       {/* The price, directly above the button it is the price of. */}

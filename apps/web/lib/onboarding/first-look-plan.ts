@@ -41,6 +41,13 @@
 //                     nothing to cite anywhere: planned at lower confidence,
 //                     citing nothing, and said so
 //
+// And it does not stop at the one article. Reading ended as soon as the first
+// topic could not be beaten, so an account often reached the card with one or
+// two topics behind its article, and a trial opened a week nobody had checked
+// there was anything to write for. Once the first article is planned, the
+// suggestions still unread are read for the trial's week (`stock`), behind
+// the article and out of its way: only the bar counts here, never a floor.
+//
 // So a first look that read at least one results page a hard rule did not
 // remove for good plans an article. No source is ever invented: the last
 // rung's brief cites nothing (`uncitedBrief`).
@@ -118,6 +125,7 @@ import { looksLikePost, readSiteUrls } from "@/lib/seo/site-urls";
 import { localeLabels, marketName } from "./locale";
 import { decoratePlannedKeywords, type PlannedEntry } from "./plan";
 import { nextOpenDates, PLAN_MAX_ENTRIES } from "./plan-limits";
+import { TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { timed } from "./timings";
 
 /** Results pages read side by side. */
@@ -128,6 +136,8 @@ export const MAX_RESULTS_READS = 12;
 export const HARD_MAX_READS = SUGGESTED_TOPICS + SECOND_ASK_TOPICS + 4;
 /** The least time left before the deadline for the second ask to be worth making. */
 const SECOND_ASK_MIN_MS = 20_000;
+/** How long the held topics may take to check, behind the first article (`stock`). */
+export const STOCK_MS = 90_000;
 /** Rivals whose sitemaps are read for what they publish. */
 const RIVALS_READ = 3;
 /** How long the rival sitemaps may take, all together. Free reads; never in the way. */
@@ -231,6 +241,12 @@ export interface FirstLookPlanOptions {
   onProgress?: (p: { checking: string[]; judged: number; qualified: number }) => void;
   /** See PlanOptions.questionsInBackground (./plan.ts). */
   questionsInBackground?: (pending: Promise<unknown>) => void;
+  /**
+   * Handed the check of the trial's other topics, which goes on after the
+   * plan is returned: how many are held when it ends. Without it (the
+   * replay, a caller that cannot keep the work alive) nothing more is read.
+   */
+  stockInBackground?: (pending: Promise<number>) => void;
   /** The model call; tests and the replay pass their own. */
   ask?: AskModel;
   /** The results page; tests and the replay pass their own. */
@@ -749,13 +765,35 @@ export async function planFirstLook(
       difficulty: c.difficulty,
     });
   }
+  // --- 5. The trial's week, checked before the card is asked for ---------------
+  const stock = async (): Promise<number> => {
+    let ready = summary.ready;
+    let at = accepted.length;
+    const until = Date.now() + STOCK_MS;
+    while (ready < TRIAL_WEEK_FLOOR && !budgetStopped && done() < HARD_MAX_READS && Date.now() < until) {
+      const round = unread().slice(0, Math.min(RESULTS_ROUND, HARD_MAX_READS - done()));
+      if (!round.length) break;
+      const failedBefore = summary.resultsFailed;
+      await Promise.all(round.map((c) => readOne(c, false)));
+      for (; at < accepted.length; at++) {
+        try { await save(accepted[at]); ready++; } catch (err) { console.warn(`[first look] ${err instanceof Error ? err.message : err}`); }
+      }
+      // The provider answered none of a round: it is down, not this site.
+      if (summary.resultsFailed - failedBefore === round.length) break;
+    }
+    return ready;
+  };
   const first = picks[0];
   summary.planned = plan.length;
   summary.rung = first.rung ?? "ranked";
   summary.chosen = { term: first.topic.query, score: first.score, volume: first.volume, line: describeScore(first.score, first.volume) };
   // No term: the keyword row carries the score with it (`firstLookScore`).
   console.log(`[first look] ${workspaceId}: chose a topic at ${summary.chosen.line}; ${summary.suggested} suggested, ${Object.entries(summary.rejected).map(([k, n]) => `${n} ${HARD_REJECT_WORDS[k as HardReject]}`).join(", ") || "none removed"}, ${summary.resultsRead} results pages read, planned on the ${summary.rung} rung`);
-  return { plan, outcome: "planned", summary, selection, reads, asked };
+  // Copied: what the run reports is what it had read when it planned, whatever
+  // is read behind it.
+  const result: FirstLookPlanResult = { plan, outcome: "planned", summary: { ...summary, rejected: { ...summary.rejected } }, selection, reads: [...reads], asked };
+  if (hold === "held" && !fixture && opts.stockInBackground) opts.stockInBackground(stock());
+  return result;
 }
 
 /** Where the site already ranks, by keyword row. */
