@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   acquisitionRows,
   accountActivity,
+  depthRows,
+  endingRows,
+  gateAnswerRows,
+  histogram,
+  percentile,
+  returnRows,
+  spanRows,
   activationCounts,
   checkoutRows,
   buildJourney,
@@ -347,5 +354,115 @@ describe("labels", () => {
     expect(isInternalEmail("hello@altorank.co")).toBe(true);
     expect(isInternalEmail("owner+test@shop.com")).toBe(true);
     expect(isInternalEmail("owner@shop.com")).toBe(false);
+  });
+});
+
+describe("the cuts a signup's own facts allow", () => {
+  const facts = (over: Partial<Journey["facts"]>) => journey({ facts: over });
+
+  it("counts a visit that ran two free tools under each, and lists known values at 0", () => {
+    const journeys = [facts({ tools: ["backlink-checker", "keyword-research"] }), facts({ tools: ["backlink-checker"] }), facts({})];
+    expect(acquisitionRows(journeys, "tool").map((r) => [r.value, r.signups])).toEqual([
+      ["backlink-checker", 2],
+      ["keyword-research", 1],
+      ["No free tool used", 1],
+    ]);
+    expect(acquisitionRows([facts({ device: "phone", inApp: "instagram" }), facts({ device: "desktop" })], "device", ["phone", "tablet", "desktop"]).map((r) => [r.value, r.signups])).toEqual([
+      ["desktop", 1],
+      ["phone in instagram", 1],
+      ["phone", 0],
+      ["tablet", 0],
+    ]);
+  });
+
+  it("reads campaign, language, platform and site language, with the unrecorded row last", () => {
+    const journeys = [facts({ campaign: "launch", browserLanguage: "it", platform: "wordpress", siteLanguage: "it" }), facts({})];
+    for (const [dimension, value, none] of [
+      ["campaign", "launch", "No campaign on the link"],
+      ["language", "it", "Not recorded"],
+      ["platform", "wordpress", "Not detected"],
+      ["siteLanguage", "it", "No site"],
+    ] as const) {
+      expect(acquisitionRows(journeys, dimension).map((r) => r.value)).toEqual([value, none]);
+    }
+  });
+});
+
+describe("coming back", () => {
+  const signup = "2026-11-16T06:11:41Z";
+  const step = (name: string, at: string, more: Record<string, unknown> = {}) => ({ account_id: "a1", created_at: at, context: { step: name, userId: "u1", ...more } });
+  const now = new Date("2026-11-30T00:00:00Z");
+
+  it("is a person's own act on a later UTC day, never the server's", () => {
+    const sameDay = journey({ activity: accountActivity([step("gate_shown", "2026-11-16T23:59:00Z")]).get("a1") });
+    expect(sameDay).toMatchObject({ returnedAt: null, activeDays: 1 });
+    const serverOnly = journey({ activity: accountActivity([step("run_started", "2026-11-17T03:00:00Z"), step("trial_started", "2026-11-18T03:00:00Z")]).get("a1") });
+    expect(serverOnly).toMatchObject({ returnedAt: null, activeDays: 1 });
+    const back = journey({ activity: accountActivity([step("article_opened", "2026-11-19T08:00:00Z"), step("offer_seen", "2026-11-17T00:00:01Z")]).get("a1") });
+    expect(back).toMatchObject({ returnedAt: "2026-11-17T00:00:01Z", activeDays: 3 });
+    expect(journey({ visits: ["2026-11-20T10:00:00Z", "2026-11-15T10:00:00Z"] })).toMatchObject({ returnedAt: "2026-11-20T10:00:00Z", activeDays: 2 });
+  });
+
+  it("asks only signups old enough to have had another day", () => {
+    const back = journey({ visits: ["2026-11-18T06:11:41Z"], firstArticleAt: "2026-11-16T06:20:00Z" });
+    const gone = journey({});
+    const fresh = journey({ user: { id: "u2", email: "new@shop.com", createdAt: "2026-11-29T12:00:00Z" } });
+    const rows = Object.fromEntries(returnRows([back, gone, fresh], now).map((r) => [r.group, r]));
+    expect(rows["All signups"]).toMatchObject({ eligible: 2, returned: 1, share: 0.5, medianDaysToReturn: 2 });
+    expect(rows["With a draft"]).toMatchObject({ eligible: 1, returned: 1, share: 1 });
+    expect(rows["Without a draft"]).toMatchObject({ eligible: 1, returned: 0, share: 0 });
+    expect(rows["Clicked start trial"]).toMatchObject({ eligible: 0, share: null });
+  });
+
+  it("keeps the first refusal and the last setup ending", () => {
+    const activity = accountActivity([
+      step("gate_answer", "2026-11-17T10:00:00Z", { reason: "card", via: "email" }),
+      step("gate_answer", "2026-11-16T10:00:00Z", { reason: "price", via: "gate" }),
+      step("gate_answer", "2026-11-15T10:00:00Z", { reason: "free beer" }),
+      step("setup_ending_shown", "2026-11-16T06:20:00Z", { ending: "writing" }),
+      step("setup_ending_shown", "2026-11-16T06:25:00Z", { ending: "article" }),
+    ]).get("a1");
+    const j = journey({ activity });
+    expect(j.gateAnswer).toEqual({ reason: "price", via: "gate" });
+    expect(j.ending).toBe("article");
+    const answers = Object.fromEntries(gateAnswerRows([j, journey({})]).map((r) => [r.reason, r]));
+    expect(answers.price).toMatchObject({ accounts: 1, atGate: 1, byEmail: 0 });
+    expect(answers.card.accounts).toBe(0);
+    const endings = Object.fromEntries(endingRows([j, journey({})]).map((r) => [r.ending, r]));
+    expect(endings.article.accounts).toBe(1);
+    expect(endings.proposal.accounts).toBe(0);
+  });
+});
+
+describe("depth and time", () => {
+  it("buckets with the last one open-ended and none missing", () => {
+    expect(histogram([0, 1, 1, 2, 3, 9], [0, 1, 2, 4])).toEqual([
+      { label: "0", n: 1 },
+      { label: "1", n: 2 },
+      { label: "2–3", n: 2 },
+      { label: "4+", n: 1 },
+    ]);
+    expect(depthRows([]).map((r) => r.buckets.every((b) => b.n === 0))).toEqual([true, true, true]);
+  });
+
+  it("takes the nearest-rank percentile", () => {
+    expect(percentile([], 0.9)).toBeNull();
+    expect(percentile([5], 0.9)).toBe(5);
+    expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9)).toBe(9);
+  });
+
+  it("times a pair only where both ends have a time of their own", () => {
+    const wrote = journey({ firstArticleAt: "2026-11-16T06:21:41Z" });
+    const planOnly = journey({ account: { id: "a1", plan_status: "active", attribution_source: null } });
+    const rows = Object.fromEntries(spanRows([wrote, planOnly]).map((r) => [r.label, r]));
+    expect(rows["Signup → draft written"]).toMatchObject({ accounts: 1, medianMinutes: 10, p90Minutes: 10 });
+    expect(rows["Trial started → paying"]).toMatchObject({ accounts: 0, medianMinutes: null });
+  });
+
+  it("flags the contained stage that lost the most, and none when nothing was lost", () => {
+    const opened = journey({ steps: new Map([["wizard_opened", "2026-11-16T06:12:00Z"]]) });
+    const rows = funnelRows([opened, opened, journey({})]);
+    expect(rows.filter((r) => r.biggestDrop).map((r) => r.key)).toEqual(["site_read"]);
+    expect(funnelRows([]).some((r) => r.biggestDrop)).toBe(false);
   });
 });
