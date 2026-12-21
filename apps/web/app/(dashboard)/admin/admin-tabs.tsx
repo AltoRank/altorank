@@ -5,15 +5,16 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 /**
- * One Operations section, two panes: what the machine costs, and who is using
- * it. Same shape as settings-tabs.tsx, for the same reason: two sidebar
- * entries for one operator concept would be clutter, and every tab here is a
- * real link.
+ * One Operations section, a pane per question: what the machine costs, who is
+ * using it, and who is paying for it. Same shape as settings-tabs.tsx, for the
+ * same reason: a sidebar entry per pane for one operator concept would be
+ * clutter, and every tab here is a real link.
  */
 const TABS = [
   { label: "Costs", href: "/admin" },
   { label: "Funnel", href: "/admin/funnel" },
   { label: "Users", href: "/admin/users" },
+  { label: "Billing", href: "/admin/billing" },
   { label: "Events", href: "/admin/events" },
   { label: "Drafts", href: "/admin/drafts" },
 ];
