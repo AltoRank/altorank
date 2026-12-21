@@ -24,6 +24,7 @@ import { CODE_NOT_SENT, signinPath } from "@/lib/auth/signin-path";
 import { SubmitButton } from "@/components/auth/submit-button";
 import { recordEvent } from "@/lib/observability/record";
 import { existingSignup } from "@/lib/auth/signup-reuse";
+import { signupClientContext } from "@/lib/auth/signup-client";
 import {
   describeSignupSource,
   parseSignupSource,
@@ -51,6 +52,9 @@ async function signUp(formData: FormData) {
   const source = parseSignupSource(formData);
   const carry = signupSourceQuery(source);
   const attribution = signupSourceContext(source);
+  // What the browser itself says it is (device, in-app browser, language):
+  // from this request's headers, never the form (lib/auth/signup-client.ts).
+  const client = signupClientContext(await headers());
   // Set when signup was reached from the homepage growth plan: the visitor has
   // already typed their domain once and seen a plan for it, so the first
   // workspace is created for that domain here rather than asked for again.
@@ -234,7 +238,7 @@ async function signUp(formData: FormData) {
         source: "signup",
         message: `Account created, ${describeSignupSource(source)}`,
         accountId,
-        context: { stage: "created", userId: data.user.id, domain, ...attribution },
+        context: { stage: "created", userId: data.user.id, domain, ...attribution, ...client },
       });
     }
 

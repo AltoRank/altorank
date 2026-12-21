@@ -6,10 +6,11 @@
 // when the address it was given already has an account (app/(auth)/signup).
 // Server-only: it sets a cookie.
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { sendSignInCode } from "@/lib/email/auth-emails";
 import { startSigninCodeSignup } from "@/lib/auth/signin-code-signup";
 import type { SignupSource } from "@/lib/auth/signup-source";
+import { signupClientContext } from "@/lib/auth/signup-client";
 import { PENDING_SIGNIN_COOKIE, PENDING_SIGNIN_MAX_AGE } from "@/lib/auth/pending-signin";
 
 /**
@@ -23,7 +24,7 @@ export async function emailSignInCode(email: string, next: string, source: Signu
   // An address with no user got one, made by Supabase to receive this code:
   // a signup by the sign-in door, counted and given its account here
   // (lib/auth/signin-code-signup.ts). The page says the same either way.
-  if (createdUserId) await startSigninCodeSignup(createdUserId, email, source);
+  if (createdUserId) await startSigninCodeSignup(createdUserId, email, source, signupClientContext(await headers()));
   (await cookies()).set(PENDING_SIGNIN_COOKIE, email, {
     httpOnly: true,
     sameSite: "lax",

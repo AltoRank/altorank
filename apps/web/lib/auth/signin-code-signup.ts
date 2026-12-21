@@ -20,6 +20,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { createOwnedAccount } from "@/lib/queries/account";
 import { recordEvent } from "@/lib/observability/record";
 import { describeSignupSource, signupSourceContext, type SignupSource } from "@/lib/auth/signup-source";
+import type { SignupClient } from "@/lib/auth/signup-client";
 
 /** The `source` this door writes on its `signup` event. */
 export const SIGNIN_CODE_SOURCE = "signin_code";
@@ -36,6 +37,8 @@ export async function startSigninCodeSignup(
   userId: string,
   email: string,
   source: SignupSource = {},
+  /** The device, in-app browser and language of the request (lib/auth/signup-client.ts). */
+  client: SignupClient = {},
 ): Promise<string | null> {
   const attribution = signupSourceContext(source);
   try {
@@ -59,7 +62,7 @@ export async function startSigninCodeSignup(
         Object.keys(attribution).length ? `, ${describeSignupSource(source)}` : ""
       }`,
       accountId,
-      context: { stage: "created", userId, source: SIGNIN_CODE_SOURCE, ...attribution },
+      context: { stage: "created", userId, source: SIGNIN_CODE_SOURCE, ...attribution, ...client },
     });
     return accountId;
   } catch (e) {
