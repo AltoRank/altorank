@@ -124,7 +124,8 @@ describe("the sign-in actions", () => {
     expect(mocks.startSigninCodeSignup).not.toHaveBeenCalled();
     mocks.sendSignInCode.mockResolvedValueOnce({ sent: true, createdUserId: "u-new" });
     const url = await redirectOf(requestSignInCode(form({ email: "new@example.com", next: "/dashboard" })));
-    expect(mocks.startSigninCodeSignup).toHaveBeenCalledWith("u-new", "new@example.com", {});
+    // The fourth argument is what the request said of its browser: nothing, here.
+    expect(mocks.startSigninCodeSignup).toHaveBeenCalledWith("u-new", "new@example.com", {}, {});
     // The same page either way: the form says nothing about which addresses exist.
     expect(url).toBe("/signin/code?step=code&next=%2Fdashboard");
   });

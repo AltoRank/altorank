@@ -389,7 +389,6 @@ describe("the cuts a signup's own facts allow", () => {
 });
 
 describe("coming back", () => {
-  const signup = "2026-11-16T06:11:41Z";
   const step = (name: string, at: string, more: Record<string, unknown> = {}) => ({ account_id: "a1", created_at: at, context: { step: name, userId: "u1", ...more } });
   const now = new Date("2026-11-30T00:00:00Z");
 
