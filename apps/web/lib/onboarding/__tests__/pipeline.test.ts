@@ -851,12 +851,36 @@ describe("nothing planned", () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
-  it("does not plan from the profile when the crawl failed or a provider did not answer: those keep their own endings", async () => {
+  it("does not plan from the profile when the crawl failed: that keeps its own ending", async () => {
     analyse.mockResolvedValue({ keywordsFound: 0, layers: [{ id: "crawl", status: "failed", detail: "HTTP 403" }] });
     const blocked = await run({ ...WS, business_profile: { description: "Example fits garden offices for homeowners who work from home." } });
     expect(plan).not.toHaveBeenCalled();
     expect(planningEvent(blocked)).toMatchObject({ status: "skipped", detail: "Nothing to schedule until there are keywords." });
     expect(planningEvent(blocked).cause).toBeUndefined();
+  });
+
+  // The site was read and only our search data did not answer: the planner
+  // needs the profile, not the keywords, so it still runs and can propose.
+  it("still plans from the profile when only our search data did not answer, and shows what the planner proposed", async () => {
+    analyse.mockResolvedValue({ keywordsFound: 0, layers: [{ id: "keywords", status: "failed", detail: "DataForSEO 402: payment required" }] });
+    const proposal = { term: "garden office cost", angle: "What a garden office costs", why: "Its readers ask this first.", reader: "Homeowners", job: "Budget for one", offering: "Design visit", shape: "explainer", volume: null, difficulty: null, score: { total: 40, fit: 0.75, demand: 0.5, reach: 0.6, page: 0, demandMeasured: false, pageRead: false }, checked: false, organicUrls: [], unanswered: true };
+    plan.mockResolvedValue({ ...planned([], "needs_owner_input", { proposed: true }), proposal });
+    const events = await run({ ...WS, business_profile: { description: "Example fits garden offices for homeowners who work from home." } });
+    expect(plan).toHaveBeenCalledTimes(1);
+    // The outage is still said, on the phase it happened in.
+    expect(events.find((e) => e.phase === "keywords" && "status" in e && e.status === "failed")).toMatchObject({ cause: "provider" });
+    const planning = planningEvent(events) as { status: string; detail?: string; cause?: string; proposal?: { term: string; unanswered?: boolean } };
+    expect(planning).toMatchObject({ status: "skipped", cause: "needs_owner_input" });
+    expect(planning.proposal).toMatchObject({ term: "garden office cost", unanswered: true });
+    expect(planning.detail).toMatch(/We could not check its search results.*did not start it without you/);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("does not ask what the site sells when our search data did not answer and no profile says: that is not the owner's to fix", async () => {
+    analyse.mockResolvedValue({ keywordsFound: 0, layers: [{ id: "keywords", status: "failed", detail: "DataForSEO 402: payment required" }] });
+    const events = await run({ ...WS, business_profile: null });
+    expect(plan).not.toHaveBeenCalled();
+    expect(planningEvent(events).cause).toBeUndefined();
   });
 
   it("shows the proposed topic and starts no draft when nothing could be planned with evidence", async () => {

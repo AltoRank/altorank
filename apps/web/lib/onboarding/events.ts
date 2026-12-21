@@ -197,6 +197,8 @@ export interface StepProposal {
   checked?: boolean;
   /** What that page showed, in a sentence. */
   results?: string;
+  /** Our results provider answered nothing, so the overnight retry still applies (./recovery.ts). */
+  unanswered?: boolean;
   [key: string]: unknown;
 }
 
@@ -622,11 +624,14 @@ export function poolWasJudged(pool: EmptyPool | null | undefined): boolean {
 
 /**
  * A run that fell short because a provider did not answer: a phase says so
- * (`cause: "provider"`), or the planner's pool was left pending on provider
- * errors. Not the person's site, and not something to buy again right away.
+ * (`cause: "provider"`), the planner's pool was left pending on provider
+ * errors, or the one topic it could propose is proposed unchecked because no
+ * results page was answered (`unanswered`). Not the person's site, and not
+ * something to buy again right away.
  */
 export function providerDown(state: Partial<Pick<OnboardingState, "steps" | "emptyPool">>): boolean {
   if ((state.steps ?? []).some((s) => s.cause === "provider" && (s.status === "failed" || s.status === "skipped"))) return true;
+  if ((state.steps ?? []).some((s) => s.cause === "needs_owner_input" && s.proposal?.unanswered === true)) return true;
   return state.emptyPool ? poolMostlyUnanswered(state.emptyPool) : false;
 }
 

@@ -41,6 +41,19 @@ const row = (over: Partial<OnboardingRunRow> = {}): OnboardingRunRow & { account
 });
 const GATED = { hasArticle: false, writing: false, setupAllowed: true, firstAttempted: false };
 
+// A proposal made because the provider answered nothing is both: a topic
+// the owner can start now, and an outage the sweep still owes a look.
+const PLAIN = { term: "garden office cost", angle: "What a garden office costs", why: "Its readers ask this first.", checked: false };
+const UNANSWERED = { ...PLAIN, unanswered: true };
+const proposed = (proposal: { term: string; angle: string; why: string; checked: boolean; unanswered?: boolean } = UNANSWERED) => row({
+  phases: [
+    { phase: "scanning", status: "done" },
+    { phase: "keywords", status: "done" },
+    { phase: "planning", status: "skipped", cause: "needs_owner_input", proposal },
+    { phase: "drafting", status: "skipped" },
+  ],
+});
+
 describe("a provider outage, as the screen decides it", () => {
   it("is read from the row's phases and from a pool left pending on provider errors", () => {
     expect(providerDown(stateFromRun(row(), null))).toBe(true);
@@ -69,6 +82,16 @@ describe("a provider outage, as the screen decides it", () => {
     expect(asksForCard(ending)).toBe(false);
     // An article, or one being written, still wins.
     expect(setupEnding(stateFromRun(row(), null), { ...GATED, hasArticle: true })).toBe("article");
+  });
+
+  it("shows the proposal, not the outage, when the provider answered nothing and a topic could still be proposed", () => {
+    const state = stateFromRun(proposed(), null);
+    expect(providerDown(state)).toBe(true);
+    expect(setupEnding(state, GATED)).toBe("proposal");
+    // Once the one article was attempted, the proposal is closed and no overnight promise replaces it.
+    expect(setupEnding(state, { ...GATED, firstAttempted: true })).not.toMatch(/proposal|provider-down|recovering/);
+    // A proposal the owner alone can settle is no outage.
+    expect(providerDown(stateFromRun(proposed(PLAIN), null))).toBe(false);
   });
 
   it("promises the overnight retry only when the sweep will run it; otherwise the ordinary endings, with a way forward", () => {
@@ -178,6 +201,11 @@ describe("the overnight retry", () => {
     await attempt(row({ planned, phases: [{ phase: "planning", status: "done" }, { phase: "drafting", status: "skipped" }] }));
     await attempt(row({ article_id: "owed" }));
     expect(dispatch).toHaveBeenCalledTimes(2);
+    // The one proposal the sweep does pick up: made because the provider answered nothing.
+    await attempt(proposed());
+    expect(dispatch).toHaveBeenCalledTimes(3);
+    await attempt(proposed(PLAIN));
+    expect(dispatch).toHaveBeenCalledTimes(3);
     const facts = { domain: "example.com", transient: false, line: "Failed", recovery: "drafting" as const, beforeTrial: true };
     expect(renderSetupFailed({ ...facts, retryTonight: true }).html).toContain("last saved step");
     const help = renderSetupFailed({ ...facts, retryTonight: false }).html;
