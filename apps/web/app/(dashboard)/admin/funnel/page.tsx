@@ -4,19 +4,28 @@ import { notFound } from "next/navigation";
 import { PageHead, Card, StatStrip } from "@/components/ui";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getOperator } from "@/lib/auth/admin";
-import { attributionLabel, isAttributionSource } from "@/lib/attribution";
+import { ATTRIBUTION_SOURCES, attributionLabel, isAttributionSource } from "@/lib/attribution";
+import { GATE_REASON_LABELS } from "@/lib/onboarding/gate-answer";
+import { SIGNUP_DEVICES } from "@/lib/auth/signup-client";
+import type { SetupEnding } from "@/lib/onboarding/setup-retry";
 import { cn, plural } from "@/lib/utils";
 import { readJourneys } from "@/lib/admin/funnel-data";
 import {
+  ACQUISITION_NONE,
   FUNNEL_STAGES,
   acquisitionRows,
   activationCounts,
   checkoutRows,
+  depthRows,
+  endingRows,
   firstUseRows,
   funnelRows,
+  gateAnswerRows,
+  returnRows,
   runOutcomeRows,
   signupsByDay,
   spanLabel,
+  spanRows,
   type AcquisitionDimension,
   type AcquisitionRow,
   type Journey,
@@ -99,12 +108,59 @@ const DIMENSIONS: Array<{ key: AcquisitionDimension; title: string; first: strin
 
 const declaredLabel = (value: string) => (isAttributionSource(value) ? attributionLabel(value) : value);
 
-export default async function AdminFunnelPage({ searchParams }: { searchParams: Promise<{ window?: string }> }) {
+/**
+ * The cuts a signup's own facts allow, one at a time (`?cut=`): six more
+ * tables on one page would bury the three above. `known` values are listed at
+ * 0 too.
+ */
+const languageName = new Intl.DisplayNames(["en"], { type: "language" });
+const languageLabel = (value: string) => {
+  if (Object.values(ACQUISITION_NONE).includes(value)) return value;
+  try {
+    return `${languageName.of(value) ?? value} (${value})`;
+  } catch {
+    return value;
+  }
+};
+const CUTS: Array<{ key: Exclude<AcquisitionDimension, "source" | "page" | "declared">; label: string; first: string; meta: string; known?: readonly string[]; show?: (value: string) => string }> = [
+  { key: "tool", label: "Free tool", first: "Tool used", meta: "The free tools run in the visit that signed up. A visit that ran two counts under each, so the rows can add up to more than the signups." },
+  { key: "campaign", label: "Campaign", first: "Campaign", meta: "utm_campaign on the signup link." },
+  { key: "device", label: "Device", first: "Device", meta: "Phone, tablet or desktop, and the app whose own browser opened the page, read from the browser at signup. Recorded for signups from the day this shipped; an iPad on desktop Safari reads as desktop.", known: SIGNUP_DEVICES },
+  { key: "language", label: "Browser language", first: "Language", meta: "The first language the browser asks for, region dropped. Recorded for signups from the day this shipped.", show: languageLabel },
+  { key: "platform", label: "Site platform", first: "Platform", meta: "What the first site was detected to run on." },
+  { key: "siteLanguage", label: "Site language", first: "Language", meta: "The language the first site is written in, as setup read it.", show: languageLabel },
+];
+type CutKey = (typeof CUTS)[number]["key"];
+
+/** What the setup screen's last ending said, in an operator's words (lib/onboarding/setup-retry.ts). */
+const ENDING_LABEL: Record<SetupEnding, string> = {
+  article: "An article to read",
+  writing: "Still being written",
+  "provider-down": "A provider did not answer; retried overnight",
+  recovering: "Fell short; retried overnight",
+  retry: "Fell short; offered “Run setup again”",
+  "first-failed": "The one article failed on our side",
+  "nothing-planned": "Nothing on the site cleared the bar",
+  "no-article": "Ended some other way with no article",
+  proposal: "A topic proposed, with “Write this”",
+  "owner-question": "Asked the owner what the site sells",
+};
+
+const days = (n: number | null) => (n === null ? "—" : n < 1 ? "< 1 d" : `${Math.round(n)} d`);
+
+export default async function AdminFunnelPage({ searchParams }: { searchParams: Promise<{ window?: string; cut?: string }> }) {
   const operator = await getOperator();
   if (!operator) notFound();
 
-  const { window: asked } = await searchParams;
+  const { window: asked, cut: askedCut } = await searchParams;
   const win = WINDOWS.find((w) => w.key === asked) ?? WINDOWS[0];
+  const cut = CUTS.find((c) => c.key === askedCut) ?? CUTS[0];
+  const href = (to: { window?: WindowKey; cut?: CutKey }) => {
+    const w = to.window ?? win.key;
+    const c = to.cut ?? cut.key;
+    const query = [w === "30" ? null : `window=${w}`, c === CUTS[0].key ? null : `cut=${c}`].filter(Boolean).join("&");
+    return query ? `/admin/funnel?${query}` : "/admin/funnel";
+  };
   const now = clock();
   const since = win.days ? new Date(now.getTime() - win.days * 86_400_000).toISOString() : null;
 
@@ -135,7 +191,7 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
             {WINDOWS.map((w) => (
               <Link
                 key={w.key}
-                href={w.key === "30" ? "/admin/funnel" : `/admin/funnel?window=${w.key satisfies WindowKey}`}
+                href={href({ window: w.key })}
                 className={cn(
                   "rounded-[7px] px-2.5 py-1.5 text-[12.5px]",
                   w.key === win.key ? "bg-panel-2 font-medium text-ink" : "text-ink-3 hover:text-ink",
@@ -172,20 +228,95 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
           flush
         >
           <Table
-            head={["Stage", "Reached", "Of signups", "Of the stage it follows", "Stopped here", "Median time from signup", ""]}
+            head={["Stage", "Reached", "Of signups", "Of the stage it follows", "Stopped here", "Median time from signup", "9 in 10 within", ""]}
             rows={funnel.map((r) => [
               <span key="s" className="font-sans text-[13px] font-medium text-ink">
                 {r.label}
+                {r.biggestDrop ? (
+                  <span className="ml-2 rounded-[5px] bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-2" title="Of the stages contained in an earlier one, this lost the most accounts.">
+                    biggest drop
+                  </span>
+                ) : null}
               </span>,
               r.reached,
               pct(r.ofCohort),
               r.within === null ? "—" : `${pct(r.ofWithin)} of ${labelOf[r.within].toLowerCase()}`,
               r.stoppedHere || "—",
               spanLabel(r.medianMinutes),
+              spanLabel(r.p90Minutes),
               <span key="bar" className="block h-[6px] w-[160px] rounded-full bg-line" aria-hidden>
                 <span className="block h-full rounded-full bg-ink" style={{ width: `${Math.round(r.ofCohort * 100)}%` }} />
               </span>,
             ])}
+          />
+        </Card>
+
+        <Card
+          className="shrink-0"
+          title="Time between steps"
+          meta="Among accounts with both ends recorded, in that order. A trial or a payment known only from the plan on the account has no time of its own and is left out."
+          flush
+        >
+          <Table
+            head={["From → to", "Accounts", "Median", "9 in 10 within"]}
+            rows={spanRows(cohort).map((r) => [r.label, r.accounts, spanLabel(r.medianMinutes), spanLabel(r.p90Minutes)])}
+          />
+        </Card>
+
+        <Card
+          className="shrink-0"
+          title="Came back another day"
+          meta="Signups at least two days old. A return is something a person did in the app on a later UTC day than they signed up: a screen opened, a draft opened or copied, the gate shown again. Work the server did by itself (a run, an overnight retry, a webhook) is not one. A visit that left no step is not seen."
+          flush
+        >
+          <Table
+            head={["Group", "Signups", "Came back", "Share", "Median time to the first return"]}
+            rows={returnRows(cohort, now).map((r) => [r.group, r.eligible, r.returned, pct(r.share), days(r.medianDaysToReturn)])}
+          />
+        </Card>
+
+        <Card
+          className="shrink-0"
+          title="How much each account did"
+          meta="Every signup in the window sits in one bucket of each row."
+          flush
+        >
+          <Table
+            head={["Measure", "Accounts in each bucket"]}
+            rows={depthRows(cohort).map((r) => [
+              r.measure,
+              <span key="b" className="flex flex-wrap gap-x-4 gap-y-1 font-sans text-[13px]">
+                {r.buckets.map((b) => (
+                  <span key={b.label} className={b.n ? "text-ink" : "text-ink-3"}>
+                    {b.label}: <span className="font-mono">{b.n}</span>
+                  </span>
+                ))}
+              </span>,
+            ])}
+          />
+        </Card>
+
+        <Card
+          className="shrink-0"
+          title="Where setup left them"
+          meta="The last ending the setup screen showed each account, for accounts that reached one. Recorded since the ending had an event; earlier signups have none."
+          flush
+        >
+          <Table
+            head={["Last ending shown", "Accounts", "Have a draft", "Used the draft", "Clicked start trial"]}
+            rows={endingRows(cohort).map((r) => [ENDING_LABEL[r.ending], r.accounts, r.drafts, r.used, r.trialClicks])}
+          />
+        </Card>
+
+        <Card
+          className="shrink-0"
+          title="Why they did not start the trial"
+          meta="The account's own pick, at the gate or from the follow-up email's link. The first answer is the one kept."
+          flush
+        >
+          <Table
+            head={["Their answer", "Accounts", "At the gate", "From the email"]}
+            rows={gateAnswerRows(cohort).map((r) => [GATE_REASON_LABELS[r.reason], r.accounts, r.atGate, r.byEmail])}
           />
         </Card>
 
@@ -270,9 +401,34 @@ export default async function AdminFunnelPage({ searchParams }: { searchParams: 
 
         {DIMENSIONS.map((d) => (
           <Card key={d.key} className="shrink-0" title={d.title} meta={d.meta} flush>
-            <AcquisitionTable rows={acquisitionRows(cohort, d.key)} first={d.first} label={d.key === "declared" ? declaredLabel : undefined} />
+            <AcquisitionTable
+              rows={acquisitionRows(cohort, d.key, d.key === "declared" ? ATTRIBUTION_SOURCES.map((s) => s.id) : [])}
+              first={d.first}
+              label={d.key === "declared" ? declaredLabel : undefined}
+            />
           </Card>
         ))}
+
+        <Card
+          className="shrink-0"
+          title={`By ${cut.label.toLowerCase()}`}
+          meta={cut.meta}
+          id="cut"
+          flush
+        >
+          <div className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-2">
+            {CUTS.map((c) => (
+              <Link
+                key={c.key}
+                href={`${href({ cut: c.key })}#cut`}
+                className={cn("rounded-[7px] px-2.5 py-1.5 text-[12.5px]", c.key === cut.key ? "bg-panel-2 font-medium text-ink" : "text-ink-3 hover:text-ink")}
+              >
+                {c.label}
+              </Link>
+            ))}
+          </div>
+          <AcquisitionTable rows={acquisitionRows(cohort, cut.key, cut.known ?? [])} first={cut.first} label={cut.show} />
+        </Card>
 
         <Card className="shrink-0" title="Signups in this window" meta="Newest first. Open one for everything recorded about it." flush>
           <Table

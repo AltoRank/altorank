@@ -8,6 +8,8 @@ import { attributionLabel, isAttributionSource } from "@/lib/attribution";
 import { PLAN_LABELS, type PlanTier } from "@/lib/stripe";
 import { STEP_EVENT_SOURCE } from "@/lib/onboarding/step-names";
 import { signupEventsByUser, userOrigin, type SignupEventRow } from "@/lib/admin/user-origin";
+import { signupFacts } from "@/lib/admin/funnel-data";
+import { GATE_REASON_LABELS } from "@/lib/onboarding/gate-answer";
 import {
   FUNNEL_STAGES,
   accountActivity,
@@ -115,7 +117,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
     workspaceIds.length ? admin.from("provider_spend").select("provider, cost_usd").in("workspace_id", workspaceIds).limit(10000) : none,
   ]);
   const articles = (articleRows ?? []) as ArticleRow[];
-  const { runs, firstArticleAt } = draftEvidence(articles, (runRows ?? []) as Array<FunnelRun & { id: string }>);
+  const { runs, firstArticleAt, drafts } = draftEvidence(articles, (runRows ?? []) as Array<FunnelRun & { id: string }>);
   const spend = new Map<string, { calls: number; usd: number }>();
   for (const s of (spendRows ?? []) as Array<{ provider: string; cost_usd: number | string | null }>) {
     const row = spend.get(s.provider) ?? { calls: 0, usd: 0 };
@@ -139,7 +141,12 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
     activity: accountId ? accountActivity(events.filter((e) => e.source === STEP_EVENT_SOURCE)).get(accountId) : undefined,
     runs,
     firstArticleAt,
+    drafts,
+    facts: signupFacts(signupEvent, workspaces[0]),
+    visits: ((gateRows ?? []) as Array<{ seen_at: string }>).map((g) => g.seen_at),
   });
+  const { facts } = journey;
+  const arrivedOn = [facts.device, facts.inApp ? `in the ${facts.inApp} app` : null, facts.browserLanguage ? `browser in ${facts.browserLanguage}` : null].filter(Boolean).join(" · ");
   const domainOf = new Map(workspaces.map((w) => [w.id, w.domain ?? "site"]));
 
   const recorded: Array<TimelineEntry | null> = [
@@ -234,6 +241,10 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
               ["Account", account ? `${account.name}${member ? ` · ${member.role}` : ""}` : "no account"],
               ["Sites", workspaces.map((w) => `${w.domain ?? "—"} (${w.status ?? "—"})`).join(", ") || "—"],
               ["How they heard", declared],
+              ["Arrived on", arrivedOn || "not recorded"],
+              ["Free tools used before signing up", facts.tools.join(", ") || "—"],
+              ["Came back another day", journey.returnedAt ? `${when(journey.returnedAt)} · active on ${journey.activeDays} days` : "no"],
+              ["Why no trial, in their pick", journey.gateAnswer ? `${GATE_REASON_LABELS[journey.gateAnswer.reason]}${journey.gateAnswer.via === "email" ? " (from the email)" : ""}` : "—"],
               ["Trial ends", when(account?.trial_ends_at)],
               ["If no draft, why", journey.runOutcome ?? "—"],
               ["Last sign-in", when(user.last_sign_in_at)],

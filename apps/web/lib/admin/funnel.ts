@@ -12,11 +12,15 @@
 //   articles                   a draft at all, from a run or the nightly cron
 //   accounts                   the plan Stripe's webhook mirrored, and the
 //                              "how did you hear of us" answer
+//   workspaces                 the platform the first site runs on, and its language
+//   gate_visits                each later day the gate was shown again
 //
 // Nothing is estimated: a stage is reached when its own row exists, and a
 // stage with no row is not filled in from a later one. Pure: the pages read
 // the rows, this reads them.
 
+import { GATE_REASONS, SETUP_ENDINGS, type GateReason } from "@/lib/onboarding/step-props";
+import type { SetupEnding } from "@/lib/onboarding/setup-retry";
 import type { UserOrigin } from "./user-origin";
 
 /**
@@ -78,6 +82,20 @@ const STEP_OF_STAGE: Partial<Record<FunnelStageKey, string>> = {
   trial_started: "trial_started",
 };
 
+/**
+ * Steps only a person in the app can cause, so one of them on a later day is
+ * a return. Left out on purpose: the site read and the run (the server's, and
+ * a run can be the overnight retry), the session and the trial (Stripe's
+ * webhook), and anything written with no browser there.
+ */
+const PRESENCE_STEPS: ReadonlySet<string> = new Set([
+  "site_added", "wizard_opened", "profile_shown", "competitor_step_done", "plan_clicked",
+  "gate_shown", "preview_opened", "preview_action_blocked", "preview_draft_saved",
+  "trial_clicked", "checkout_redirecting", "checkout_mounted", "checkout_closed",
+  "checkout_returned", "checkout_cancelled", "setup_ending_shown", "offer_seen",
+  "gate_answer", "article_opened", "article_copied", "article_approved", "next_up_clicked",
+]);
+
 /** Our own addresses and test signups: the same test the signup export applies. */
 const INTERNAL_EMAIL = /(altorank|supalabs|sensefound|mikececco|example[.]|[+]test|@test)/i;
 export function isInternalEmail(email: string | null | undefined): boolean {
@@ -111,6 +129,28 @@ export interface FunnelAccount {
   attribution_source: string | null;
 }
 
+/**
+ * What a signup arrived with and on, beyond its source: read once, off the
+ * signup event and the first site. Every field is null (or empty) when it was
+ * not recorded, which is every signup from before the field existed.
+ */
+export interface SignupFacts {
+  /** The free tools run in the visit that signed up, by slug. */
+  tools: string[];
+  /** utm_campaign on the signup link. */
+  campaign: string | null;
+  device: string | null;
+  /** The app whose own browser opened the page. */
+  inApp: string | null;
+  /** The browser's first language, region dropped ("pt" for pt-BR and pt-PT). */
+  browserLanguage: string | null;
+  /** The platform the first site was detected on. */
+  platform: string | null;
+  /** The language the first site is written in. */
+  siteLanguage: string | null;
+}
+const NO_FACTS: SignupFacts = { tools: [], campaign: null, device: null, inApp: null, browserLanguage: null, platform: null, siteLanguage: null };
+
 export interface Journey {
   userId: string;
   email: string | null;
@@ -136,6 +176,17 @@ export interface Journey {
   trialActions: { opened: boolean; copied: boolean; approved: boolean };
   /** Which chosen act came first, at `at.draft_used`; null when there was none. */
   firstUse: ChosenAct | null;
+  facts: SignupFacts;
+  /** Drafts written for the account, from a run or the cron. */
+  drafts: number;
+  /** UTC days somebody on the account did something in the app, the signup day included. */
+  activeDays: number;
+  /** The first recorded act on a UTC day after the signup day; null when there is none. */
+  returnedAt: string | null;
+  /** Why the trial was not started, as the account picked it. */
+  gateAnswer: { reason: GateReason; via: string | null } | null;
+  /** The last ending the setup screen showed. */
+  ending: SetupEnding | null;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -168,6 +219,7 @@ export function draftEvidence<T extends FunnelRun>(articles: FunnelArticle[], ru
   }
   return {
     firstArticleAt: first ?? null,
+    drafts: siteOf.size,
     runs: runs.map((run) => {
       if (!run.article_id) return run;
       const site = siteOf.get(run.article_id);
@@ -209,6 +261,12 @@ type AccountActivity = {
   /** `when` is the row's own timestamp, kept as written so a stage can carry it. */
   actions: { step: string; at: number; when: string }[];
   checkouts: Map<string, CheckoutAttempt>;
+  /** When a person was in the app: one timestamp per presence step (PRESENCE_STEPS). */
+  presence: string[];
+  /** The first trial refusal recorded, and where it was given. */
+  gateAnswer?: { reason: GateReason; via: string | null; when: string };
+  /** The newest setup ending shown. */
+  ending?: { ending: SetupEnding; when: string };
 };
 
 export function accountActivity(events: FunnelStepEvent[]) {
@@ -218,8 +276,23 @@ export function accountActivity(events: FunnelStepEvent[]) {
     const ctx = context as Record<string, unknown>;
     const step = str(ctx.step);
     if (!step) continue;
-    const activity: AccountActivity = byAccount.get(account_id) ?? { actions: [], checkouts: new Map() };
+    const activity: AccountActivity = byAccount.get(account_id) ?? { actions: [], checkouts: new Map(), presence: [] };
     const id = str(ctx.checkoutId);
+    let kept = false;
+    if (PRESENCE_STEPS.has(step)) {
+      activity.presence.push(created_at);
+      kept = true;
+    }
+    if (step === "gate_answer" && (GATE_REASONS as readonly unknown[]).includes(ctx.reason)) {
+      if (!activity.gateAnswer || created_at < activity.gateAnswer.when) {
+        activity.gateAnswer = { reason: ctx.reason as GateReason, via: str(ctx.via), when: created_at };
+      }
+    }
+    if (step === "setup_ending_shown" && (SETUP_ENDINGS as readonly unknown[]).includes(ctx.ending)) {
+      if (!activity.ending || created_at > activity.ending.when) {
+        activity.ending = { ending: ctx.ending as SetupEnding, when: created_at };
+      }
+    }
     if (step.startsWith("checkout_") && id) {
       const attempt: CheckoutAttempt = activity.checkouts.get(id) ?? { steps: new Set() };
       attempt.steps.add(step);
@@ -231,7 +304,7 @@ export function accountActivity(events: FunnelStepEvent[]) {
     } else if (step === "trial_started") activity.trial = earliest(activity.trial, created_at);
     else if (step === "article_opened" || isChosenAct(step)) {
       activity.actions.push({ step, at: Date.parse(created_at), when: created_at });
-    } else continue;
+    } else if (!kept) continue;
     byAccount.set(account_id, activity);
   }
   return byAccount;
@@ -271,6 +344,11 @@ export function buildJourney(input: {
   activity?: AccountActivity;
   /** created_at of the account's first article, from a run or the cron. */
   firstArticleAt: string | null;
+  facts?: Partial<SignupFacts>;
+  /** Drafts written for the account. */
+  drafts?: number;
+  /** Other times a person was in the app, with no step of their own: the gate's later days. */
+  visits?: string[];
 }): Journey {
   const { user, steps, account } = input;
   const runs = [...input.runs].sort((a, b) => a.started_at.localeCompare(b.started_at));
@@ -313,6 +391,13 @@ export function buildJourney(input: {
   let furthest: FunnelStageKey = "signed_up";
   for (const stage of FUNNEL_STAGES) if (at[stage.key]) furthest = stage.key;
 
+  // A return is something a person did on a later UTC day than they signed up.
+  const signupDay = user.createdAt.slice(0, 10);
+  const present = [...(input.activity?.presence ?? []), ...(input.visits ?? [])]
+    .filter((t) => t >= user.createdAt)
+    .sort();
+  const returnedAt = present.find((t) => t.slice(0, 10) > signupDay) ?? null;
+
   return {
     userId: user.id,
     email: user.email,
@@ -334,6 +419,12 @@ export function buildJourney(input: {
     }),
     trialActions: { opened: inDay("article_opened"), copied: inDay("article_copied"), approved: inDay("article_approved") },
     firstUse: firstUse && isChosenAct(firstUse.step) ? firstUse.step : null,
+    facts: { ...NO_FACTS, ...input.facts },
+    drafts: input.drafts ?? 0,
+    activeDays: new Set([signupDay, ...present.map((t) => t.slice(0, 10))]).size,
+    returnedAt,
+    gateAnswer: input.activity?.gateAnswer ? { reason: input.activity.gateAnswer.reason, via: input.activity.gateAnswer.via } : null,
+    ending: input.activity?.ending?.ending ?? null,
   };
 }
 
@@ -386,6 +477,10 @@ export interface FunnelRow {
   stoppedHere: number;
   /** Median minutes from signup to this stage, among those who reached it. */
   medianMinutes: number | null;
+  /** The time nine in ten of them were inside. */
+  p90Minutes: number | null;
+  /** The contained stage that lost the most accounts from the stage it follows: one row, or none. */
+  biggestDrop: boolean;
 }
 
 function median(values: number[]): number | null {
@@ -395,10 +490,17 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/** The value at or below which `share` of the values fall (nearest rank); null for none. */
+export function percentile(values: number[], share: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(share * sorted.length) - 1))];
+}
+
 export function funnelRows(journeys: Journey[]): FunnelRow[] {
   const total = journeys.length;
   const reachedAt = (key: FunnelStageKey) => journeys.filter((j) => j.at[key]).length;
-  return FUNNEL_STAGES.map((stage) => {
+  const rows = FUNNEL_STAGES.map((stage) => {
     const here = journeys.filter((j) => j.at[stage.key]);
     const within: FunnelStageKey | null = "within" in stage ? stage.within : null;
     const outer = within ? reachedAt(within) : null;
@@ -415,9 +517,21 @@ export function funnelRows(journeys: Journey[]): FunnelRow[] {
       ofWithin: outer === null ? null : outer ? here.length / outer : 0,
       stoppedHere: journeys.filter((j) => j.furthest === stage.key).length,
       medianMinutes: stage.key === "signed_up" ? null : median(minutes),
+      p90Minutes: stage.key === "signed_up" ? null : percentile(minutes, 0.9),
+      biggestDrop: false,
     };
     return row;
   });
+  // Only a contained stage has a loss that means something: the others have
+  // more than one way in, so "fewer than the row above" is not a drop.
+  let worst: { row: FunnelRow; lost: number } | undefined;
+  for (const row of rows) {
+    if (!row.within) continue;
+    const lost = reachedAt(row.within) - row.reached;
+    if (lost > 0 && (!worst || lost > worst.lost)) worst = { row, lost };
+  }
+  if (worst) worst.row.biggestDrop = true;
+  return rows;
 }
 
 /** What accounts did first with a draft, in the order of CHOSEN_ACTS; every act is listed, at 0 too. */
@@ -445,7 +559,8 @@ export function runOutcomeRows(journeys: Journey[]): Array<{ reason: string; use
     .sort((a, b) => b.users - a.users);
 }
 
-export type AcquisitionDimension = "source" | "page" | "declared";
+export const ACQUISITION_DIMENSIONS = ["source", "page", "declared", "tool", "campaign", "device", "language", "platform", "siteLanguage"] as const;
+export type AcquisitionDimension = (typeof ACQUISITION_DIMENSIONS)[number];
 
 export interface AcquisitionRow {
   value: string;
@@ -458,37 +573,152 @@ export interface AcquisitionRow {
   paid: number;
 }
 
-const NONE: Record<AcquisitionDimension, string> = {
+export const ACQUISITION_NONE: Record<AcquisitionDimension, string> = {
   source: "Not recorded",
   page: "No page on the link",
   declared: "Not answered",
+  tool: "No free tool used",
+  campaign: "No campaign on the link",
+  device: "Not recorded",
+  language: "Not recorded",
+  platform: "Not detected",
+  siteLanguage: "No site",
 };
+const NONE = ACQUISITION_NONE;
 
-function dimensionValue(j: Journey, dimension: AcquisitionDimension): string {
-  if (dimension === "source") return j.origin.kind === "unknown" ? NONE.source : j.origin.label;
-  if (dimension === "page") return j.page ?? NONE.page;
-  return j.declared ?? NONE.declared;
+/** One value per signup, except the free tools: a visit that ran two counts under each. */
+function dimensionValues(j: Journey, dimension: AcquisitionDimension): string[] {
+  switch (dimension) {
+    case "source": return [j.origin.kind === "unknown" ? NONE.source : j.origin.label];
+    case "page": return [j.page ?? NONE.page];
+    case "declared": return [j.declared ?? NONE.declared];
+    case "tool": return j.facts.tools.length ? j.facts.tools : [NONE.tool];
+    case "campaign": return [j.facts.campaign ?? NONE.campaign];
+    case "device": return [j.facts.device ? (j.facts.inApp ? `${j.facts.device} in ${j.facts.inApp}` : j.facts.device) : NONE.device];
+    case "language": return [j.facts.browserLanguage ?? NONE.language];
+    case "platform": return [j.facts.platform ?? NONE.platform];
+    case "siteLanguage": return [j.facts.siteLanguage ?? NONE.siteLanguage];
+  }
 }
 
-/** Signups and how far they got, per source, landing page or declared channel. The "none" row sorts last. */
-export function acquisitionRows(journeys: Journey[], dimension: AcquisitionDimension): AcquisitionRow[] {
+/**
+ * Signups and how far they got, per value of one dimension. The "none" row
+ * sorts last. `known` values get a row at 0 too: nobody arriving on a phone
+ * is an answer, and a missing row does not say it.
+ */
+export function acquisitionRows(journeys: Journey[], dimension: AcquisitionDimension, known: readonly string[] = []): AcquisitionRow[] {
   const by = new Map<string, AcquisitionRow>();
+  const blank = (value: string): AcquisitionRow => ({ value, signups: 0, drafts: 0, gate: 0, used: 0, trialClicks: 0, trials: 0, paid: 0 });
+  for (const value of known) by.set(value, blank(value));
   for (const j of journeys) {
-    const value = dimensionValue(j, dimension);
-    const row = by.get(value) ?? { value, signups: 0, drafts: 0, gate: 0, used: 0, trialClicks: 0, trials: 0, paid: 0 };
-    row.signups += 1;
-    if (j.at.draft_written) row.drafts += 1;
-    if (j.at.gate_shown || j.at.preview_opened) row.gate += 1;
-    if (j.at.draft_used) row.used += 1;
-    if (j.at.trial_clicked) row.trialClicks += 1;
-    if (j.at.trial_started) row.trials += 1;
-    if (j.at.paid) row.paid += 1;
-    by.set(value, row);
+    for (const value of new Set(dimensionValues(j, dimension))) {
+      const row = by.get(value) ?? blank(value);
+      row.signups += 1;
+      if (j.at.draft_written) row.drafts += 1;
+      if (j.at.gate_shown || j.at.preview_opened) row.gate += 1;
+      if (j.at.draft_used) row.used += 1;
+      if (j.at.trial_clicked) row.trialClicks += 1;
+      if (j.at.trial_started) row.trials += 1;
+      if (j.at.paid) row.paid += 1;
+      by.set(value, row);
+    }
   }
   const none = NONE[dimension];
   return [...by.values()].sort(
     (a, b) => Number(a.value === none) - Number(b.value === none) || b.signups - a.signups || a.value.localeCompare(b.value),
   );
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Who came back on another day. Only signups at least two days old are
+ * asked: a signup from this morning has had no other day to come back on.
+ */
+export function returnRows(journeys: Journey[], now: Date) {
+  const eligible = journeys.filter((j) => Date.parse(j.createdAt) <= now.getTime() - 2 * DAY_MS);
+  const row = (group: string, of: Journey[]) => {
+    const back = of.filter((j) => j.returnedAt);
+    const days = back.map((j) => (Date.parse(j.returnedAt as string) - Date.parse(j.createdAt)) / DAY_MS);
+    return { group, eligible: of.length, returned: back.length, share: of.length ? back.length / of.length : null, medianDaysToReturn: median(days) };
+  };
+  return [
+    row("All signups", eligible),
+    row("With a draft", eligible.filter((j) => j.at.draft_written)),
+    row("Without a draft", eligible.filter((j) => !j.at.draft_written)),
+    row("Clicked start trial", eligible.filter((j) => j.at.trial_clicked)),
+  ];
+}
+
+/** How many accounts fall in each bucket; `edges` are each bucket's lowest value, the last one open-ended. */
+export function histogram(values: number[], edges: readonly number[]): Array<{ label: string; n: number }> {
+  return edges.map((from, i) => {
+    const next = edges[i + 1];
+    const label = next === undefined ? `${from}+` : next === from + 1 ? `${from}` : `${from}–${next - 1}`;
+    return { label, n: values.filter((v) => v >= from && (next === undefined || v < next)).length };
+  });
+}
+
+/** How much each account did: every bucket is listed, at 0 too. */
+export function depthRows(journeys: Journey[]) {
+  return [
+    { measure: "Days active in the app", buckets: histogram(journeys.map((j) => j.activeDays), [1, 2, 3, 4, 8]) },
+    { measure: "First looks run", buckets: histogram(journeys.map((j) => j.runs), [0, 1, 2, 3]) },
+    { measure: "Drafts written", buckets: histogram(journeys.map((j) => j.drafts), [0, 1, 2, 4]) },
+  ];
+}
+
+/** The gate or the preview, whichever showed the draft first. */
+const shown = (j: Journey) => earliest(j.at.gate_shown, j.at.preview_opened);
+
+/**
+ * The time between two steps, among accounts with both: median, the time
+ * nine in ten were inside, and how many accounts that is. A stage known only
+ * from the plan has no time of its own and is left out; so is a pair recorded
+ * out of order.
+ */
+export function spanRows(journeys: Journey[]) {
+  const stage = (key: FunnelStageKey) => (j: Journey) => (j.undated.includes(key) ? undefined : j.at[key]);
+  const spans: Array<[label: string, from: (j: Journey) => string | undefined, to: (j: Journey) => string | undefined]> = [
+    ["Signup → draft written", (j) => j.createdAt, stage("draft_written")],
+    ["Draft written → shown (gate or preview)", stage("draft_written"), shown],
+    ["Draft written → used", stage("draft_written"), stage("draft_used")],
+    ["Shown → clicked start trial", shown, stage("trial_clicked")],
+    ["Clicked start trial → trial started", stage("trial_clicked"), stage("trial_started")],
+    ["Trial started → paying", stage("trial_started"), stage("paid")],
+  ];
+  return spans.map(([label, from, to]) => {
+    const minutes = journeys.flatMap((j) => {
+      const a = from(j);
+      const b = to(j);
+      if (!a || !b) return [];
+      const m = (Date.parse(b) - Date.parse(a)) / 60000;
+      return m >= 0 ? [m] : [];
+    });
+    return { label, accounts: minutes.length, medianMinutes: median(minutes), p90Minutes: percentile(minutes, 0.9) };
+  });
+}
+
+/** Why the trial was not started, in the order the gate lists the picks; every pick is listed, at 0 too. */
+export function gateAnswerRows(journeys: Journey[]) {
+  return GATE_REASONS.map((reason) => {
+    const group = journeys.filter((j) => j.gateAnswer?.reason === reason);
+    return { reason, accounts: group.length, atGate: group.filter((j) => j.gateAnswer?.via !== "email").length, byEmail: group.filter((j) => j.gateAnswer?.via === "email").length };
+  });
+}
+
+/** Where setup left each account: the last ending its screen showed. Every ending is listed, at 0 too. */
+export function endingRows(journeys: Journey[]) {
+  return SETUP_ENDINGS.map((ending) => {
+    const group = journeys.filter((j) => j.ending === ending);
+    return {
+      ending,
+      accounts: group.length,
+      drafts: group.filter((j) => j.at.draft_written).length,
+      used: group.filter((j) => j.at.draft_used).length,
+      trialClicks: group.filter((j) => j.at.trial_clicked).length,
+    };
+  });
 }
 
 /** Signups per UTC day over the trailing `days`, oldest first, empty days included. */

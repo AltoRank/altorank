@@ -140,7 +140,7 @@ describe("the sign-in code records the source on the signup it makes", () => {
       src: "/pricing/",
       lp: "/alternatives/outrank/",
       ref: "www.google.com",
-    });
+    }, expect.any(Object));
   });
 
   it("keeps the source across a retry, and across a code that could not be sent", async () => {
