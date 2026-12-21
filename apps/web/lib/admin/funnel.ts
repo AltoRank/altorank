@@ -19,20 +19,52 @@
 
 import type { UserOrigin } from "./user-origin";
 
-/** The stages of a signup, in the order one meets them. */
+/**
+ * The stages of a signup, in the order one meets them.
+ *
+ * The funnel is not a single line. A draft is shown behind the gate or in
+ * the cardless preview, never both; the offer sits on either; a trial can be
+ * clicked from Billing or the Articles page with no offer event; Stripe can
+ * mirror a plan nobody clicked for here. So a stage says what it is contained
+ * in: `within` names the earlier stage every account at this one must have
+ * passed, and only then is "share of that stage" a number about something.
+ * A stage without it stands beside the ones above, and prints a share of the
+ * signups alone.
+ */
 export const FUNNEL_STAGES = [
   { key: "signed_up", label: "Signed up" },
-  { key: "wizard_opened", label: "Opened setup" },
-  { key: "site_read", label: "Site read" },
-  { key: "run_started", label: "First look started" },
-  { key: "draft_written", label: "Draft written" },
+  { key: "wizard_opened", label: "Opened setup", within: "signed_up" },
+  { key: "site_read", label: "Site read", within: "wizard_opened" },
+  { key: "run_started", label: "First look started", within: "site_read" },
+  { key: "draft_written", label: "Draft written", within: "run_started" },
+  // Two doors to the same draft, by the account's state when it was written.
   { key: "gate_shown", label: "Gate rendered" },
+  { key: "preview_opened", label: "Preview opened" },
+  // The first thing the account chose to do with a draft we wrote (CHOSEN_ACTS).
+  { key: "draft_used", label: "Used the draft", within: "draft_written" },
   { key: "offer_seen", label: "Offer visible" },
   { key: "trial_clicked", label: "Clicked start trial" },
   { key: "trial_started", label: "Trial started" },
-  { key: "paid", label: "Paying" },
-] as const;
+  // An active plan sets the trial stage too (buildJourney), so this one is inside it.
+  { key: "paid", label: "Paying", within: "trial_started" },
+] as const satisfies ReadonlyArray<{ key: string; label: string; within?: string }>;
 export type FunnelStageKey = (typeof FUNNEL_STAGES)[number]["key"];
+
+/**
+ * What counts as using a draft: the account edited it, took it away, or
+ * approved it. Opening the editor is left out on purpose. The setup screen's
+ * one button leads there, so an open is the path we lit, not a choice; the
+ * draft itself is our work, not theirs. `preview_draft_saved` is recorded only
+ * in the cardless preview, so an edit saved during a trial is not seen here.
+ */
+export const CHOSEN_ACTS = ["preview_draft_saved", "article_copied", "article_approved"] as const;
+export type ChosenAct = (typeof CHOSEN_ACTS)[number];
+export const CHOSEN_ACT_LABEL: Record<ChosenAct, string> = {
+  preview_draft_saved: "Edited and saved",
+  article_copied: "Copied it out",
+  article_approved: "Approved it",
+};
+const isChosenAct = (step: string): step is ChosenAct => (CHOSEN_ACTS as readonly string[]).includes(step);
 
 /** The onboarding.step name that marks each stage, where a step does. */
 const STEP_OF_STAGE: Partial<Record<FunnelStageKey, string>> = {
@@ -40,6 +72,7 @@ const STEP_OF_STAGE: Partial<Record<FunnelStageKey, string>> = {
   site_read: "site_read_finished",
   run_started: "run_started",
   gate_shown: "gate_shown",
+  preview_opened: "preview_opened",
   offer_seen: "offer_seen",
   trial_clicked: "trial_clicked",
   trial_started: "trial_started",
@@ -101,6 +134,8 @@ export interface Journey {
   checkouts: CheckoutAttempt[];
   /** Actions in the first 24h of a confirmed trial, independent of each other. */
   trialActions: { opened: boolean; copied: boolean; approved: boolean };
+  /** Which chosen act came first, at `at.draft_used`; null when there was none. */
+  firstUse: ChosenAct | null;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -171,7 +206,8 @@ type CheckoutAttempt = {
 };
 type AccountActivity = {
   trial?: string;
-  actions: { step: string; at: number }[];
+  /** `when` is the row's own timestamp, kept as written so a stage can carry it. */
+  actions: { step: string; at: number; when: string }[];
   checkouts: Map<string, CheckoutAttempt>;
 };
 
@@ -193,8 +229,8 @@ export function accountActivity(events: FunnelStepEvent[]) {
       }
       activity.checkouts.set(id, attempt);
     } else if (step === "trial_started") activity.trial = earliest(activity.trial, created_at);
-    else if (["article_opened", "article_copied", "article_approved"].includes(step)) {
-      activity.actions.push({ step, at: Date.parse(created_at) });
+    else if (step === "article_opened" || isChosenAct(step)) {
+      activity.actions.push({ step, at: Date.parse(created_at), when: created_at });
     } else continue;
     byAccount.set(account_id, activity);
   }
@@ -255,6 +291,13 @@ export function buildJourney(input: {
   at.run_started = earliest(at.run_started, runs[0]?.started_at);
   const wrote = runs.find((r) => r.article_id);
   at.draft_written = earliest(wrote?.finished_at ?? undefined, input.firstArticleAt);
+  // The account's first chosen act, whenever it came: in the preview before a
+  // trial, or after one. Acts are the account's, so a teammate's counts.
+  const signedUp = Date.parse(user.createdAt);
+  const firstUse = (input.activity?.actions ?? [])
+    .filter((a) => isChosenAct(a.step) && a.at >= signedUp)
+    .sort((a, b) => a.at - b.at)[0];
+  if (firstUse) at.draft_used = firstUse.when;
   // Stripe's webhook mirrors the plan onto the account without a time of its
   // own here: the stage is reached, and its time is marked as not recorded.
   const undated: FunnelStageKey[] = [];
@@ -290,6 +333,7 @@ export function buildJourney(input: {
       return elapsed >= 0 && elapsed < 7 * 86_400_000;
     }),
     trialActions: { opened: inDay("article_opened"), copied: inDay("article_copied"), approved: inDay("article_approved") },
+    firstUse: firstUse && isChosenAct(firstUse.step) ? firstUse.step : null,
   };
 }
 
@@ -334,8 +378,10 @@ export interface FunnelRow {
   reached: number;
   /** Share of the whole cohort, 0-1. */
   ofCohort: number;
-  /** Share of the stage before it, 0-1; null for the first. */
-  ofPrevious: number | null;
+  /** The earlier stage this one is contained in (`within`); null when it stands beside the others. */
+  within: FunnelStageKey | null;
+  /** Share of the `within` stage, 0-1; null when there is none to be a share of. */
+  ofWithin: number | null;
   /** Users whose journey ends here. */
   stoppedHere: number;
   /** Median minutes from signup to this stage, among those who reached it. */
@@ -351,9 +397,11 @@ function median(values: number[]): number | null {
 
 export function funnelRows(journeys: Journey[]): FunnelRow[] {
   const total = journeys.length;
-  let previous: number | null = null;
+  const reachedAt = (key: FunnelStageKey) => journeys.filter((j) => j.at[key]).length;
   return FUNNEL_STAGES.map((stage) => {
     const here = journeys.filter((j) => j.at[stage.key]);
+    const within: FunnelStageKey | null = "within" in stage ? stage.within : null;
+    const outer = within ? reachedAt(within) : null;
     const minutes = here
       .filter((j) => !j.undated.includes(stage.key))
       .map((j) => (new Date(j.at[stage.key] as string).getTime() - new Date(j.createdAt).getTime()) / 60000)
@@ -363,12 +411,24 @@ export function funnelRows(journeys: Journey[]): FunnelRow[] {
       label: stage.label,
       reached: here.length,
       ofCohort: total ? here.length / total : 0,
-      ofPrevious: previous === null ? null : previous ? here.length / previous : 0,
+      within,
+      ofWithin: outer === null ? null : outer ? here.length / outer : 0,
       stoppedHere: journeys.filter((j) => j.furthest === stage.key).length,
       medianMinutes: stage.key === "signed_up" ? null : median(minutes),
     };
-    previous = here.length;
     return row;
+  });
+}
+
+/** What accounts did first with a draft, in the order of CHOSEN_ACTS; every act is listed, at 0 too. */
+export function firstUseRows(journeys: Journey[]): Array<{ act: ChosenAct; label: string; accounts: number; medianMinutesFromDraft: number | null }> {
+  return CHOSEN_ACTS.map((act) => {
+    const group = journeys.filter((j) => j.firstUse === act);
+    const minutes = group
+      .filter((j) => j.at.draft_written && j.at.draft_used)
+      .map((j) => (Date.parse(j.at.draft_used as string) - Date.parse(j.at.draft_written as string)) / 60000)
+      .filter((m) => m >= 0);
+    return { act, label: CHOSEN_ACT_LABEL[act], accounts: group.length, medianMinutesFromDraft: median(minutes) };
   });
 }
 
@@ -392,6 +452,7 @@ export interface AcquisitionRow {
   signups: number;
   drafts: number;
   gate: number;
+  used: number;
   trialClicks: number;
   trials: number;
   paid: number;
@@ -414,10 +475,11 @@ export function acquisitionRows(journeys: Journey[], dimension: AcquisitionDimen
   const by = new Map<string, AcquisitionRow>();
   for (const j of journeys) {
     const value = dimensionValue(j, dimension);
-    const row = by.get(value) ?? { value, signups: 0, drafts: 0, gate: 0, trialClicks: 0, trials: 0, paid: 0 };
+    const row = by.get(value) ?? { value, signups: 0, drafts: 0, gate: 0, used: 0, trialClicks: 0, trials: 0, paid: 0 };
     row.signups += 1;
     if (j.at.draft_written) row.drafts += 1;
-    if (j.at.gate_shown) row.gate += 1;
+    if (j.at.gate_shown || j.at.preview_opened) row.gate += 1;
+    if (j.at.draft_used) row.used += 1;
     if (j.at.trial_clicked) row.trialClicks += 1;
     if (j.at.trial_started) row.trials += 1;
     if (j.at.paid) row.paid += 1;
