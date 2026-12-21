@@ -7,6 +7,7 @@ import {
   buildJourney,
   draftEvidence,
   firstStepsByUser,
+  firstUseRows,
   funnelRows,
   isInternalEmail,
   outcomeReason,
@@ -223,11 +224,74 @@ describe("funnelRows", () => {
     });
     const rows = funnelRows([journey(), gate]);
     const by = Object.fromEntries(rows.map((r) => [r.key, r]));
-    expect(by.signed_up).toMatchObject({ reached: 2, ofCohort: 1, ofPrevious: null, stoppedHere: 1 });
-    expect(by.wizard_opened).toMatchObject({ reached: 1, ofCohort: 0.5, ofPrevious: 0.5 });
+    expect(by.signed_up).toMatchObject({ reached: 2, ofCohort: 1, within: null, ofWithin: null, stoppedHere: 1 });
+    expect(by.wizard_opened).toMatchObject({ reached: 1, ofCohort: 0.5, within: "signed_up", ofWithin: 0.5 });
     expect(by.gate_shown).toMatchObject({ reached: 1, stoppedHere: 1, medianMinutes: 10 });
-    expect(by.trial_started).toMatchObject({ reached: 0, ofPrevious: 0 });
+    expect(by.paid).toMatchObject({ reached: 0, within: "trial_started", ofWithin: 0 });
     expect(rows.reduce((n, r) => n + r.stoppedHere, 0)).toBe(2);
+  });
+
+  it("prints a share of an earlier stage only where this one is contained in it", () => {
+    // The cardless preview: the draft, the offer and the click, with no gate at all.
+    const preview = journey({
+      steps: new Map([
+        ["preview_opened", "2026-11-16T06:20:00Z"],
+        ["offer_seen", "2026-11-16T06:21:00Z"],
+        ["trial_clicked", "2026-11-16T06:22:00Z"],
+      ]),
+      runs: [run({ article_id: "art" })],
+    });
+    const by = Object.fromEntries(funnelRows([preview, journey()]).map((r) => [r.key, r]));
+    expect(by.gate_shown).toMatchObject({ reached: 0, within: null, ofWithin: null });
+    for (const key of ["preview_opened", "offer_seen", "trial_clicked", "trial_started"] as const) {
+      expect(by[key]).toMatchObject({ within: null, ofWithin: null });
+    }
+    expect(by.preview_opened.reached).toBe(1);
+    expect(by.draft_used).toMatchObject({ reached: 0, within: "draft_written", ofWithin: 0 });
+    expect(preview.furthest).toBe("trial_clicked");
+  });
+});
+
+describe("the first chosen act", () => {
+  const signup = Date.parse("2026-11-16T06:11:41Z");
+  const time = (hours: number) => new Date(signup + hours * 3600000).toISOString();
+  const event = (step: string, offset: number, account_id = "a1") => ({ account_id, created_at: time(offset), context: { step } });
+  const written = { runs: [run({ article_id: "art", finished_at: time(0.1) })] };
+
+  it("is the earliest edit, copy or approval, with or without a trial, and never an open", () => {
+    const opened = journey({ ...written, activity: accountActivity([event("article_opened", 1)]).get("a1") });
+    expect(opened.at.draft_used).toBeUndefined();
+    expect(opened.firstUse).toBeNull();
+    expect(opened.furthest).toBe("draft_written");
+
+    const used = journey({
+      ...written,
+      activity: accountActivity([
+        event("article_approved", 30), event("article_opened", 1), event("preview_draft_saved", 2),
+        event("article_copied", 3), event("article_copied", 1, "other"),
+      ]).get("a1"),
+    });
+    expect(used.at.draft_used).toBe(time(2));
+    expect(used.firstUse).toBe("preview_draft_saved");
+    expect(used.furthest).toBe("draft_used");
+    expect(used.at.trial_started).toBeUndefined();
+  });
+
+  it("leaves out an act dated before the signup", () => {
+    const j = journey({ ...written, activity: accountActivity([event("article_copied", -1)]).get("a1") });
+    expect(j.at.draft_used).toBeUndefined();
+  });
+
+  it("counts each account under its first act, and the share of drafts written", () => {
+    const copied = journey({ ...written, activity: accountActivity([event("article_copied", 1.1)]).get("a1") });
+    const idle = journey(written);
+    expect(firstUseRows([copied, idle, journey()])).toEqual([
+      { act: "preview_draft_saved", label: "Edited and saved", accounts: 0, medianMinutesFromDraft: null },
+      { act: "article_copied", label: "Copied it out", accounts: 1, medianMinutesFromDraft: 60 },
+      { act: "article_approved", label: "Approved it", accounts: 0, medianMinutesFromDraft: null },
+    ]);
+    const by = Object.fromEntries(funnelRows([copied, idle, journey()]).map((r) => [r.key, r]));
+    expect(by.draft_used).toMatchObject({ reached: 1, ofWithin: 0.5, stoppedHere: 1 });
   });
 
   it("is all zeros for an empty cohort", () => {
@@ -258,8 +322,8 @@ describe("acquisitionRows", () => {
       journey({ origin: unknown, page: null }),
     ];
     expect(acquisitionRows(journeys, "source")).toEqual([
-      { value: "chatgpt.com", signups: 2, drafts: 1, gate: 1, trialClicks: 0, trials: 0, paid: 0 },
-      { value: "Not recorded", signups: 1, drafts: 0, gate: 0, trialClicks: 0, trials: 0, paid: 0 },
+      { value: "chatgpt.com", signups: 2, drafts: 1, gate: 1, used: 0, trialClicks: 0, trials: 0, paid: 0 },
+      { value: "Not recorded", signups: 1, drafts: 0, gate: 0, used: 0, trialClicks: 0, trials: 0, paid: 0 },
     ]);
     expect(acquisitionRows(journeys, "page").map((r) => r.value)).toEqual(["/tools/backlink-checker/", "No page on the link"]);
     expect(acquisitionRows(journeys, "declared")).toHaveLength(1);
