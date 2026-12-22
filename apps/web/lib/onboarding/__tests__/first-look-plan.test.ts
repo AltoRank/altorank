@@ -164,6 +164,34 @@ describe("planFirstLook", () => {
     expect(out.summary.rejected).toEqual({ covered: 1 });
   });
 
+  it("has the best few ready to choose from when asked, the planned one first, each able to be written", async () => {
+    const { db, tables } = setup();
+    const ask = reply([topic("who qualifies for the housing grant", { fit: 5 }), topic("how to apply for the housing grant"), topic("how to appeal a housing grant decision", { fit: 3 }), topic("when is the housing grant paid", { fit: 3 })]);
+    const out = await planFirstLook(db, "ws1", { ...base(), choices: 3, ask, serp: async (t) => articles(t) });
+    expect(out.plan).toHaveLength(1);
+    expect(out.choices).toHaveLength(3);
+    expect(out.choices![0]).toMatchObject({ term: out.plan[0].term, keywordId: out.plan[0].keywordId, volume: null, why: "Its readers ask this before they apply." });
+    for (const c of out.choices!) {
+      expect(out.selection.has(c.term)).toBe(true);
+      expect(tables.keywords.find((r) => r.id === c.keywordId)?.term).toBe(c.term);
+    }
+    expect(tables.calendar_entries).toHaveLength(1);
+  });
+
+  it("reads on for a choice, and offers none when a single topic passes", async () => {
+    // One round of four pages: the best passes, the rest are providers' pages.
+    const list = [topic("who qualifies for the housing grant", { fit: 5 }), ...lettered(3, { fit: 5, kind: "other" }), topic("how to appeal a housing grant decision", { fit: 3 }), topic("when is the housing grant paid", { fit: 3 })];
+    const serp = vi.fn(async (t: string) => (t.includes("office") ? providers(t) : articles(t)));
+    const three = await planFirstLook(setup().db, "ws1", { ...base(), choices: 3, ask: reply(list), serp });
+    expect(three.plan[0].term).toBe("who qualifies for the housing grant");
+    expect(three.choices?.map((c) => c.term)).toHaveLength(3);
+    const alone = await planFirstLook(setup().db, "ws1", { ...base(), choices: 3, ask: reply(list.slice(0, 4)), serp });
+    expect(alone.plan).toHaveLength(1);
+    expect(alone.choices).toBeUndefined();
+    const unasked = await planFirstLook(setup().db, "ws1", { ...base(), ask: reply(list), serp });
+    expect(unasked.choices).toBeUndefined();
+  });
+
   it("ranks measured demand above unmeasured, all else equal", async () => {
     const { db } = setup({ keywords: [{ id: "m1", workspace_id: "ws1", term: "housing grant amount", volume: 1_900, difficulty: 8, status: "new", plan_excluded_at: null }] });
     const ask = reply([topic("housing grant documents"), topic("housing grant amount", { fromList: true })]);

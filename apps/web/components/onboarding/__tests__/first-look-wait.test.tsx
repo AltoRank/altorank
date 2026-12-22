@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined, push: () => undefined }) }));
 vi.mock("@/app/actions/first-look-exits", () => ({ emailWhenReady: async () => ({ ok: true, email: "owner@acme-shop.example" }), emailFirstArticle: async () => ({ ok: true, email: "owner@acme-shop.example" }) }));
 
+vi.mock("@/app/actions/topic-choice", () => ({ chooseFirstTopic: async () => ({ ok: true, term: "acme kits" }) }));
+
 import { SetupLoading, waitingFacts } from "../setup-loading";
 import { FirstArticleCardView, offersLeave } from "../first-article-card";
 import { LONGER_AFTER_S, runningLong } from "@/lib/onboarding/setup-progress";
@@ -101,5 +103,28 @@ describe("the gate's card while the body is written", () => {
     const now = Number(markup.match(/aria-valuenow="(\d+)"/)?.[1]);
     // Past the setup's share of the bar, not back at the start.
     expect(now).toBeGreaterThanOrEqual(45);
+  });
+});
+
+describe("the topics to choose from", () => {
+  const steps = (status: "active" | "done") => initialOnboardingState().steps.map((s) => (s.phase === "planning"
+    ? { ...s, status, ...(status === "active" ? { choices: [
+        { term: "acme kits for beginners", angle: "How to pick your first kit", why: "New buyers ask this.", volume: 1_300, difficulty: 11.6 },
+        { term: "are acme kits safe", angle: "Are kits safe at home?", why: "Parents ask this.", volume: null, difficulty: null },
+      ] } : {}) }
+    : s));
+
+  it("are shown with their numbers while the run waits, an unmeasured one said to be so", () => {
+    const html = text(renderToStaticMarkup(<SetupLoading workspaceId="ws1" domain="acme-shop.example" state={state({ steps: steps("active") })} report={null} startedAt={null} log={null} />));
+    expect(html).toContain("Which one should we write first?");
+    expect(html).toContain("1,300 searches a month · Difficulty 12 of 100");
+    expect(html).toContain("No search volume reported yet");
+    expect(html).toContain("If you don’t choose soon, we start on our pick.");
+    expect(html).not.toContain("before choosing your topic");
+  });
+
+  it("are gone once the topic is settled", () => {
+    const html = text(renderToStaticMarkup(<SetupLoading workspaceId="ws1" domain="acme-shop.example" state={state({ steps: steps("done") })} report={null} startedAt={null} log={null} />));
+    expect(html).not.toContain("Which one should we write first?");
   });
 });

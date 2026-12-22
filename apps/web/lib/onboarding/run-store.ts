@@ -415,12 +415,13 @@ async function writtenByRun(
   return { planned, articleId, writing: since.some((a) => a.status === "drafting") };
 }
 
-/** The steps with any planning check dropped, or null when none carried one. */
+/** The steps with any planning check and topics on offer dropped, or null when none carried one. */
 export function withoutChecking(phases: OnboardingRunRow["phases"] | null | undefined): OnboardingRunRow["phases"] | null {
-  if (!phases?.some((p) => (p as { checking?: unknown }).checking !== undefined)) return null;
+  if (!phases?.some((p) => (p as { checking?: unknown }).checking !== undefined || p.choices !== undefined)) return null;
   return phases.map((p) => {
-    const { checking: _dropped, ...rest } = p as typeof p & { checking?: unknown };
+    const { checking: _dropped, choices: _offered, ...rest } = p as typeof p & { checking?: unknown };
     void _dropped;
+    void _offered;
     return rest as typeof p;
   });
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 
 const scrape = vi.fn();
 const voice = vi.fn();
@@ -88,6 +88,9 @@ vi.mock("../time-limits", async () => ({ ...(await vi.importActual<typeof import
 // The funnel event's shape is tested on its own (funnel-event.test.ts); here
 // only that every run hands it over, and with what.
 const recordFunnel = vi.fn(async (_e: unknown) => undefined);
+const pick = vi.fn(async (..._a: unknown[]) => ({ index: 0, picked: false }));
+const swap = vi.fn(async (..._a: unknown[]) => true);
+vi.mock("../topic-choice", async () => ({ ...(await vi.importActual<typeof import("../topic-choice")>("../topic-choice")), awaitPick: (...a: unknown[]) => pick(...a), swapFirstTopic: (...a: unknown[]) => swap(...a) }));
 vi.mock("../funnel-event", () => ({ recordPlanFunnel: (e: unknown) => recordFunnel(e) }));
 
 import { runOnboarding } from "../pipeline";
@@ -324,6 +327,58 @@ describe("runOnboarding", () => {
     expect(events.find((e) => e.phase === "drafting" && "status" in e && e.status === "skipped"))
       .toMatchObject({ detail: expect.stringContaining("budget has $0.10 left") });
     expect(events.at(-1)).toEqual({ phase: "ready" });
+  });
+
+  describe("the owner's pick of the first article", () => {
+    const CHOICES = [FIRST, SECOND].map((e) => ({ term: e.term, angle: `On ${e.term}`, why: "Readers ask.", volume: 90, difficulty: 9, keywordId: e.keywordId }));
+    const dbWithRoom = (room: number) => {
+      const base = richClient(0) as unknown as { from: (t: string) => unknown };
+      const budgetTable = { upsert: async () => ({ error: null }), select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
+      return { from: (t: string) => (t === "run_budgets" ? budgetTable : base.from(t)), rpc: async () => ({ data: room, error: null }) } as never;
+    };
+    const go = async (room = 5, over: Record<string, unknown> = {}) => {
+      const events: OnboardingEvent[] = [];
+      const result = await runOnboarding(dbWithRoom(room), WS, (e) => events.push(e), { firstDraft: "dispatch", runId: "run-c", ...over });
+      const offered = events.filter((e) => e.phase === "planning" && "choices" in e && e.choices);
+      return { events, result, offered };
+    };
+    beforeEach(() => {
+      pick.mockReset(); swap.mockReset();
+      pick.mockResolvedValue({ index: 0, picked: false });
+      swap.mockResolvedValue(true);
+      planHold.mockResolvedValue(true);
+      const p = planned([FIRST]);
+      p.selection.set(SECOND.term, { reasons: ["theirs"], score: 20, difficulty: 9, volume: 90 });
+      plan.mockResolvedValue({ ...p, choices: CHOICES, reads: [], asked: { suggested: [], secondAsk: [] } });
+    });
+    afterEach(() => planHold.mockResolvedValue(false));
+
+    it("writes the topic they picked, and says so on the calendar", async () => {
+      pick.mockResolvedValue({ index: 1, picked: true });
+      const { events, result, offered } = await go();
+      expect((plan.mock.calls.at(-1)![2] as { choices?: number }).choices).toBe(3);
+      expect(offered).toHaveLength(1);
+      // The keyword's row id is ours, not the screen's.
+      expect(JSON.stringify(offered[0])).not.toContain("keywordId");
+      expect(result.pendingDraft).toMatchObject({ term: SECOND.term, keywordId: SECOND.keywordId, selection: { reasons: ["theirs"] } });
+      expect(events.find((e) => e.phase === "planning" && "status" in e && e.status === "done")).toMatchObject({ planned: [{ term: SECOND.term, date: FIRST.date }] });
+    });
+
+    it("writes its own pick when nobody answers, or when the calendar changed under it", async () => {
+      expect((await go()).result.pendingDraft?.term).toBe(FIRST.term);
+      expect(swap).not.toHaveBeenCalled();
+      pick.mockResolvedValue({ index: 1, picked: true });
+      swap.mockResolvedValue(false);
+      expect((await go()).result.pendingDraft?.term).toBe(FIRST.term);
+    });
+
+    it("does not ask when the answer could not be written, or the account is not before its trial", async () => {
+      expect((await go(0.1)).offered).toHaveLength(0);
+      planHold.mockResolvedValue(false);
+      expect((await go()).offered).toHaveLength(0);
+      expect((plan.mock.calls.at(-1)![2] as { choices?: number }).choices).toBeUndefined();
+      expect(pick).not.toHaveBeenCalled();
+    });
   });
 
   it("buys no related list in the worker for a dispatched draft, whatever the room: the draft route decides from its own", async () => {

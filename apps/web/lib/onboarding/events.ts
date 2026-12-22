@@ -164,7 +164,7 @@ export interface EmptyPool {
  * one - keywords its count, drafting its article.
  */
 export type OnboardingEvent =
-  | { phase: OnboardingPhase; status: Exclude<PhaseStatus, "pending">; detail?: string; keywordsFound?: number; planned?: OnboardingPlanned[]; article?: OnboardingArticle; emptyPool?: EmptyPool; checking?: PlanningCheck; cause?: StepCause; proposal?: StepProposal }
+  | { phase: OnboardingPhase; status: Exclude<PhaseStatus, "pending">; detail?: string; keywordsFound?: number; planned?: OnboardingPlanned[]; article?: OnboardingArticle; emptyPool?: EmptyPool; checking?: PlanningCheck; cause?: StepCause; proposal?: StepProposal; choices?: TopicChoice[] }
   | { phase: "ready" }
   | { phase: "error"; detail: string };
 
@@ -210,6 +210,33 @@ export function stepProposal(raw: unknown): StepProposal | null {
   return o as StepProposal;
 }
 
+/**
+ * One of the topics a first look offers its owner while it waits for a pick
+ * (./topic-choice.ts). On the row only while planning is active, as the
+ * planning check is: once it settles, `planned` names the one being written.
+ */
+export interface TopicChoice {
+  term: string;
+  /** The article's headline as proposed; the writer titles it from its research. */
+  angle: string;
+  why: string;
+  /** Searches a month, or null when none is reported. */
+  volume: number | null;
+  difficulty: number | null;
+}
+
+/** The choices off a row or an event: whole ones only, at most three, and never a choice of one. */
+export function topicChoices(raw: unknown): TopicChoice[] | null {
+  if (!Array.isArray(raw)) return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const out = raw.flatMap((r): TopicChoice[] => {
+    const o = (r ?? {}) as Record<string, unknown>;
+    if (typeof o.term !== "string" || !o.term.trim() || typeof o.angle !== "string" || typeof o.why !== "string") return [];
+    return [{ term: o.term, angle: o.angle, why: o.why, volume: num(o.volume), difficulty: num(o.difficulty) }];
+  }).slice(0, 3);
+  return out.length > 1 ? out : null;
+}
+
 const STEP_CAUSES: readonly StepCause[] = ["provider", "shopify_wall", "needs_business", "needs_owner_input"];
 
 export interface OnboardingStep {
@@ -222,6 +249,8 @@ export interface OnboardingStep {
   checking?: PlanningCheck;
   /** Planning only, with cause `needs_owner_input`: the topic proposed to the owner. */
   proposal?: StepProposal;
+  /** Planning only, and only while it is active: the topics waiting for the owner's pick. */
+  choices?: TopicChoice[];
 }
 
 /**
@@ -312,6 +341,10 @@ export function reduceOnboarding(state: OnboardingState, event: OnboardingEvent)
     const checking = event.status === "active" ? event.checking ?? s.checking : undefined;
     if (checking) next.checking = { ...checking, terms: checking.terms.slice(0, PLANNING_CHECK_TERMS) };
     else delete next.checking;
+    // The same, and only with the event that offers them.
+    const choices = event.status === "active" ? topicChoices(event.choices) : null;
+    if (choices) next.choices = choices;
+    else delete next.choices;
     return next;
   });
 
@@ -511,6 +544,8 @@ export function stateFromRun(
         qualified: Number(p.checking.qualified) || 0,
       };
     }
+    const choices = run.status === "running" && p.status === "active" ? topicChoices(p.choices) : null;
+    if (choices) step.choices = choices;
     return step;
   });
   const draft: OnboardingArticle | null =

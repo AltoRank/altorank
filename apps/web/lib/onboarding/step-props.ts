@@ -39,6 +39,10 @@ export type CopySurface = (typeof COPY_SURFACES)[number];
 export const RUN_TRIGGERS = ["first", "rerun", "provider_retry"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
+/** Which of the offered topics was picked, best first, or the run's own when nobody picked. */
+export const TOPIC_PICKS = ["1", "2", "3", "auto"] as const;
+export type TopicPick = (typeof TOPIC_PICKS)[number];
+
 export const APPROVED_AS = ["approved", "scheduled"] as const;
 /** Next up's two links: the draft it names, or the rest of the review queue. */
 export const NEXT_UP_TARGETS = ["draft", "more"] as const;
@@ -94,6 +98,7 @@ const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string
   article_copied: { format: COPY_FORMATS, surface: COPY_SURFACES },
   article_approved: { status: APPROVED_AS },
   run_started: { trigger: RUN_TRIGGERS },
+  topic_chosen: { pick: TOPIC_PICKS },
   trial_started: { plan: TRIAL_PLANS },
   next_up_clicked: { target: NEXT_UP_TARGETS },
   trial_clicked: { surface: TRIAL_SURFACES, plan: TRIAL_PLANS, interval: TRIAL_INTERVALS, checkout: CHECKOUT_UIS },
@@ -113,6 +118,7 @@ export type StepProps = Partial<{
   /** A copy button for article_copied, a trial button for the trial steps: each step's own list. */
   surface: CopySurface | TrialSurface;
   trigger: RunTrigger;
+  pick: TopicPick;
   status: (typeof APPROVED_AS)[number];
   plan: (typeof TRIAL_PLANS)[number];
   interval: (typeof TRIAL_INTERVALS)[number];
@@ -172,6 +178,7 @@ export function checkoutSessionOrUndefined(value: unknown): string | undefined {
  *   article_approved    article          (the first approval; an edit clears
  *                                         approved_at, the event stays)
  *   run_started         run              (every run, each with its trigger)
+ *   topic_chosen        run              (the first pick decides)
  *   next_up_clicked     article, target  (the draft Next up named)
  *   trial_clicked       button, plan, interval, checkout (without a
  *                                         button, once per site, as before)
@@ -207,6 +214,7 @@ export function stepKey(step: OnboardingStepName, input: { articleId?: string | 
     case "article_approved":
       return input.articleId ?? "";
     case "run_started":
+    case "topic_chosen":
       return input.runId ?? "";
     case "next_up_clicked":
       return [input.articleId ?? "", p.target ?? ""].join(":");

@@ -54,6 +54,7 @@ import { FIRST_LOOK_QUALIFY_MS, LINK_POOL_MS, PAGES_PHASE_MS } from "./time-limi
 import type { OnboardingArticle, OnboardingEvent, PhaseStatus } from "./events";
 import { countScheduled, heldTopics, fulfilPlannedEntry, readPlannedEntries, type PlannedEntry } from "./plan";
 import { planFirstLook, type FirstLookPlanResult, type FirstLookSummary } from "./first-look-plan";
+import { awaitPick, choiceWait, swapFirstTopic, topicChoiceOn, TOPIC_CHOICES } from "./topic-choice";
 import { recordPlanFunnel } from "./funnel-event";
 import type { FirstLook } from "@/lib/keyword-research/opportunity";
 import { timed, withRunClock, type RunClock } from "./timings";
@@ -196,6 +197,7 @@ async function runPhases(
   stillWanted: (() => Promise<boolean>) | null = null,
   recovery?: Recovery,
 ): Promise<RunOnboardingResult> {
+  const began = Date.now();
   const domain = workspace.domain;
   const previous = recovery?.source;
   const useResearch = recovery && recovery.stage !== "keywords";
@@ -600,8 +602,12 @@ async function runPhases(
       const hold = await planHold(supabase, workspace.id);
       const gated = hold !== "open";
       const weeklyLimit = workspace.auto_generate_weekly_limit ?? FREE_TIER_PACE;
+      // The owner picks the first article from the best few, when the run is
+      // one that writes a single article and hands it on (./topic-choice.ts).
+      const choosable = hold === "held" && firstDraft === "dispatch" && runId !== null && topicChoiceOn();
       const result = await timed("plan", () => planFirstLook(supabase, workspace.id, {
         firstLook,
+        ...(choosable ? { choices: TOPIC_CHOICES } : {}),
         maxEntries: 5,
         ...(recovery?.stage === "planning" ? { previousRunId: recovery.source.id } : {}),
         weeklyLimit,
@@ -629,6 +635,23 @@ async function runPhases(
         await saveFirstLookReplay(spendClient() ?? supabase, replayRow({
           runId, workspaceId: workspace.id, languageCode: languageCodeOf(workspace.language), locationCode: workspace.location_code ?? 2840, result,
         }));
+      }
+      // Asked only when the pick will be written: there is time to wait, and
+      // the budget has room for the draft.
+      const wait = choosable && result.choices && plan.length === 1 ? choiceWait(Date.now() - began) : 0;
+      if (wait > 0 && (await draftBudgetShort(currentSpendScope()?.budget ?? null)) === null) {
+        const choices = result.choices!;
+        emit({
+          phase: "planning",
+          status: "active",
+          detail: `${choices.length} topics passed. Pick the one to write first.`,
+          choices: choices.map(({ term, angle, why, volume, difficulty }) => ({ term, angle, why, volume, difficulty })),
+        });
+        const { index } = await awaitPick(supabase, { runId: runId!, workspaceId: workspace.id, accountId: workspace.account_id }, choices.length, wait);
+        const chosenTopic = choices[index];
+        if (index > 0 && (await swapFirstTopic(supabase, workspace.id, plan[0], chosenTopic))) {
+          plan = [{ keywordId: chosenTopic.keywordId, term: chosenTopic.term, date: plan[0].date, brief: chosenTopic.brief }];
+        }
       }
       const held = gated && plan.length
         ? await heldTopics(supabase, workspace.id, weeklyLimit, plan.map((p) => p.date)).catch(() => ({ count: 0, dates: [], topics: [] }))

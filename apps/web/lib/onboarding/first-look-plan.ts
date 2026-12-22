@@ -113,6 +113,7 @@ import {
   type TopicScore,
 } from "@/lib/keyword-research/first-look-topics";
 import { intentLanguage, intentMatcher, pageIdentities } from "@/lib/keyword-research/intent";
+import type { TopicChoice } from "./events";
 import { FIRST_LOOK_REPLAY_VERSION } from "./first-look-replay";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
 import { fetchTermMetrics } from "@/lib/keyword-research/metrics";
@@ -225,13 +226,27 @@ export interface FirstLookPlanResult {
   selection: Map<string, { reasons: string[]; score: number; volume: number | null; difficulty: number | null }>;
   /** With `needs_owner_input`: the one topic proposed. */
   proposal?: FirstLookProposal;
+  /**
+   * With `choices` asked for: the planned topic, then the next best that
+   * passed the bar on a different search. Each is saved with its brief and in
+   * `selection`, so any of them can be written. Absent when there is only one.
+   */
+  choices?: PlannedChoice[];
   /** Every results page read, in the order read. */
   reads: FirstLookRead[];
   /** What each ask returned, as parsed: with `reads`, the run replayed for free. */
   asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[]; fingerprint?: string };
 }
 
+/** A topic the owner can pick for the first article (./topic-choice.ts). */
+export interface PlannedChoice extends TopicChoice {
+  keywordId: string;
+  brief?: Opportunity;
+}
+
 export interface FirstLookPlanOptions {
+  /** How many topics to have ready for the owner to choose the first article from. */
+  choices?: number;
   previousRunId?: string;
   firstLook: FirstLook;
   /** Entries this run may plan for an account the trial does not hold. */
@@ -507,8 +522,11 @@ export async function planFirstLook(
   // Searches whose results page the provider did not answer for. Out of the
   // reading, and kept: one of them is what is proposed when none was read.
   const unanswered: Candidate[] = [];
+  // A choice needs its topics to have passed. The one planned still has to be
+  // the best there is; the others only have to pass.
+  const enough = Math.max(room, opts.choices ?? 0);
   const settledEnough = () => {
-    if (accepted.length < room) return false;
+    if (accepted.length < enough) return false;
     const floor = [...accepted].sort((a, b) => b.score.total - a.score.total)[room - 1].score.total;
     const next = unread()[0];
     return !next || bestCase(next.score) <= floor;
@@ -738,8 +756,9 @@ export async function planFirstLook(
   if (!picks.length) throw lastError instanceof Error ? lastError : new Error("Could not save the first look's topic.");
   // Kept with a brief and not planned: what the trial opens (./plan.ts
   // `heldTopics`), and what the nightly top-up plans next. Best effort.
+  const ready: Array<Candidate & { id: string }> = [];
   for (const c of accepted.slice(next)) {
-    try { await save(c); summary.ready++; } catch (err) { console.warn(`[first look] ${err instanceof Error ? err.message : err}`); }
+    try { ready.push({ ...c, id: await save(c) }); summary.ready++; } catch (err) { console.warn(`[first look] ${err instanceof Error ? err.message : err}`); }
   }
 
   await within(supabase.from("calendar_entries").delete().eq("workspace_id", workspaceId).eq("status", "queue").is("article_id", null), "Clearing the calendar's queue");
@@ -757,7 +776,23 @@ export async function planFirstLook(
     console.warn("[first look] could not decorate planned keywords:", err instanceof Error ? err.message : err);
   }
 
-  for (const c of picks.slice(0, plan.length)) {
+  // What the owner may pick from: the planned one, then the best of the rest
+  // whose search is not one already shortlist. Never from a floor: those were
+  // planned because nothing passed the bar.
+  const shortlist: Array<Candidate & { id: string }> = [];
+  if ((opts.choices ?? 0) > 1 && plan.length === 1 && !summary.floor) {
+    shortlist.push(picks[0]);
+    for (const c of ready) {
+      if (shortlist.length >= opts.choices!) break;
+      const same = intentMatcher(shortlist.map((o) => ({ term: o.topic.query, organicUrls: o.organicPages, stage: "candidate" as const })), intentLanguage(workspace.language));
+      if (!same({ term: c.topic.query, organicUrls: c.organicPages })) shortlist.push(c);
+    }
+  }
+  const choices: PlannedChoice[] = shortlist.map((c) => ({
+    term: c.topic.query, angle: c.brief?.angle ?? c.topic.angle, why: c.topic.why, volume: c.volume, difficulty: c.difficulty, keywordId: c.id, brief: c.brief,
+  }));
+
+  for (const c of [...picks.slice(0, plan.length), ...shortlist.slice(1)]) {
     selection.set(c.topic.query, {
       reasons: selectionReasons({ topic: c.topic, score: c.score, volume: c.volume, page: c.page! }, market),
       score: c.score.total,
@@ -791,7 +826,7 @@ export async function planFirstLook(
   console.log(`[first look] ${workspaceId}: chose a topic at ${summary.chosen.line}; ${summary.suggested} suggested, ${Object.entries(summary.rejected).map(([k, n]) => `${n} ${HARD_REJECT_WORDS[k as HardReject]}`).join(", ") || "none removed"}, ${summary.resultsRead} results pages read, planned on the ${summary.rung} rung`);
   // Copied: what the run reports is what it had read when it planned, whatever
   // is read behind it.
-  const result: FirstLookPlanResult = { plan, outcome: "planned", summary: { ...summary, rejected: { ...summary.rejected } }, selection, reads: [...reads], asked };
+  const result: FirstLookPlanResult = { plan, outcome: "planned", summary: { ...summary, rejected: { ...summary.rejected } }, selection, reads: [...reads], asked, ...(choices.length > 1 ? { choices } : {}) };
   if (hold === "held" && !fixture && opts.stockInBackground) opts.stockInBackground(stock());
   return result;
 }

@@ -41,7 +41,7 @@ export type StepEventInput = (
   count?: number | null;
   /** For the article steps: which article. */
   articleId?: string | null;
-  /** For `run_started`: which run. */
+  /** For `run_started` and `topic_chosen`: which run. */
   runId?: string | null;
   /**
    * For the checkout steps: the account's Stripe Checkout Session, once it
