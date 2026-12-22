@@ -21,6 +21,9 @@ export const ONBOARDING_STEPS = [
   // The homepage gave the run's crawler no answer at all, so the run was not
   // started and the wizard said why (lib/audit/site-reach.ts).
   "site_unreachable",
+  // The check the owner came from a free tool for, answered about their own
+  // site while setup works (./tool-opening.ts). Props: which kind of check.
+  "tool_result_shown",
   "profile_shown",
   "competitor_step_done",
   "plan_clicked",

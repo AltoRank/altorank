@@ -63,6 +63,7 @@ export function OnboardingProgress({
   onStartedAt,
   onRun,
   understood,
+  opening,
   draftEmails,
   articleExists = false,
   foldsInto = null,
@@ -117,6 +118,8 @@ export function OnboardingProgress({
   onRun?: (runId: string) => void;
   /** What the site read found, shown beside the loading screen while the run is live. */
   understood?: React.ReactNode;
+  /** The check the owner came from a free tool for (./tool-result.tsx), while the run is live. */
+  opening?: React.ReactNode;
   draftEmails?: boolean | null;
   /** The site has an article, whether or not this run wrote it (`outcomeSince`). */
   articleExists?: boolean;
@@ -347,7 +350,7 @@ export function OnboardingProgress({
 
   if (variant === "first-look") {
     if (!finished) {
-      return <SetupLoading workspaceId={workspaceId} domain={domain} state={state} report={report} startedAt={startedAt} reconnecting={reconnecting} refused={refused} understood={understood} draftEmails={draftEmails} log={<RunLog steps={state.steps} preTrial={preTrial} />} />;
+      return <SetupLoading workspaceId={workspaceId} domain={domain} state={state} report={report} startedAt={startedAt} reconnecting={reconnecting} refused={refused} understood={understood} opening={opening} draftEmails={draftEmails} log={<RunLog steps={state.steps} preTrial={preTrial} />} />;
     }
     const scheduledCount = state.planned.length;
     const heldCount = lockHeld ? state.held?.count ?? 0 : 0;

@@ -83,6 +83,8 @@ import { providerRetryWindowOpen } from "@/lib/onboarding/provider-retry-window"
 import { GateTop, type GateWelcome } from "@/components/onboarding/first-look-gate";
 import { nextArticles } from "@/lib/onboarding/next-articles";
 import { WhatWeUnderstood } from "@/components/onboarding/what-we-understood";
+import { ToolResultCard, useToolResult } from "@/components/onboarding/tool-result";
+import type { ToolOpening } from "@/lib/onboarding/tool-opening";
 import { Fold } from "@/components/onboarding/fold";
 import { signOut } from "@/app/actions/auth";
 import { replaceSetupSite } from "@/app/actions/first-site";
@@ -129,6 +131,7 @@ export function OnboardingWizard({
   otherSites = [],
   offer,
   autoStart = false,
+  toolOpening: sentOpening = null,
 }: {
   /** The trial offer's facts, read on the server (lib/billing/trial-offer.ts). */
   offer: TrialOfferFacts;
@@ -142,6 +145,11 @@ export function OnboardingWizard({
    * (ONBOARDING_AUTOSTART).
    */
   autoStart?: boolean;
+  /**
+   * The free tool this account's signup came from, when setup can answer the
+   * same check about its own site (lib/onboarding/tool-opening.ts).
+   */
+  toolOpening?: ToolOpening | null;
   workspaceId: string;
   userId: string;
   userEmail?: string;
@@ -589,6 +597,15 @@ export function OnboardingWizard({
   // the way to the run.
   const autoWaiting = autoEligible && readFailure === null && !unreachable && (!autoTried || pending);
 
+  // Held here, above both waiting screens, so the answer read while the site
+  // is being read is still on screen when the run takes over. The first one
+  // sent is kept: saving the profile refreshes this page in the moment the
+  // site counts as set up and its run does not exist yet, and that render
+  // carries none.
+  const [toolOpening] = useState(sentOpening);
+  const toolResult = useToolResult(workspaceId, toolOpening);
+  const opening = toolOpening && toolResult ? <ToolResultCard workspaceId={workspaceId} domain={domain} opening={toolOpening} result={toolResult} /> : null;
+
   // Sent here by the dashboard gate, with no run recent enough to resume.
   // There is nothing to show the progress of and nothing to set up again -
   // only the card stands between this account and the product.
@@ -641,13 +658,14 @@ export function OnboardingWizard({
         otherSites={otherSites}
         offer={offer}
         profile={profile}
+        opening={opening}
       />
     );
   }
 
   if (unreachable && !editing) return <SiteUnreachable workspaceId={workspaceId} domain={domain} line={unreachable.line} checking={rechecking} onRetry={recheckReach} />;
 
-  if (reading || !profile || autoWaiting) return <ReadingSite domain={domain} autoStart={autoEligible} />;
+  if (reading || !profile || autoWaiting) return <ReadingSite domain={domain} autoStart={autoEligible} opening={opening} />;
 
   // Which sections open, decided once, when the screen first shows: a
   // section never opens or closes itself from what is being typed (the first
@@ -1071,7 +1089,7 @@ export function SiteUnreachable({
 }
 
 /** The wait, with the work named. */
-function ReadingSite({ domain, autoStart = false }: { domain: string; autoStart?: boolean }) {
+function ReadingSite({ domain, autoStart = false, opening = null }: { domain: string; autoStart?: boolean; opening?: React.ReactNode }) {
   return (
     <div className="grid min-h-screen place-items-center bg-bg px-6">
       <div className="w-full max-w-[560px] text-center">
@@ -1085,6 +1103,7 @@ function ReadingSite({ domain, autoStart = false }: { domain: string; autoStart?
             ? "What you sell, who buys it and who you compete with, from your homepage and your blog. About a minute. Your first article starts as soon as we know, with nothing to fill in, so keep this tab open until it does."
             : "We read your homepage, and your blog if the homepage is thin, to fill in what we can. The next screen is a check rather than a form. About a minute."}
         </p>
+        {opening && <div className="mt-6 text-left">{opening}</div>}
       </div>
     </div>
   );
@@ -1487,12 +1506,15 @@ function RunScreen({
   otherSites = [],
   offer,
   profile = null,
+  opening = null,
 }: {
   /** Reopen the wizard for the one more run the spend gate allows; absent when it would refuse. */
   onEdit?: () => void;
   offer: TrialOfferFacts;
   /** What the site read found, shown beside the run while it is live. */
   profile?: BusinessProfile | null;
+  /** The check the owner came from a free tool for, while the run is live. */
+  opening?: React.ReactNode;
   fullArticle?: boolean;
   initialHtml?: string | null;
   workspaceId: string;
@@ -1713,6 +1735,7 @@ function RunScreen({
             onStartedAt={setRunStartedAt}
             onRun={onRun}
             understood={understood}
+            opening={opening}
             draftEmails={draftEmails}
             articleExists={firstArticle?.state === "written"}
             foldsInto={trialStep ? railNode : null}
