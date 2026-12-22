@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { FirstLookReportView } from "./first-look-report";
 import { PollRefusedLine, SetupLoading } from "./setup-loading";
 import { Fold } from "./fold";
+import { TopicChoiceBox } from "./topic-choice";
 import { readingBlockers, type FirstLookReport } from "@/lib/onboarding/first-look-report";
 import { calendarStripDays, dayFromIso, MAX_CHIPS_PER_DAY } from "@/lib/onboarding/calendar-strip";
 import { nextPollDelay, pollRefusal, REFUSALS_TO_STOP, reconnecting as isReconnecting, type PollRefusal } from "@/lib/onboarding/poll-backoff";
@@ -325,6 +326,7 @@ export function OnboardingProgress({
   }, [refreshKey, workspaceId]);
 
   const drafting = state.steps.find((s) => s.phase === "drafting");
+  const choices = state.steps.find((s) => s.phase === "planning")?.choices;
   const shopifyWall = state.steps.some((s) => s.cause === "shopify_wall");
   // The closing sentence is derived, not chosen: `ready` is emitted whatever
   // happened, so "Done. Your first month is on the calendar" used to print
@@ -391,6 +393,8 @@ export function OnboardingProgress({
           </p>
         ) : null}
       </div>
+
+      {choices && !finished && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} />}
 
       <RunLog steps={state.steps} />
 

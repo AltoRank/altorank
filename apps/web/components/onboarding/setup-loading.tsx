@@ -31,6 +31,7 @@ import { ProgressBar, useNow } from "./progress-bar";
 import { useReducedMotion } from "./use-first-article-live";
 import { FirstLookReportView } from "./first-look-report";
 import { EmailWhenReady } from "./first-look-exits";
+import { TopicChoiceBox } from "./topic-choice";
 
 const PHASE_NAME: Record<OnboardingPhase, string> = {
   scanning: "Read your site",
@@ -103,6 +104,7 @@ export function phaseDetail(
         const planned = state.planned.length;
         return planned === 0 ? sentences(detail, 1) : planned === 1 ? "Your first article is on the calendar" : `${planned} articles on the calendar`;
       }
+      if (step.choices) return "Waiting for you to pick the first topic";
       const check = step.checking;
       if (check && check.terms.length && tick === null) {
         return check.judged ? `${n(check.judged)} searches checked, ${n(check.qualified)} cleared the bar` : "Checking the results pages for the searches that fit you best";
@@ -244,6 +246,7 @@ export function SetupLoading({
   const tick = reduced ? null : now ? Math.floor(now / 3500) : 0;
   const [openLog, setOpenLog] = useState(false);
   const search = state.steps.find((s) => s.phase === "planning")?.checking?.terms.find((term) => term.trim());
+  const choices = state.steps.find((s) => s.phase === "planning")?.choices ?? null;
   const firstTopic = state.planned[0]?.term ?? null;
   const planningSettled = state.steps.some((s) => s.phase === "planning" && s.status !== "pending" && s.status !== "active");
   const siteRead = state.steps.some((s) => s.phase === "scanning" && s.status !== "pending" && s.status !== "active");
@@ -253,7 +256,7 @@ export function SetupLoading({
       <div className={`mb-6 ${understood ? "max-w-[640px]" : "text-center"}`}>
         <p className="m-0 mb-2 text-[12px] text-ink-3">Setting up {domain || "your site"}</p>
         <h1 className="m-0 text-[22px] font-semibold leading-tight [text-wrap:balance]" aria-live="polite">
-          {leadingHeadline(leading, domain)}
+          {choices ? "Your topics are ready" : leadingHeadline(leading, domain)}
         </h1>
         <div className={`m-0 mt-2 text-[13px] leading-[1.6] text-ink-2 [text-wrap:balance] ${understood ? "" : "mx-auto max-w-[440px]"}`}>
           You can close this page. Setup will continue and your progress will be saved here.
@@ -272,6 +275,7 @@ export function SetupLoading({
       <div className={understood ? "flex flex-col-reverse gap-4 lg:flex-row lg:items-start lg:gap-6" : undefined}>
       {understood && <div className="lg:sticky lg:top-6 lg:w-[var(--gate-rail)] lg:shrink-0">{understood}</div>}
       <div className={understood ? "min-w-0 lg:order-first lg:flex-1" : undefined}>
+      {choices && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} />}
       <div className="rounded-[10px] border border-line bg-panel p-5">
         <div className="mb-4 flex flex-col gap-2">
           <ProgressBar fraction={fraction} label="Setup progress" />
@@ -318,7 +322,7 @@ export function SetupLoading({
 
       {/* Where the first article lands: the chosen topic once there is one,
           and until then what the first look has already found. */}
-      <section aria-label="Your first article" className="mt-4 rounded-[10px] border border-dashed border-line bg-bg p-5">
+      {!choices && <section aria-label="Your first article" className="mt-4 rounded-[10px] border border-dashed border-line bg-bg p-5">
         <div className="mb-2 text-[11px] uppercase tracking-wide text-ink-3">Your first article</div>
         {firstTopic && planningSettled ? (
           <>
@@ -352,7 +356,7 @@ export function SetupLoading({
             <p className="m-0 text-[12.5px] text-ink-2">We’ll show a potential search here as soon as we find one.</p>
           </>
         )}
-      </section>
+      </section>}
 
       <details className="group mt-4 rounded-[10px] border border-line bg-panel" open={openLog} onToggle={(e) => setOpenLog((e.target as HTMLDetailsElement).open)}>
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-[12.5px] text-ink-2 [&::-webkit-details-marker]:hidden">
