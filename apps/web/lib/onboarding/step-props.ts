@@ -13,6 +13,7 @@
 
 import type { SetupEnding } from "./setup-retry";
 import type { OnboardingStepName } from "./step-names";
+import { TOOL_CHECKS, type ToolCheck } from "./tool-opening";
 
 /** Every ending of setup (lib/onboarding/setup-retry.ts `setupEnding`). */
 export const SETUP_ENDINGS = ["article", "writing", "provider-down", "recovering", "retry", "first-failed", "nothing-planned", "no-article", "proposal", "owner-question"] as const satisfies readonly SetupEnding[];
@@ -91,6 +92,7 @@ export const PREVIEW_ACTIONS = ["draft", "research", "audit", "automate", "rewri
 /** The props each step may carry, and the list each value must be on. */
 const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string[]>>> = {
   preview_action_blocked: { action: PREVIEW_ACTIONS },
+  tool_result_shown: { check: TOOL_CHECKS },
   setup_ending_shown: { ending: SETUP_ENDINGS },
   offer_seen: { viewport: VIEWPORTS },
   gate_answer: { reason: GATE_REASONS, via: GATE_ANSWER_VIAS },
@@ -111,6 +113,7 @@ const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string
 
 export type StepProps = Partial<{
   action: (typeof PREVIEW_ACTIONS)[number];
+  check: ToolCheck;
   ending: SetupEnding;
   viewport: Viewport;
   from: OpenedFrom;

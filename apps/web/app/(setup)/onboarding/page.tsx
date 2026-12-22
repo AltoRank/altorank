@@ -26,6 +26,7 @@ import { fullArticleOn, readFirstArticleBody } from "@/lib/onboarding/first-arti
 import { trialOfferFacts } from "@/lib/billing/trial-offer";
 import { stripeTaxEnabled } from "@/lib/stripe";
 import { FIRST_SITE_PATH } from "@/lib/workspaces/first-site";
+import { loadToolOpening } from "@/lib/onboarding/tool-result";
 import { returningToGate } from "@/lib/onboarding/gate-visits";
 
 export const metadata: Metadata = { title: "Set up your site" };
@@ -141,6 +142,10 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         loadFirstLookReport(supabase, workspace.id).catch(() => null),
       ])
     : [[], null];
+  // The free tool this signup came from, for the two waiting screens only: a
+  // finished setup has its article to show.
+  const waiting = run.run?.status === "running" || !(workspace.onboarded_at || workspace.onboarding_skipped_at);
+  const toolOpening = waiting ? await loadToolOpening(createServiceClient(), workspace.account_id as string) : null;
   // The switch on, for the owner, and the article already written: its text
   // is read here, through the same checks the reader's route makes, so a
   // reload shows it at once instead of an empty "Being written..." for half
@@ -225,6 +230,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
       gateHeld={gateHeld}
       gateReport={gateReport}
       initialRun={run}
+      toolOpening={toolOpening}
       otherSites={otherSites}
       // When a trial started now would end, on the server's clock, and
       // whether checkout adds VAT: the two facts the price box states.

@@ -783,6 +783,30 @@ export async function analyseDomain(options: {
 
   await Promise.all([crawlDone, pagespeedDone, platformDone, rankedDone, authorityDone]);
   layers.push(...crawlLayers, ...psLayers, ...platformLayers, ...rankedLayers);
+  // A snapshot of this run, from numbers already fetched: no extra provider
+  // call, and it turns single columns that get overwritten into a history the
+  // workspace page can plot (2026-09-02). Written as soon as the last of the
+  // numbers is in, before the keyword work, because the setup screen opens
+  // with them for an owner who came from a free tool
+  // (lib/onboarding/tool-opening.ts).
+  if (supabase && workspaceId) {
+    try {
+      await supabase.from("workspace_metrics").upsert(
+        {
+          workspace_id: workspaceId,
+          measured_on: new Date().toISOString().slice(0, 10),
+          authority,
+          traffic,
+          referring_domains: referringDomains,
+          ranking_keywords: ranked.length || null,
+          readiness: readiness?.score ?? null,
+        },
+        { onConflict: "workspace_id,measured_on" },
+      );
+    } catch (err) {
+      console.error("[analysis] metric snapshot:", err instanceof Error ? err.message : err);
+    }
+  }
   // The site is read and its rankings are in: what a reader of its existing
   // pages needs. Said now, so the caller can start that while the keyword
   // work below runs (lib/onboarding/pipeline.ts).
@@ -1279,28 +1303,6 @@ export async function analyseDomain(options: {
     : pagesCrawled
       ? `${issues.length} on-page issues across ${pagesCrawled} pages.${rankNote}`
       : "Could not analyse this domain from the public web.";
-
-  // A snapshot of this run, from numbers already fetched: no extra provider
-  // call, and it turns single columns that get overwritten into a history the
-  // workspace page can plot (2026-09-02).
-  if (supabase && workspaceId) {
-    try {
-      await supabase.from("workspace_metrics").upsert(
-        {
-          workspace_id: workspaceId,
-          measured_on: new Date().toISOString().slice(0, 10),
-          authority,
-          traffic,
-          referring_domains: referringDomains,
-          ranking_keywords: ranked.length || null,
-          readiness: readiness?.score ?? null,
-        },
-        { onConflict: "workspace_id,measured_on" },
-      );
-    } catch (err) {
-      console.error("[analysis] metric snapshot:", err instanceof Error ? err.message : err);
-    }
-  }
 
   const analysis: DomainAnalysis = {
     domain,

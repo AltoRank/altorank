@@ -210,6 +210,7 @@ export function SetupLoading({
   reconnecting = false,
   refused = null,
   understood,
+  opening,
   draftEmails,
 }: {
   /**
@@ -217,6 +218,8 @@ export function SetupLoading({
    * is two columns from lg: the facts the run is building on, and the run.
    */
   understood?: React.ReactNode;
+  /** The check the owner came from a free tool for, above the run (./tool-result.tsx). */
+  opening?: React.ReactNode;
   draftEmails?: boolean | null;
   workspaceId: string;
   /** The screen has lost the server for a few polls and is trying again; the run is not over. */
@@ -276,6 +279,7 @@ export function SetupLoading({
       {understood && <div className="lg:sticky lg:top-6 lg:w-[var(--gate-rail)] lg:shrink-0">{understood}</div>}
       <div className={understood ? "min-w-0 lg:order-first lg:flex-1" : undefined}>
       {choices && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} />}
+      {opening}
       <div className="rounded-[10px] border border-line bg-panel p-5">
         <div className="mb-4 flex flex-col gap-2">
           <ProgressBar fraction={fraction} label="Setup progress" />
