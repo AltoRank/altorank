@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { DOMAIN_PATTERN, normalizeDomain } from "@/lib/domain/shape";
 import { hostKind, notOwnSiteMessage } from "@/lib/domain/own-site";
 import { EMAIL_INPUT_PATTERN, EMAIL_SHAPE_MESSAGE } from "@/lib/auth/email-shape";
+import { EmailField } from "./email-field";
 import { SubmitButton } from "./submit-button";
 
 const INPUT =
@@ -16,7 +17,16 @@ const LABEL = "text-[12.5px] font-medium text-ink-2 mb-1.5 block";
  * domain step submits and the server answers with the email step, so it
  * still signs up. A domain from the homepage's growth plan starts on the email.
  */
-export function SignupSteps({ prefilledDomain, startOnDomain = false }: { prefilledDomain: string | null; startOnDomain?: boolean }) {
+export function SignupSteps({
+  prefilledDomain,
+  startOnDomain = false,
+  keptHost = null,
+}: {
+  prefilledDomain: string | null;
+  startOnDomain?: boolean;
+  /** A mail host the server already asked about (lib/auth/email-typo.ts). */
+  keptHost?: string | null;
+}) {
   const [domain, setDomain] = useState(prefilledDomain ?? "");
   // A domain the server refused comes back on the domain step, with it filled in.
   const [step, setStep] = useState<"domain" | "email">(prefilledDomain && !startOnDomain ? "email" : "domain");
@@ -124,12 +134,10 @@ export function SignupSteps({ prefilledDomain, startOnDomain = false }: { prefil
             <label htmlFor="signup-email" className={LABEL}>
               Email for your draft
             </label>
-            <input
-              ref={emailRef}
+            <EmailField
+              inputRef={emailRef}
               id="signup-email"
-              name="email"
-              type="email"
-              required
+              keptHost={keptHost}
               pattern={EMAIL_INPUT_PATTERN}
               title={EMAIL_SHAPE_MESSAGE}
               autoComplete="email"

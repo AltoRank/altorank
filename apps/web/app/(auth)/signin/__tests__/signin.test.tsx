@@ -46,6 +46,7 @@ import SignInPage from "../page";
 import SignInCodePage from "../code/page";
 import { requestSignInCode, signInWithPassword, verifySignInCode } from "../actions";
 import { PENDING_SIGNIN_COOKIE } from "@/lib/auth/pending-signin";
+import { emailTypoMessage } from "@/lib/auth/email-typo";
 
 const page = async (searchParams: Record<string, string>) => renderToStaticMarkup((await SignInPage({ searchParams: Promise.resolve(searchParams) })) as ReactElement);
 
@@ -134,6 +135,22 @@ describe("the sign-in actions", () => {
     expect(await redirectOf(requestSignInCode(form({ email: "nope", next: "/dashboard" })))).toBe(`/signin?${new URLSearchParams({ ...notice("Enter your email address."), next: "/dashboard" })}`);
     mocks.sendSignInCode.mockRejectedValueOnce(new Error("provider down"));
     expect(await redirectOf(requestSignInCode(form({ email: "owner@example.com" })))).toBe(`/signin?${new URLSearchParams(notice("The code could not be sent. Try again in a minute."))}`);
+  });
+
+  // 2026-12-22: `yahho.com` made a second, empty account and the code went nowhere.
+  it("asks about a mistyped provider before a code is sent or an account made, and takes no for an answer", async () => {
+    const url = await redirectOf(requestSignInCode(form({ email: "owner@yahho.com", next: "/content/a1", src: "/pricing/" })));
+    expect(url).toBe(
+      `/signin?${new URLSearchParams({ ...notice(emailTypoMessage({ host: "yahho.com", meant: "yahoo.com" })), kept_host: "yahho.com", src: "/pricing/", next: "/content/a1" })}`,
+    );
+    expect(url).not.toContain("owner");
+    expect(mocks.sendSignInCode).not.toHaveBeenCalled();
+    // The page it lands on carries the host back, so the same address passes.
+    const html = await page(Object.fromEntries(new URL(url, "http://x").searchParams));
+    expect(html).toContain("Did you mean yahoo.com?");
+    expect(html).toContain('<input type="hidden" name="kept_host" value="yahho.com"/>');
+    await redirectOf(requestSignInCode(form({ email: "owner@yahho.com", kept_host: "yahho.com" })));
+    expect(mocks.sendSignInCode).toHaveBeenCalledWith("owner@yahho.com", "/dashboard");
   });
 
   it("signs in with the typed code, says how, and goes where the email was going", async () => {

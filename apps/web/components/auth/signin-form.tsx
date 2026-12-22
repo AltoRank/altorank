@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { EmailField } from "@/components/auth/email-field";
 import { SubmitButton } from "@/components/auth/submit-button";
 import { signinPath, type SignInMethod } from "@/lib/auth/signin-path";
 
@@ -24,6 +25,7 @@ export function SignInForm({
   initialMethod,
   error,
   source = [],
+  keptHost = null,
   requestCode,
   signIn,
 }: {
@@ -31,6 +33,8 @@ export function SignInForm({
   initialMethod: SignInMethod;
   error?: string;
   source?: ReadonlyArray<readonly [string, string]>;
+  /** A mail host the server already asked about (lib/auth/email-typo.ts). */
+  keptHost?: string | null;
   requestCode: (formData: FormData) => Promise<void>;
   signIn: (formData: FormData) => Promise<void>;
 }) {
@@ -56,7 +60,7 @@ export function SignInForm({
         <label htmlFor="signin-email" className={`${LABEL} mb-1.5 block`}>
           Email
         </label>
-        <input id="signin-email" name="email" type="email" required autoComplete="email" autoFocus className={INPUT} placeholder="you@yourbusiness.com" />
+        <EmailField id="signin-email" keptHost={keptHost} autoComplete="email" autoFocus className={INPUT} placeholder="you@yourbusiness.com" />
       </div>
       {password && (
         <div>
