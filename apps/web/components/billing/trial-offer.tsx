@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui";
 import { StartTrialButton } from "./start-trial-button";
 import { PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
-import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, readyTopicsLine, reassuranceLine, trialGuaranteeLine, yearlyPerMonth, type TrialOfferFacts } from "@/lib/billing/trial-offer";
+import { CANCEL_LINE, NEXT_ARTICLES_HEADING, NEXT_ARTICLES_SHOWN, nextArticlesLine, otherIntervalLine, priceAnswerLines, trialWeekLine, otherPlanLine, planDetails, priceLine, readyTopicsLine, reassuranceLine, soloLine, trialGuaranteeLine, yearlyPerMonth, type TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { observeSeenOnce } from "@/lib/onboarding/seen-once";
 import type { TrialSurface } from "@/lib/onboarding/step-props";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
@@ -24,11 +24,11 @@ export const MEMBER_CANNOT_BUY =
 
 /**
  * The trial offer outside the gate (the Articles page): both hosted plans
- * (#280: the pricing page sells a trial on the Agency card too), both
- * intervals and the button. The gate has its own, fuller box below
+ * (#280: the pricing page sells a trial on the Agency card too), Solo on a
+ * line of its own where it is sold, both intervals and the button. The gate has its own, fuller box below
  * (`TrialPriceBox`).
  */
-export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, compact = false, initialPlan = "starter", surface, taxAdded = false }: { canBuy?: boolean; returnTo?: string; secondary?: { href: string; label: string }; compact?: boolean; initialPlan?: SelfServePlan; surface?: TrialSurface; /** VAT is switched on for checkout (STRIPE_TAX_ENABLED). Checkout still decides per price (lib/billing/tax-guard.ts), so the box says "may". */ taxAdded?: boolean }) {
+export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, compact = false, initialPlan = "starter", surface, taxAdded = false, solo = false }: { canBuy?: boolean; returnTo?: string; secondary?: { href: string; label: string }; compact?: boolean; initialPlan?: SelfServePlan; surface?: TrialSurface; /** VAT is switched on for checkout (STRIPE_TAX_ENABLED). Checkout still decides per price (lib/billing/tax-guard.ts), so the box says "may". */ taxAdded?: boolean; /** Solo is on sale here (lib/stripe.ts soloOnSale). */ solo?: boolean }) {
   const [plan, setPlan] = useState<SelfServePlan>(initialPlan);
   const [interval, setInterval] = useState<BillingInterval>("month");
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +45,9 @@ export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, 
           {PLAN_LABELS[tier]}
         </button>)}
     </div>
+    {solo && <button type="button" data-testid="solo-line" onClick={() => { setPlan(plan === "solo" ? "starter" : "solo"); setError(null); }} className="mb-3 block text-left text-[13px] text-ink-2 underline decoration-line underline-offset-[3px] hover:text-ink">
+      {soloLine(plan, interval)}
+    </button>}
     <div className="mb-3 grid grid-cols-2 gap-2">
       {([{id:"month",label:"Monthly",price:`${monthly} per month`},{id:"year",label:"Yearly · 2 months free",price:`${yearlyPerMonth(plan)} per month, billed ${yearly} per year`}] as const).map((option) =>
         <button key={option.id} type="button" aria-pressed={interval === option.id} onClick={() => { setInterval(option.id); setError(null); }} className={`rounded-lg border p-3 text-left ${interval === option.id ? "border-accent bg-accent/10" : "border-line"}`}>
@@ -63,7 +66,7 @@ export function TrialOffer({ canBuy = true, returnTo = "/dashboard", secondary, 
     </ul>
     {/* The first charge is not a renewal: said as the charge it is. */}
     <p className="mb-3 text-sm">{TRIAL_DAYS} days free with a card, then {PLAN_LABELS[plan]} at {interval === "month" ? `${monthly} per month` : `${yearly} per year`}{taxAdded ? " (VAT may be added at checkout)" : ""}. {CANCEL_LINE}</p>
-    <p className="mb-3 text-sm" data-testid="trial-guarantee-line">{trialGuaranteeLine()}</p>
+    <p className="mb-3 text-sm" data-testid="trial-guarantee-line">{trialGuaranteeLine(undefined, plan)}</p>
     <StartTrialButton plan={plan} interval={interval} returnTo={returnTo} onError={setError} surface={surface} embed={surface === "preview" ? "inline" : "sheet"} />
     {secondary && <Link className="ml-4 text-accent underline" href={secondary.href}>{secondary.label}</Link>}
     {error && <p role="alert" className="mt-2 text-sm text-err-ink">{error} <Link className="underline" href="/checkout/cancelled">Manage open checkout</Link></p>}
@@ -94,7 +97,7 @@ export function TrialPriceBox({
   canBuy: boolean;
   interval: BillingInterval;
   onInterval: (next: BillingInterval) => void;
-  /** Managed unless the owner switches to Agency; shared with the sticky bar like the interval. */
+  /** Managed unless the owner switches to Solo or Agency; shared with the sticky bar like the interval. */
   plan?: SelfServePlan;
   onPlan?: (next: SelfServePlan) => void;
   facts: TrialOfferFacts;
@@ -176,6 +179,21 @@ export function TrialPriceBox({
         />
       </div>
       <p className="m-0 mt-2.5 text-[12.5px] leading-[1.55] text-ink-2">{reassuranceLine()}</p>
+      {/* The smaller plan, in sight: it answers "that is a lot for one site"
+          before the box is closed over it. Only where it is sold. */}
+      {onPlan && facts.solo && (
+        <button
+          type="button"
+          data-testid="solo-line"
+          onClick={() => {
+            onPlan(plan === "solo" ? "starter" : "solo");
+            setError(null);
+          }}
+          className="mt-2 block text-left text-[12.5px] text-ink-2 underline decoration-line underline-offset-[3px] hover:text-ink"
+        >
+          {soloLine(plan, interval)}
+        </button>
+      )}
       {/* The plan's terms, yearly and Agency: one quiet "Plan details", open
           once another interval or plan has been picked. */}
       <details className="mt-2" open={interval !== "month" || plan !== "starter" || undefined}>
@@ -202,7 +220,7 @@ export function TrialPriceBox({
         >
           {otherIntervalLine(interval, plan)}
         </button>
-        {onPlan && (
+        {onPlan && plan !== "solo" && (
           <button
             type="button"
             onClick={() => {

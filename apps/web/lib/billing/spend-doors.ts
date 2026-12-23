@@ -14,6 +14,16 @@
 //                         vetting call, a bulk-rank read)
 //   wizard-rival-resolve  one typed rival, resolved and sized
 //
+// And the things an account without a plan may do free, a few times
+// (lib/billing/free-limits.ts): a report, a link scan, an improvement check, a
+// site audit, an invite, a feedback email. They buy nothing from a provider,
+// and cost server time or our name on an email.
+//
+// And what a plan includes a number of each month (lib/billing/plan-uses.ts):
+//
+//   plan-research         one keyword research run
+//   plan-ai-edit          one AI edit: a rewritten field, article or image
+//
 // Each press is counted here, per account and, for the wizard, per site, in
 // one or more windows. The wizard's reads also keep what they bought for a
 // while (`readDoorCache`/`keepDoorResult`), so a reload of the wizard hands
@@ -32,7 +42,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { spendClient } from "@/lib/billing/default-spend";
 
-export type SpendDoor = "editor-rewrite" | "editor-micro" | "wizard-site-read" | "wizard-rivals" | "wizard-rival-resolve";
+export type FreeDoor =
+  | "free-report"
+  | "free-link-detection"
+  | "free-improvement-check"
+  | "free-audit"
+  | "free-audit-try"
+  | "free-invite"
+  | "free-feedback";
+
+/** Counted against a number the plan sets, so their limits are passed in (./plan-uses.ts). */
+export type PlanDoor = "plan-research" | "plan-ai-edit";
+
+export type SpendDoor = "editor-rewrite" | "editor-micro" | "wizard-site-read" | "wizard-rivals" | "wizard-rival-resolve" | PlanDoor | FreeDoor;
 
 export interface DoorLimit {
   /** Counted across the account, or across one site. */
@@ -44,6 +66,7 @@ export interface DoorLimit {
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
+const MONTH = 30 * DAY;
 
 /**
  * The limits, by door. Generous for a person using the product and small for
@@ -71,6 +94,17 @@ export const DOOR_LIMITS: Record<SpendDoor, DoorLimit[]> = {
     { scope: "workspace", limit: 30, windowSeconds: DAY },
     { scope: "account", limit: 60, windowSeconds: DAY },
   ],
+  "plan-research": [],
+  "plan-ai-edit": [],
+  "free-report": [{ scope: "account", limit: 2, windowSeconds: MONTH }],
+  "free-link-detection": [{ scope: "account", limit: 3, windowSeconds: DAY }],
+  "free-improvement-check": [{ scope: "account", limit: 3, windowSeconds: DAY }],
+  "free-audit": [{ scope: "account", limit: 1, windowSeconds: MONTH }],
+  // An audit that could not read the site is given back, so the tries are
+  // counted apart: a site that never answers is not crawled all day.
+  "free-audit-try": [{ scope: "account", limit: 3, windowSeconds: DAY }],
+  "free-invite": [{ scope: "account", limit: 5, windowSeconds: DAY }],
+  "free-feedback": [{ scope: "account", limit: 10, windowSeconds: DAY }],
 };
 
 /**
@@ -88,9 +122,15 @@ export const PRE_TRIAL_DOOR_LIMITS: Partial<Record<SpendDoor, DoorLimit[]>> = {
 /** How long a wizard read is handed back instead of bought again. */
 export const WIZARD_READ_KEEP_SECONDS = 7 * DAY;
 
+export interface DoorOptions {
+  preTrial?: boolean;
+  /** Limits the door's own list does not know: what the account's plan includes. */
+  limits?: DoorLimit[];
+}
+
 /** The limits a door is counted against, for an account before or after its trial. */
-export function doorLimits(door: SpendDoor, opts: { preTrial?: boolean } = {}): DoorLimit[] {
-  return [...DOOR_LIMITS[door], ...(opts.preTrial ? (PRE_TRIAL_DOOR_LIMITS[door] ?? []) : [])];
+export function doorLimits(door: SpendDoor, opts: DoorOptions = {}): DoorLimit[] {
+  return [...DOOR_LIMITS[door], ...(opts.limits ?? []), ...(opts.preTrial ? (PRE_TRIAL_DOOR_LIMITS[door] ?? []) : [])];
 }
 
 export type DoorTake =
@@ -104,6 +144,15 @@ const REFUSAL: Record<SpendDoor, string> = {
   "wizard-site-read": "This site has been read as many times as setup allows",
   "wizard-rivals": "Competitors have been looked up as many times as setup allows",
   "wizard-rival-resolve": "Competitors have been looked up as many times as setup allows",
+  "plan-research": "This month's keyword research runs are used",
+  "plan-ai-edit": "This month's AI edits are used",
+  "free-report": "You have used your free reports",
+  "free-link-detection": "You have used your free link scans",
+  "free-improvement-check": "You have used your free improvement checks",
+  "free-audit": "You have used your free site audit",
+  "free-audit-try": "We could not read your site, and that was today’s last try at a free audit",
+  "free-invite": "You have sent as many invites as a free account can",
+  "free-feedback": "That is as much feedback as we can take in a day",
 };
 
 /**
@@ -118,6 +167,9 @@ const SITE_READ_REFUSAL = {
 
 export function doorRefusal(door: SpendDoor, limit: DoorLimit): string {
   if (door === "wizard-site-read") return limit.windowSeconds === null ? SITE_READ_REFUSAL.lifetime : SITE_READ_REFUSAL.window;
+  if (limit.windowSeconds === MONTH) {
+    return `${REFUSAL[door]}: ${limit.limit} every 30 days. A trial lifts the limit, and everything already here stays readable.`;
+  }
   const when =
     limit.windowSeconds === null
       ? " before the trial. Start the trial to look again, or fill this in by hand."
@@ -132,7 +184,7 @@ export function doorRefusal(door: SpendDoor, limit: DoorLimit): string {
 type MemoryUse = { at: number; accountId: string; workspaceId: string | null };
 const memoryUses = new Map<SpendDoor, MemoryUse[]>();
 const memoryResults = new Map<string, { at: number; value: unknown }>();
-const MEMORY_KEEP_MS = 2 * DAY * 1000;
+const MEMORY_KEEP_MS = (MONTH + DAY) * 1000;
 
 function takeInMemory(door: SpendDoor, accountId: string, workspaceId: string | null, limits: DoorLimit[], now: number): DoorTake {
   const all = (memoryUses.get(door) ?? []).filter((u) => now - u.at < MEMORY_KEEP_MS);
@@ -178,7 +230,7 @@ function dbOf(deps: DoorDeps): SupabaseClient | null {
 export async function takeDoor(
   door: SpendDoor,
   who: { accountId: string; workspaceId?: string | null },
-  opts: { preTrial?: boolean } = {},
+  opts: DoorOptions = {},
   deps: DoorDeps = {},
 ): Promise<DoorTake> {
   const limits = doorLimits(door, opts);
@@ -205,6 +257,21 @@ export async function takeDoor(
     }
   }
   return takeInMemory(door, who.accountId, workspaceId, limits, now);
+}
+
+/** Give a counted press back, when what it was for did not happen. Never throws. */
+export async function returnDoor(door: SpendDoor, accountId: string, useId: string | null, deps: DoorDeps = {}): Promise<void> {
+  if (!useId) {
+    const uses = memoryUses.get(door) ?? [];
+    const last = uses.findLastIndex((u) => u.accountId === accountId);
+    if (last >= 0) uses.splice(last, 1);
+    return;
+  }
+  try {
+    await dbOf(deps)?.from("spend_door_uses").delete().eq("id", useId).eq("account_id", accountId);
+  } catch {
+    // It stays counted, and ages out with its window.
+  }
 }
 
 const memoryKey = (door: SpendDoor, workspaceId: string, key: string) => `${door}\u0000${workspaceId}\u0000${key}`;

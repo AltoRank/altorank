@@ -24,7 +24,7 @@ import { OPEN_SETUP, type PreTrialSetup } from "@/lib/onboarding/setup-retry";
 import { TrackStep } from "@/components/onboarding/track-step";
 import { fullArticleOn, readFirstArticleBody } from "@/lib/onboarding/first-article-body";
 import { trialOfferFacts } from "@/lib/billing/trial-offer";
-import { stripeTaxEnabled } from "@/lib/stripe";
+import { soloOnSale, stripeTaxEnabled } from "@/lib/stripe";
 import { FIRST_SITE_PATH } from "@/lib/workspaces/first-site";
 import { loadToolOpening } from "@/lib/onboarding/tool-result";
 import { returningToGate } from "@/lib/onboarding/gate-visits";
@@ -234,7 +234,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
       otherSites={otherSites}
       // When a trial started now would end, on the server's clock, and
       // whether checkout adds VAT: the two facts the price box states.
-      offer={trialOfferFacts(new Date(), stripeTaxEnabled, workspace.auto_generate_weekly_limit ?? FREE_TIER_PACE)}
+      offer={trialOfferFacts(new Date(), stripeTaxEnabled, workspace.auto_generate_weekly_limit ?? FREE_TIER_PACE, soloOnSale())}
       // The run starts as soon as the site read lands, with what was read
       // shown beside it (components/onboarding/what-we-understood.tsx). On
       // unless ONBOARDING_AUTOSTART=0 puts the check screen back first.

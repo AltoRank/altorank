@@ -25,6 +25,7 @@ vi.mock("@/lib/seo/brief-data", () => ({ fetchAdvancedSerp: fetchSerp }));
 
 const { qualifyOpportunities } = await import("../opportunity");
 const { SpendRefusedError } = await import("@/lib/billing/spend-gate");
+const { withSpendScope } = await import("@/lib/billing/spend-scope");
 const { TRIAL_SPEND_MESSAGE } = await import("@/lib/billing/trial-refusal");
 
 type Row = Record<string, unknown>;
@@ -117,7 +118,12 @@ describe("qualification and the spend gate", () => {
 
   it("buys for the same account during its setup, before the article is attempted", async () => {
     seed(0);
-    await qualifyOpportunities(fakeClient(), "ws", [{ id: "k", term: "clinic booking website costs" }], context);
+    const budget = { runId: "run", claim: vi.fn(async () => 1), settle: vi.fn(async () => {}), room: vi.fn(async () => 1) };
+    const qualify = () => qualifyOpportunities(fakeClient(), "ws", [{ id: "k", term: "clinic booking website costs" }], context);
+    // Only the setup run itself: the same call from anywhere else waits for the trial.
+    await expect(qualify()).rejects.toBeInstanceOf(SpendRefusedError);
+    expect(judge).not.toHaveBeenCalled();
+    await withSpendScope({ job: "onboarding", runId: "run", workspaceId: "ws", budget }, qualify);
     expect(judge).toHaveBeenCalledTimes(1);
   });
 

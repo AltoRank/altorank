@@ -8,6 +8,9 @@ import { geoExplainer } from "@/lib/explainers";
 import { PageHead, StatusPill, Card, StatStrip, Chip, DotSep } from "@/components/ui";
 import type { AiEngine } from "@/lib/geo/ai-visibility";
 import { getScopedWorkspaceId } from "@/lib/workspace-scope";
+import { requireAuth } from "@/lib/auth/require-auth";
+import { getRequestQuota } from "@/lib/queries/quota";
+import { geoQuestionCap } from "@/lib/billing/plan-volumes";
 
 export const metadata: Metadata = { title: "AI visibility" };
 
@@ -46,6 +49,10 @@ export default async function GeoPage() {
   const [prompts, latest] = measuredId
     ? await Promise.all([getGeoPrompts(measuredId), getLatestGeoRun(measuredId)])
     : [[], null];
+  // The site's own account decides how many questions are asked, as the weekly
+  // job does.
+  const { accountId, user } = await requireAuth();
+  const questionLimit = geoQuestionCap(await getRequestQuota(measured?.account_id ?? accountId, user.email ?? null));
   const run = latest?.run ?? null;
   const rows = latest?.rows ?? [];
   const summary = summariseRows(rows);
@@ -118,7 +125,7 @@ export default async function GeoPage() {
           },
           {
             label: "Prompts tracked",
-            value: prompts.length ? String(prompts.filter((p) => p.enabled).length) : "—",
+            value: prompts.length ? String(Math.min(questionLimit, prompts.filter((p) => p.enabled).length)) : "—",
             delta: prompts.length ? "buyer questions" : "none defined",
           },
           {
@@ -170,6 +177,7 @@ export default async function GeoPage() {
             domain={measuredDomain || measured.name}
             tracking={Boolean((measured as { geo_tracking?: boolean }).geo_tracking)}
             prompts={prompts.map((p) => ({ id: p.id, prompt: p.prompt }))}
+            limit={questionLimit}
           />
         )}
 

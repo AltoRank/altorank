@@ -7,6 +7,7 @@ import type { SearchIntent } from "./seo/intent";
 import type { ArticleResearch } from "./seo/research";
 import type { FactCheckReport } from "./ai/fact-check";
 import type { AttributionSource } from "./attribution";
+import type { PlanTier } from "./stripe";
 
 // === Account (stored as `accounts`) ===
 //
@@ -25,7 +26,7 @@ export type Account = {
   accent_color: string | null;
   remove_branding: boolean;
   api_key: string | null;
-  plan: "starter" | "growth" | "scale";
+  plan: PlanTier;
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
   /** Period end at which the subscription stops, when cancel-at-period-end is set. null = renewing. */

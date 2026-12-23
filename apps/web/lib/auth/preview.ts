@@ -7,10 +7,10 @@ import {
   hasPreviewCookie,
   type OperatorPreview,
 } from "@/lib/auth/preview-cookie";
-import type { PlanTier } from "@/lib/stripe";
+import { PLAN_RUNGS, type PlanTier } from "@/lib/stripe";
 
 /** The tiers the preview control offers. */
-const PREVIEW_PLANS: readonly PlanTier[] = ["starter", "growth", "scale"];
+const PREVIEW_PLANS: readonly PlanTier[] = PLAN_RUNGS;
 
 export { PREVIEW_COOKIE, hasPreviewCookie };
 export type { OperatorPreview };

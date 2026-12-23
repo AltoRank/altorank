@@ -298,3 +298,13 @@ vi.mock("@/lib/billing/checkout-attempt", () => ({ createPendingCheckout: async 
   const { getStripe } = await import("@/lib/stripe");
   return getStripe().checkout.sessions.create(params as never);
 } }));
+
+describe("Solo", () => {
+  it("cannot be bought while its prices are not set, and Stripe is not asked", async () => {
+    delete process.env.STRIPE_PRICE_SOLO;
+    delete process.env.STRIPE_PRICE_SOLO_YEARLY;
+    expect(await choose("solo" as never)).toMatchObject({ ok: false, error: expect.stringContaining("Nothing was charged") });
+    expect(checkoutCreate).not.toHaveBeenCalled();
+    expect(subUpdate).not.toHaveBeenCalled();
+  });
+});

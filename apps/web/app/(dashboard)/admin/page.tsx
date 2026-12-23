@@ -17,6 +17,8 @@ import {
 } from "@/lib/billing/forecast";
 import { readSpendSummary, sumBy } from "@/lib/admin/spend-summary";
 import { readAllPages, type PageResult } from "@/lib/supabase/read-all";
+import { standing } from "@/lib/admin/billing";
+import type { PlanTier } from "@/lib/stripe";
 
 export const metadata: Metadata = { title: "Operations" };
 
@@ -55,6 +57,7 @@ export default async function AdminPage() {
     auto_generate_weekly_limit: number | null;
     geo_tracking: boolean | null;
     geo_samples: number | null;
+    account_id: string;
   };
   // The builder narrowed to what these reads use: the select strings are
   // built here, and supabase-js cannot type a string it does not see.
@@ -70,18 +73,20 @@ export default async function AdminPage() {
       const q = supabase.from(table).select(`id, ${columns}`, { count }) as unknown as Query<T>;
       return (filter ? filter(q) : q).order("id").range(from, to);
     });
-  const [summary, { data: recentCalls }, workspaces, articles, trackedKw, prompts] = await Promise.all([
+  const [summary, { data: recentCalls }, workspaces, articles, trackedKw, prompts, accounts] = await Promise.all([
     readSpendSummary(supabase, cutoff),
     supabase
       .from("provider_spend")
       .select("provider, operation, cost_usd, workspace_id, created_at")
       .order("created_at", { ascending: false })
       .limit(40),
-    all<WorkspaceRow>("workspaces", "domain, status, detected_platform, first_analysed_at, auto_generate, auto_generate_weekly_limit, geo_tracking, geo_samples"),
+    all<WorkspaceRow>("workspaces", "domain, status, detected_platform, first_analysed_at, auto_generate, auto_generate_weekly_limit, geo_tracking, geo_samples, account_id"),
     all<{ workspace_id: string; status: string; keyword: string | null }>("articles", "workspace_id, status, keyword"),
     // What cron/serp will track: the same status filter it uses.
     all<{ workspace_id: string; term: string }>("keywords", "workspace_id, term", (q) => q.in("status", ["planned", "shipped"])),
     all<{ workspace_id: string }>("geo_prompts", "workspace_id", (q) => q.eq("enabled", true)),
+    // The plan caps the keywords and questions a site's jobs buy.
+    all<{ id: string; plan: PlanTier | null; plan_status: string | null }>("accounts", "plan, plan_status"),
   ]);
 
   // Null whenever the preview is off, and also for a non-operator, though
@@ -125,6 +130,7 @@ export default async function AdminPage() {
   const promptsByWs = new Map<string, number>();
   for (const p of prompts) promptsByWs.set(p.workspace_id, (promptsByWs.get(p.workspace_id) ?? 0) + 1);
 
+  const planOf = new Map(accounts.map((a) => [a.id, standing(a) === "none" ? null : a.plan]));
   const drivers: WorkspaceDrivers[] = workspaces.map((w) => ({
     id: w.id,
     domain: w.domain ?? "—",
@@ -135,6 +141,7 @@ export default async function AdminPage() {
     enabledPrompts: promptsByWs.get(w.id) ?? 0,
     geoSamples: w.geo_samples,
     needsFirstLook: !w.first_analysed_at,
+    plan: planOf.get(w.account_id) ?? null,
   }));
 
   const { rates, measured } = measuredRatesFromGroups(groups, summary.modelArticles);

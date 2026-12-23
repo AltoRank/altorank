@@ -12,6 +12,7 @@ import { fetchKnownPages } from "@/lib/linking/targets";
 import type { Workspace, Keyword, Article } from "@/lib/types";
 import { buildRankingRows } from "@/lib/seo/rankings";
 import { canSpend } from "@/lib/billing/spend-gate";
+import { takePlanUse } from "@/lib/billing/plan-uses";
 import { articleBodyForSession } from "@/lib/billing/body-lock";
 import { readWorkspaceLanguage } from "@/lib/i18n/workspace-language";
 import type { BillingOutcome } from "@/lib/billing/failure";
@@ -59,6 +60,9 @@ export async function runKeywordResearch(
     throw new Error("Workspace has no domain configured");
   }
 
+  const use = await takePlanUse("research", gate.quota, { accountId, workspaceId });
+  if (!use.ok) return { ok: false, error: use.error };
+
   // Call DataForSEO with workspace locale
   // withDifficulty matches what cron/analyze already requests. This path ran
   // without it, which is why a fresh onboarding produced 1,000 keywords with
@@ -68,6 +72,9 @@ export async function runKeywordResearch(
     languageCode: ws.language ?? "en",
     locationCode: ws.location_code ?? 2840,
     withDifficulty: true,
+  }).catch(async (err) => {
+    await use.giveBack();
+    throw err;
   });
 
   // Upsert into keywords table. Provenance is stamped on new rows only: a

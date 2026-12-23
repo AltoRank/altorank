@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { recordOnboardingStep } from "@/lib/onboarding/step-events";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
-import { getStripe, PLAN_PRICE_IDS, stripeTaxEnabled, TRIAL_DAYS } from "@/lib/stripe";
+import { getStripe, PLAN_PRICE_IDS, soloOnSale, stripeTaxEnabled, TRIAL_DAYS } from "@/lib/stripe";
 import { trialEligible } from "@/lib/billing/trial";
 import type { SelfServePlan, BillingInterval } from "@/lib/stripe";
 import { subscriptionSwitchable } from "@/lib/billing/plan-switch";
@@ -77,7 +77,7 @@ async function openCheckout(
   const supabase = await createClient();
 
   const priceId = PLAN_PRICE_IDS[plan][interval];
-  if (!priceId) {
+  if (!priceId || (plan === "solo" && !soloOnSale())) {
     return {
       ok: false,
       error: `This deployment has no Stripe price configured for the ${plan} plan (${interval}), so it cannot be bought here. Nothing was charged.`,

@@ -8,12 +8,13 @@ import {
   PLAN_LABELS,
   intervalForSubscription,
   planChargeLabel,
+  PLAN_RUNGS,
   type PlanTier,
 } from "@/lib/stripe";
 import { createServiceClient } from "@/lib/supabase/server";
 import { recordEvent } from "@/lib/observability/record";
 import { describe as describeError } from "@/lib/observability/event";
-import { paceOnDowngrade } from "@/lib/plan/pace-options";
+import { paceOnDowngrade, paceOnUpgrade } from "@/lib/plan/pace-options";
 import { resumePausedWorkspaces } from "@/lib/billing/resume";
 import { firstChargeFailed, graceEndsAt } from "@/lib/billing/dunning";
 import { invoicePendingCharges, paymentMethodId } from "@/lib/billing/invoice-pending";
@@ -143,7 +144,7 @@ function isoKey(value: string | null | undefined): string | null {
 
 /** Where a tier sits on the ladder, so a switch can be called up or down. */
 function rungOf(plan: string): number {
-  return ["starter", "growth", "scale"].indexOf(plan);
+  return (PLAN_RUNGS as readonly string[]).indexOf(plan);
 }
 
 /** Stripe's own amount and currency, or null. Never a number we worked out. */
@@ -456,6 +457,7 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
       const fromTier = (previousTier ?? before?.plan ?? null) as PlanTier | null;
       const tierMoved = Boolean(before && plan && fromTier && fromTier !== plan && status !== "canceled");
       const trialingNow = status === "trialing";
+      let raisedTo: number | null = null;
       const failedAt = new Date(event.created * 1000);
       const pastDue = event.type === "customer.subscription.updated" && status === "past_due";
       if (event.type === "customer.subscription.updated") {
@@ -496,21 +498,26 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
         // did: a site at 25 a week on Agency kept that pace on Managed until
         // the month's 100 were used and scheduled writing stopped dead, while
         // the downgrade email said it "will slow to" the new pace. Only a
-        // pace above the new ceiling moves, and only down.
-        if (tierMoved && before && plan && fromTier && rungOf(plan) < rungOf(fromTier)) {
+        // pace above the new ceiling moves, and only down. Going up from Solo
+        // is the other direction: a site at Solo's own pace takes the bigger
+        // plan's (paceOnUpgrade).
+        if (tierMoved && before && plan && fromTier) {
+          const down = rungOf(plan) < rungOf(fromTier);
           const { data: sites, error: sitesError } = await supabase
             .from("workspaces")
             .select("id, auto_generate_weekly_limit")
             .eq("account_id", before.id);
-          if (sitesError) throw new Error(`${event.type}: could not read the sites to slow to the new plan (${sitesError.message})`);
+          if (sitesError) throw new Error(`${event.type}: could not read the sites to move to the new plan (${sitesError.message})`);
           for (const site of sites ?? []) {
-            const next = paceOnDowngrade(site.auto_generate_weekly_limit as number | null, plan);
+            const current = site.auto_generate_weekly_limit as number | null;
+            const next = down ? paceOnDowngrade(current, plan) : paceOnUpgrade(current, fromTier, plan);
             if (next === null) continue;
+            if (!down) raisedTo = next;
             const { error: paceError } = await supabase
               .from("workspaces")
               .update({ auto_generate_weekly_limit: next })
               .eq("id", site.id);
-            if (paceError) throw new Error(`${event.type}: could not slow a site to the new plan's pace (${paceError.message})`);
+            if (paceError) throw new Error(`${event.type}: could not move a site to the new plan's pace (${paceError.message})`);
           }
         }
       }
@@ -537,6 +544,7 @@ async function handleEvent(supabase: ReturnType<typeof createServiceClient>, eve
               toLabel: PLAN_LABELS[plan] ?? plan,
               articleLimit: PLAN_ARTICLE_LIMITS[plan] ?? null,
               upgrade: rungOf(plan) > rungOf(from),
+              raisedTo,
               trialing: trialingNow,
             },
             `${from}->${plan}:${day}`,

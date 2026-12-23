@@ -140,3 +140,35 @@ describe("the guarantee, beside every card ask", () => {
     expect(box({ facts: { ...facts, weeklyPace: 0 } })).not.toContain("more free days");
   });
 });
+
+describe("Solo, as the second line", () => {
+  const facts = { endsAt: "2026-12-30T00:00:00.000Z", taxAdded: false, weeklyPace: 7 };
+  const box = (over: object, plan?: "solo" | "starter" | "growth") =>
+    text(renderToStaticMarkup(<TrialPriceBox canBuy interval="month" onInterval={() => undefined} onPlan={() => undefined} plan={plan} facts={{ ...facts, ...over }} />));
+
+  it("is named only where it is on sale", () => {
+    expect(box({})).not.toContain("Solo");
+    expect(box({ solo: true })).toContain("Only one site? Solo is €29/month");
+    expect(text(renderToStaticMarkup(<TrialOffer />))).not.toContain("Solo");
+    expect(text(renderToStaticMarkup(<TrialOffer solo />))).toContain("Only one site? Solo is €29/month");
+  });
+
+  it("leaves Managed as the plan the offer opens on", () => {
+    buttons.length = 0;
+    box({ solo: true });
+    expect(buttons[0]).toMatchObject({ plan: "starter" });
+  });
+
+  it("quotes its own price, articles and guarantee once chosen, with the way back to Managed", () => {
+    buttons.length = 0;
+    const html = box({ solo: true }, "solo");
+    expect(buttons[0]).toMatchObject({ plan: "solo" });
+    expect(html).toContain("€29/month");
+    expect(html).toContain("Up to 10 articles a month");
+    expect(html).toContain("Managed is €69/month");
+    expect(html).toMatch(/2 new articles/);
+    expect(html).not.toMatch(/5 new articles/);
+    expect(html).not.toContain("Agency");
+    expect(text(renderToStaticMarkup(<TrialOffer solo initialPlan="solo" />))).toMatch(/2 new articles/);
+  });
+});

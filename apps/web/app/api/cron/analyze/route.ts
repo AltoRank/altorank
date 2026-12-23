@@ -24,6 +24,7 @@ import { retryProviderDownRuns } from "@/lib/onboarding/provider-retry";
 import { startLeftSetups } from "@/lib/onboarding/left-setup";
 import { recommendKeywords, pickNextKeyword } from "@/lib/seo/recommendations";
 import { topUpKeywords, type TopUpOutcome } from "@/lib/keyword-research/top-up";
+import { idleFreeAccounts } from "@/lib/accounts/visits";
 import { PAID_DEFAULT_PACE } from "@/lib/content/pace";
 import { observedCron } from "@/lib/observability/cron";
 
@@ -72,6 +73,9 @@ const BATCH = 3;
  * gate's own reads on a night when many sites in the queue are refused.
  */
 const FIRST_LOOK_SCAN = 30;
+
+/** Sites read at a time when looking for profiles to refresh. */
+const REFRESH_PAGE = 50;
 
 async function run(request: Request) {
   if (!isAuthorizedCron(request)) {
@@ -255,17 +259,29 @@ async function run(request: Request) {
     // re-crawling the same sites. `.lt()` on the JSON key would drop rows with
     // no builtAt at all - the ones that need this most - so staleness is
     // decided in selectStale rather than in the filter.
-    const { data: candidates } = await supabase
-      .from("workspaces")
-      .select("id, domain, built:topical_profile->>builtAt")
-      .not("domain", "is", null)
-      .not("first_analysed_at", "is", null)
-      .neq("status", "paused")
-      .order("topical_profile->>builtAt", { ascending: true, nullsFirst: true })
-      .limit(slots);
-
-    for (const ws of selectStale((candidates ?? []) as ProfileCandidate[], slots)) {
-      refreshed.push(await refreshTopicalProfile(supabase, ws.id, ws.domain as string));
+    //
+    // A page at a time, because free accounts nobody has opened for a month
+    // are passed over (lib/accounts/visits.ts) and keep their old profile:
+    // they collect at the head, and asking for only as many rows as there are
+    // slots would hand every slot to them for good.
+    for (let from = 0; refreshed.length < slots; from += REFRESH_PAGE) {
+      const { data } = await supabase
+        .from("workspaces")
+        .select("id, domain, account_id, built:topical_profile->>builtAt")
+        .not("domain", "is", null)
+        .not("first_analysed_at", "is", null)
+        .neq("status", "paused")
+        .order("topical_profile->>builtAt", { ascending: true, nullsFirst: true })
+        .order("id", { ascending: true })
+        .range(from, from + REFRESH_PAGE - 1);
+      const page = (data ?? []) as Array<ProfileCandidate & { account_id: string }>;
+      const stale = selectStale(page, page.length) as typeof page;
+      const idle = await idleFreeAccounts(supabase, stale.map((ws) => ws.account_id));
+      // Chosen before any is refreshed: a refresh moves its row in this order.
+      for (const ws of stale.filter((w) => !idle.has(w.account_id)).slice(0, slots - refreshed.length)) {
+        refreshed.push(await refreshTopicalProfile(supabase, ws.id, ws.domain as string));
+      }
+      if (page.length < REFRESH_PAGE || stale.length < page.length) break;
     }
   }
 
@@ -384,13 +400,13 @@ async function refillEmptyPools(
   return out;
 }
 
-type TopUp = { workspaceId: string; queued: number; target: number; added: number; error?: string };
+type TopUp = { workspaceId: string; queued: number; target: number; added: number; skipped?: string; error?: string };
 
 async function topUpPlans(supabase: ReturnType<typeof createServiceClient>): Promise<TopUp[]> {
   const out: TopUp[] = [];
   const { data: workspaces } = await supabase
     .from("workspaces")
-    .select("id, auto_generate_weekly_limit, publishing_cadences(days_of_week, enabled)")
+    .select("id, account_id, auto_generate_weekly_limit, publishing_cadences(days_of_week, enabled)")
     .eq("auto_generate", true)
     .neq("status", "paused");
 
@@ -410,6 +426,14 @@ async function topUpPlans(supabase: ReturnType<typeof createServiceClient>): Pro
       continue;
     }
     try {
+      // The gate first, as the refill above asks it: filling a calendar judges
+      // topics and builds a missing profile, and an account that cannot spend
+      // would not have the articles written either.
+      const spend = await canSpend(supabase, ws.account_id as string, { userEmail: null, workspaceId, action: "keyword-research" });
+      if (!spend.allowed) {
+        out.push({ workspaceId, queued, target, added: 0, skipped: spend.message });
+        continue;
+      }
       // The site's publishing days, as the Articles-plan control passes them;
       // without this the top-up spread entries over days the cadence excludes.
       const cadence = (ws as { publishing_cadences?: { days_of_week: number[]; enabled: boolean } | { days_of_week: number[]; enabled: boolean }[] | null }).publishing_cadences;

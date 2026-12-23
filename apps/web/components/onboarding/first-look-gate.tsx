@@ -189,7 +189,7 @@ export function GateTop({
   useRefreshWhileRefused(live.refused && hasArticle && !saved, router);
 
   // Share the same plan and interval across the price box, FAQ and sticky bar.
-  const { plan, setPlan, interval, setInterval } = useTrialSelection(workspaceId);
+  const { plan, setPlan, interval, setInterval } = useTrialSelection(workspaceId, offer.solo);
 
   // The slim bar keeps the trial a click away whenever the offer is off
   // screen - the whole time the article is being written, since the offer

@@ -5,6 +5,7 @@ import { workspaceInAccount } from "@/lib/agent/data";
 import { discoverKeywords, discoverKeywordsFromSeeds } from "@/lib/seo/keywords";
 import { hasDataForSEOCredentials } from "@/lib/seo/client";
 import { canSpend } from "@/lib/billing/spend-gate";
+import { takePlanUse } from "@/lib/billing/plan-uses";
 
 export const maxDuration = 60;
 
@@ -67,19 +68,27 @@ export const POST = withAgent(async (request, ctx) => {
 
   const locale = { languageCode: workspace.language ?? "en", locationCode: workspace.location_code ?? 2840 };
   const seeds = body.data.seeds?.filter(Boolean) ?? [];
+  const domain = workspace.domain;
+  if (!seeds.length && !domain) {
+    return fail("invalid_request", "This workspace has no domain.", "Pass seeds, or ask the human to set the workspace's domain.");
+  }
+  // One of the plan's research runs for the month, the same count the
+  // dashboard's research draws from.
+  const use = await takePlanUse("research", gate.quota, { accountId: ctx.accountId, workspaceId: workspace.id });
+  if (!use.ok) {
+    return fail("quota_exceeded", use.error, "Do not retry. Tell the human what this says; the count refills on the date in it.");
+  }
+  const source: "seeds" | "site" = seeds.length ? "seeds" : "site";
   let candidates;
-  let source: "seeds" | "site";
-  if (seeds.length) {
-    source = "seeds";
-    candidates = await discoverKeywordsFromSeeds(seeds, { ...locale, limit: body.data.limit });
-  } else {
-    if (!workspace.domain) {
-      return fail("invalid_request", "This workspace has no domain.", "Pass seeds, or ask the human to set the workspace's domain.");
-    }
-    source = "site";
-    candidates = (await discoverKeywords(workspace.domain, { ...locale, withDifficulty: true }))
-      .sort((a, b) => b.volume - a.volume)
-      .slice(0, body.data.limit);
+  try {
+    candidates = seeds.length
+      ? await discoverKeywordsFromSeeds(seeds, { ...locale, limit: body.data.limit })
+      : (await discoverKeywords(domain as string, { ...locale, withDifficulty: true }))
+          .sort((a, b) => b.volume - a.volume)
+          .slice(0, body.data.limit);
+  } catch (err) {
+    await use.giveBack();
+    throw err;
   }
 
   const shaped = candidates.map((k) => ({

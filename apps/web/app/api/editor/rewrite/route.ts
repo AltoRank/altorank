@@ -6,6 +6,7 @@ import { sessionBodyLockedForWorkspace } from "@/lib/billing/body-lock";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { BODY_LOCKED_MESSAGE, previewRefusal } from "@/lib/billing/trial-refusal";
 import { takeDoor } from "@/lib/billing/spend-doors";
+import { takePlanUse } from "@/lib/billing/plan-uses";
 import { withSpendScope } from "@/lib/billing/spend-scope";
 import { readArticlesWhole } from "@/lib/articles/body-read";
 import { tiptapToHtml } from "@/lib/cms/html";
@@ -139,6 +140,12 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // And one of the plan's AI edits for the month.
+  const edit = await takePlanUse("ai-edit", gate.quota, { accountId, workspaceId });
+  if (!edit.ok) {
+    return Response.json({ error: edit.error, reason: "plan_limit" }, { status: 429 });
+  }
+
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
@@ -198,6 +205,9 @@ export async function POST(request: NextRequest) {
           outputTokens: final.usage?.output_tokens ?? 0,
         });
       } catch (err) {
+        // Nothing was proposed, so nothing is counted; a reader who left
+        // partway had the rewrite written for them, and it is.
+        if (!request.signal.aborted) await edit.giveBack();
         try {
           send({ type: "error", error: err instanceof Error ? err.message : "Rewrite failed" });
         } catch {

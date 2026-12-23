@@ -44,6 +44,10 @@ export function InviteMemberForm({ limited = false }: { limited?: boolean } = {}
             startTransition(async () => {
               try {
                 const result = await inviteMember(fd);
+                if ("refused" in result) {
+                  toast.error(result.refused, { duration: 10_000 });
+                  return;
+                }
                 // "Sent" only when it was. A refused email still leaves a
                 // working invite, so the toast names the way out - Copy link
                 // on the pending row - rather than reporting a success that

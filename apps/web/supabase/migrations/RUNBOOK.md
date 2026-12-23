@@ -15,7 +15,7 @@ pre-flight query below and each is `if not exists` / `if exists` throughout, so
 re-running one is safe — except 072, whose `create policy` statements are not
 guarded (see its note below).
 
-**Head is 085**, plus **091** (public tool usage), **093** (draft claims), **094** (found on site), **095** (site pages extract), **097** (article text server-only), **098** (fact check unchecked), **099** (trial gate server writes), **100** (pre-trial spend bounds), **101** (account creator), **102** (rows stay put, and the member-role guard), **104** (onboarding nothing planned; 103 is taken by an open branch), **105** (publish_log found on site), **106** (run budgets), **107** (first-look timings, the streamed first body and the owed-body record), **108** (the first body's counts-only progress), **109** (approval written by server), **110** (Shopify installations), **111** (member scope guards), **112** (article images served by path, not listed), **113** (who pushed a reviewed rewrite, written by the server), **114** (blog keys), **115** (Search Console sync outcome), **116** (how often a paid door may be pressed, the Operations totals, and the customer's own last sign-in across "View as") and **117** (refresh engine bookkeeping) and **118** (Shopify billing) and **121** (pre-trial gate visits; 119 and 120 are taken by open branches) and **122** (AI-visibility sweeps as sampled runs) and **123** (what a first look read, kept for replay), each with its section at the end. **101, 104, 105, 106, 107, 108, 110, 118, 121, 122 and 123 go in BEFORE their code is deployed; 097, 099, 100, 109, 111, 113, 114, 115, 116 and 117 go in AFTER**; **102 and 112 go in any time** - see §3. **086–090 are not in this runbook**: they shipped without entries; check each by hand before applying 091, which does not depend on any of them. The one-line-per-file list in §3 and the pre-flight query in §1
+**Head is 085**, plus **091** (public tool usage), **093** (draft claims), **094** (found on site), **095** (site pages extract), **097** (article text server-only), **098** (fact check unchecked), **099** (trial gate server writes), **100** (pre-trial spend bounds), **101** (account creator), **102** (rows stay put, and the member-role guard), **104** (onboarding nothing planned; 103 is taken by an open branch), **105** (publish_log found on site), **106** (run budgets), **107** (first-look timings, the streamed first body and the owed-body record), **108** (the first body's counts-only progress), **109** (approval written by server), **110** (Shopify installations), **111** (member scope guards), **112** (article images served by path, not listed), **113** (who pushed a reviewed rewrite, written by the server), **114** (blog keys), **115** (Search Console sync outcome), **116** (how often a paid door may be pressed, the Operations totals, and the customer's own last sign-in across "View as") and **117** (refresh engine bookkeeping) and **118** (Shopify billing) and **121** (pre-trial gate visits; 119 and 120 are taken by open branches) and **122** (AI-visibility sweeps as sampled runs) and **123** (what a first look read, kept for replay), each with its section at the end. **101, 104, 105, 106, 107, 108, 110, 118, 121, 122 and 123 go in BEFORE their code is deployed; 097, 099, 100, 109, 111, 113, 114, 115, 116 and 117 go in AFTER**; **102 and 112 go in any time**, and so do **128** and **129** (129 before Solo's two Stripe variables are set) - see §3. **086–090 are not in this runbook**: they shipped without entries; check each by hand before applying 091, which does not depend on any of them. The one-line-per-file list in §3 and the pre-flight query in §1
 both run to the head; `lib/__tests__/migration-runbook.test.ts` fails when a file is missing from either. **085 renames `agencies` → `accounts`** (and `agency_id`, `agency_members`, the RLS helpers); every pre-flight marker that named an old object now accepts either name, so the query reads correctly before and after it. **There is no 081**: it was left free for a track that never
 shipped it, and a gap is not a missing file — do not go looking for one. **083 is not
 listed here**: it shipped from another branch without a runbook entry; check it by
@@ -176,7 +176,9 @@ m(file, applied) as (values
   ('124_retention_offers',                  to_regclass('public.retention_offers') is not null),
   ('125_preview_setup_budget',             to_regprocedure('public.preview_budget_claim(uuid,text,numeric,numeric)') is not null and to_regprocedure('public.preview_budget_room(uuid,text)') is not null),
   ('126_preview_limits',                    to_regprocedure('public.preview_spend_claim(uuid,uuid,text,numeric,numeric)') is not null and to_regprocedure('public.claim_preview_publication(uuid,uuid,uuid,uuid,uuid,text,timestamptz,jsonb)') is not null),
-  ('127_verified_tool_runs',               to_regprocedure('public.reserve_verified_tool_run(uuid,uuid,text,text,numeric,numeric)') is not null)
+  ('127_verified_tool_runs',               to_regprocedure('public.reserve_verified_tool_run(uuid,uuid,text,text,numeric,numeric)') is not null),
+  ('128_free_dashboard_limits',            to_regprocedure('public.reserve_tool_run(uuid,uuid,text,text,numeric,numeric,integer,integer)') is not null and to_regclass('public.preview_monthly_limits') is not null and to_regclass('public.account_visits') is not null),
+  ('129_solo_plan',                         exists (select 1 from pg_constraint where conname = 'accounts_plan_check' and pg_get_constraintdef(oid) like '%solo%'))
 )
 select file, applied from m order by file;
 ```
@@ -338,6 +340,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 124_retention_offers.sql   # BEFOR
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 125_preview_setup_budget.sql   # before enabling FREE_PREVIEW_ENABLED
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 126_preview_limits.sql   # before enabling FREE_PREVIEW_ENABLED
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 127_verified_tool_runs.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 128_free_dashboard_limits.sql   # either side of its deploy; see its section
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f 129_solo_plan.sql   # BEFORE setting STRIPE_PRICE_SOLO and STRIPE_PRICE_SOLO_YEARLY
 ```
 
 Re-running a file that is already applied is safe from 048 on, with one
@@ -433,6 +437,8 @@ no code in the repo references either).
 | 125_preview_setup_budget.sql | `feat/free-preview` | 100, 106 | yes | yes, disable preview first |
 | 126_preview_limits.sql | `feat/free-preview` | 082, 109, 116, 125 | yes | disable preview, keep reservations |
 | 127_verified_tool_runs.sql | `feat/verified-tool-limits` | 085, 091 | yes | set PUBLIC_TOOLS_DAILY_CAP_CENTS=0 and retain counters |
+| 128_free_dashboard_limits.sql | `feat/solo-plan` | 085, 126, 127 | yes | yes, see its section |
+| 129_solo_plan.sql | `feat/solo-plan` | 085 | yes | yes, once no account is on Solo |
 
 Bold dependencies cross PRs: **053 and 055 cannot be applied before 049.**
 If #75 or #70 merges before #60, the merged tree still contains 049 (both
@@ -2428,3 +2434,72 @@ transfer. For a pending or uncertain result compare `preview_publications`,
 `publish_log` and the actual CMS before intervening. Do not retry blindly.
 Turning off the flag restores the old gate. Drain existing work and retain
 the ledgers so a later rollout cannot repeat a delivery.
+
+## 128 — limits for the dashboard that is open without a card
+
+Three things, all server-only: a monthly count of the free tools' runs for
+accounts without a plan (`tool_runs_monthly`, `reserve_tool_run`), a monthly
+ceiling over the free setups beside 126's daily one (`preview_monthly_limits`,
+and a new body for `preview_spend_claim`), and the day each account was last
+opened (`account_visits`).
+
+**Either side of its deploy.** Without it the free tools keep 127's daily
+limits, setups keep the daily ceiling, and no account counts as idle. Applying
+it starts every existing account's 30 days from that moment. The other limits
+that ship with it (invites, reports, link scans, checks, audits) use 116's
+`take_spend_door` and need nothing here.
+
+Check it on an isolated database; the test rolls back:
+
+```bash
+psql "$LOCAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/128_free_dashboard_limits.rls.sql
+```
+
+To change the setups' ceiling for the current month, or for every month after:
+
+```sql
+insert into public.preview_monthly_limits (month, ceiling)
+  values (date_trunc('month', now() at time zone 'utc')::date, 50)
+on conflict (month) do update set ceiling = excluded.ceiling, warned = false, stopped = false;
+alter table public.preview_monthly_limits alter column ceiling set default 50;
+```
+
+At 80% and at the ceiling one `billing.preview` event is written (Admin → Events).
+The free tools' monthly numbers are in `apps/web/lib/public-tools/spend.ts`.
+
+Rollback: run section 3 of `126_preview_limits.sql` again first (it puts back
+the `preview_spend_claim` that does not read the month), then:
+
+```sql
+drop function if exists public.reserve_tool_run(uuid,uuid,text,text,numeric,numeric,integer,integer);
+drop table if exists public.tool_runs_monthly, public.preview_monthly_limits, public.account_visits;
+```
+
+## 129 — the Solo plan
+
+`accounts.plan` accepts `solo` beside `starter` (sold as Managed), `growth`
+(Agency) and `scale`. Nothing else changes: the caps Solo has are in the app
+(`apps/web/lib/billing/plan-volumes.ts`), and the monthly ones are counted by
+116's `take_spend_door`.
+
+**Order:** this file, then the two Stripe prices and their variables
+(`STRIPE_PRICE_SOLO`, `STRIPE_PRICE_SOLO_YEARLY`), then the pricing page. The
+app may be deployed at any point: it offers Solo only while both variables are
+set. With the variables set and this file missing, someone who takes Solo has
+a subscription their account cannot record; Stripe retries the webhook, and
+applying the file fixes it.
+
+Check it on an isolated database; the test rolls back:
+
+```bash
+psql "$LOCAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/129_solo_plan.rls.sql
+```
+
+Rollback: unset the two variables first, so nobody new takes the plan. The
+constraint can only go back once no account is on it:
+
+```sql
+select id, plan_status from public.accounts where plan = 'solo';   -- must return nothing
+alter table public.accounts drop constraint accounts_plan_check;
+alter table public.accounts add constraint accounts_plan_check check (plan in ('starter', 'growth', 'scale'));
+```

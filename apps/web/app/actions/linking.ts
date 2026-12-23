@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { detectLinks, type DetectResult, type SourceKind } from "@/lib/linking/detect";
+import { takeFreeUse } from "@/lib/billing/free-limits";
+import type { BillingOutcome } from "@/lib/billing/failure";
 import { DEFAULT_SOURCE_NOTE, isDefaultSource } from "@/lib/linking/default-sources";
 
 // Every action names its workspace and RLS confines it to the caller's
@@ -85,12 +87,14 @@ export async function setLinkSourceEnabled(
 }
 
 /** The "Detect links" button. Reads every enabled source and fills the pool. */
-export async function runLinkDetection(workspaceId: string): Promise<DetectResult> {
-  await requireAuth();
+export async function runLinkDetection(workspaceId: string): Promise<BillingOutcome<{ result: DetectResult }>> {
+  const { accountId, user } = await requireAuth(undefined, { workspaceId });
   const supabase = await createClient();
+  const use = await takeFreeUse(supabase, "free-link-detection", { accountId, userEmail: user.email ?? null, workspaceId });
+  if (!use.ok) return use;
   const result = await detectLinks(supabase, workspaceId);
   revalidatePath("/linking");
-  return result;
+  return { ok: true, result };
 }
 
 export async function updateLinkTarget(

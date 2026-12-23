@@ -15,6 +15,13 @@ vi.mock("@/lib/onboarding/business-profile", async (importOriginal) => ({
   inferBusinessProfileDetailed: (...a: unknown[]) => infer(...a),
 }));
 
+const canSpendOnSite = vi.fn();
+vi.mock("@/lib/billing/spend-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/billing/spend-gate")>()),
+  canSpendOnSite: (...a: unknown[]) => canSpendOnSite(...a),
+}));
+
+import { SpendRefusedError } from "@/lib/billing/spend-gate";
 import { ensureBusinessProfile, profileFromAnswer, profileUsable } from "../business-context";
 
 const updates: Array<{ table: string; patch: unknown; id: string }> = [];
@@ -30,7 +37,7 @@ const PROPOSED = {
   audiences: ["Dental clinics"], offerings: ["clinic booking websites"], competitors: ["calendly.com"],
 };
 
-beforeEach(() => { infer.mockReset(); updates.length = 0; });
+beforeEach(() => { infer.mockReset(); updates.length = 0; canSpendOnSite.mockReset().mockResolvedValue({ allowed: true }); });
 
 describe("profileUsable", () => {
   it("needs a real description, not a stub", () => {
@@ -60,6 +67,17 @@ describe("ensureBusinessProfile", () => {
     // Nobody looked at it: saved as unconfirmed, so the writer is not told
     // a model's reading is the owner's word.
     expect(updates[0].patch).toMatchObject({ business_profile: { confirmedAt: null } });
+  });
+
+  it("reads nothing for an account that may not spend, and says so by throwing", async () => {
+    // Resuming a site re-plans it, and the profile was bought before the
+    // planner's own check. As "no profile" the plan would come back empty
+    // and the calendar be cleared for it.
+    canSpendOnSite.mockResolvedValue({ allowed: false, reason: "trial-required", message: "Start the trial.", quota: {} });
+    await expect(ensureBusinessProfile(db, "ws", "qasimcode.com", null)).rejects.toBeInstanceOf(SpendRefusedError);
+    expect(canSpendOnSite).toHaveBeenCalledWith(db, "ws", { action: "keyword-research" });
+    expect(infer).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
   });
 
   it("says why when the site cannot be read for one", async () => {

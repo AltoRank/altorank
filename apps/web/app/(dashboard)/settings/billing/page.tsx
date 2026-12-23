@@ -9,7 +9,9 @@ import {
   PLAN_YEARLY_PRICES,
   PLAN_TAGLINES,
   PLAN_FEATURES,
+  PLAN_RUNGS,
   billingEnabled,
+  soloOnSale,
   type PlanTier,
 } from "@/lib/stripe";
 import { getSimulation } from "@/lib/dev/simulation";
@@ -28,9 +30,7 @@ import { readSubscriptionInterval } from "@/lib/billing/subscription-interval";
 
 export const metadata: Metadata = { title: "Billing" };
 
-const TIERS = ["starter", "growth", "scale"] as const satisfies readonly PlanTier[];
-
-const PLAN_CARDS: PlanCard[] = TIERS.map((tier) => ({
+const PLAN_CARDS: PlanCard[] = PLAN_RUNGS.map((tier) => ({
   tier,
   label: PLAN_LABELS[tier],
   monthly: PLAN_PRICES[tier],
@@ -46,12 +46,12 @@ export default async function BillingPage(props: { searchParams?: Promise<{ retu
   // Editors and admins read this page; only the owner changes what it pays.
   const canManage = canManageBilling(role);
 
-  // Five independent reads. Each needs only the account and user requireAuth
+  // Independent reads. Each needs only the account and user requireAuth
   // just returned; none consumes another's result, and the plan and status
   // below are computed from them afterwards rather than between them. Awaited
-  // one after the other they were five round trips on the page people open
+  // one after the other they were as many round trips on the page people open
   // when they are about to pay.
-  const [{ data: account, error: accountError }, { data: invoices }, simulation, preview, quota, { data: pausedRows }] =
+  const [{ data: account, error: accountError }, { data: invoices }, simulation, preview, quota, { data: pausedRows }, { count: siteCount }] =
     await Promise.all([
       supabase
         .from("accounts")
@@ -83,6 +83,8 @@ export default async function BillingPage(props: { searchParams?: Promise<{ retu
         .not("paused_until", "is", null)
         .order("paused_until", { ascending: false })
         .limit(1),
+      // How many sites there are, for the plan that covers one.
+      supabase.from("workspaces").select("id", { count: "exact", head: true }).eq("account_id", accountId),
     ]);
   // The `?? "starter"` and `?? "inactive"` below are a sensible default for an
   // account with no row yet and a lie for an account whose row would not load:
@@ -145,6 +147,9 @@ export default async function BillingPage(props: { searchParams?: Promise<{ retu
       currency: "EUR",
       minimumFractionDigits: 2,
     }).format(Number(n ?? 0));
+
+  // Solo is a card where it is sold, and for whoever is on it.
+  const cards = PLAN_CARDS.filter((card) => card.tier !== "solo" || soloOnSale() || (isActive && plan === "solo"));
 
   const usage = usageLine(quota);
 
@@ -240,7 +245,8 @@ export default async function BillingPage(props: { searchParams?: Promise<{ retu
           <Card title={isActive ? "Your plan" : "Choose a plan"} flush>
             <div className="p-[18px]">
               <PlanCards
-                plans={PLAN_CARDS}
+                plans={cards}
+                siteCount={siteCount ?? 0}
                 /* Null unless something is actually being paid for: `plan`
                    defaults to "starter" on an empty row, and this page has
                    already once presented that default as a purchase. */

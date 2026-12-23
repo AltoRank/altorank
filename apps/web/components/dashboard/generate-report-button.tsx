@@ -55,7 +55,11 @@ export function GenerateReportButton() {
           const start = fd.get("start") as string;
           const end = fd.get("end") as string;
           try {
-            await generateReportAction(target.id, start, end);
+            const res = await generateReportAction(target.id, start, end);
+            if (!res.ok) {
+              toast.error(res.error, { duration: 10_000 });
+              return;
+            }
             posthog.capture("report_generated", { workspace_id: target.id });
             setShowPicker(false);
           } catch (err) {

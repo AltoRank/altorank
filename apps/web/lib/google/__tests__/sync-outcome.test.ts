@@ -27,7 +27,7 @@ vi.mock("@/lib/google/gsc", () => ({
 }));
 vi.mock("@/lib/google/ga4", () => ({ fetchGA4Metrics: vi.fn(async () => []) }));
 
-import { syncWorkspaceAnalytics, type SyncableIntegration } from "../sync";
+import { catchUpAnalytics, syncWorkspaceAnalytics, type SyncableIntegration } from "../sync";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 
@@ -219,5 +219,38 @@ describe("nextSyncedRange", () => {
     expect(nextSyncedRange(empty, "2026-10-10", { earliest: "2026-07-01", latestBefore: "2026-10-08" })).toEqual({ from: "2026-07-01", through: "2026-10-10" });
     expect(nextSyncedRange(empty, "2026-10-10", { earliest: "2026-07-01", latestBefore: "2026-09-01" })).toEqual({ from: "2026-10-10", through: "2026-10-10" });
     expect(nextSyncedRange(empty, "2026-10-10")).toEqual({ from: "2026-10-10", through: "2026-10-10" });
+  });
+});
+
+describe("catching up after an idle spell", () => {
+  const NOW = new Date();
+  const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString().slice(0, 10);
+  const seeded = (from: number, through: number, over: Record<string, unknown> = {}) =>
+    fakeSupabase({
+      workspace_integrations: [{ ...integration(), workspace_id: WS, integration_id: "gsc", last_sync_error: null, last_synced_at: null, synced_from: daysAgo(from), synced_through: daysAgo(through), ...over }],
+      workspaces: [{ id: WS, domain: "acme.co" }],
+      articles: [],
+      analytics_metrics: [],
+    });
+  const row = (s: ReturnType<typeof seeded>) => s.tables.workspace_integrations[0];
+
+  beforeEach(() => { gsc.totals.mockResolvedValue({ clicks: 1, impressions: 10, ctr: 0.1, position: 9 }); });
+
+  it("fills the gap oldest first, so the history before it stays in the range", async () => {
+    const supabase = seeded(100, 40);
+    expect(await catchUpAnalytics(supabase as unknown as SupabaseClient, WS, NOW)).toBe(39);
+    expect(row(supabase)).toMatchObject({ synced_from: daysAgo(100), synced_through: daysAgo(1) });
+  });
+
+  it("goes back 60 days at most, and the range then starts there", async () => {
+    const supabase = seeded(200, 120);
+    expect(await catchUpAnalytics(supabase as unknown as SupabaseClient, WS, NOW)).toBe(60);
+    expect(row(supabase)).toMatchObject({ synced_from: daysAgo(60), synced_through: daysAgo(1) });
+  });
+
+  it("asks nothing when up to date, and once when Google refused the token", async () => {
+    expect(await catchUpAnalytics(seeded(30, 1) as unknown as SupabaseClient, WS, NOW)).toBe(0);
+    expect(await catchUpAnalytics(seeded(100, 40, { needs_reconnect: true }) as unknown as SupabaseClient, WS, NOW)).toBe(0);
+    expect(gsc.totals).not.toHaveBeenCalled();
   });
 });

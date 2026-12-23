@@ -92,3 +92,35 @@ describe("intervalForSubscription / planChargeLabel", () => {
     expect(planChargeLabel("starter", "month")).toBe("€69");
   });
 });
+
+describe("Solo", () => {
+  it("is on sale only when both of its prices are set", async () => {
+    const { soloOnSale } = await import("@/lib/stripe");
+    expect(soloOnSale()).toBe(false);
+    process.env.STRIPE_PRICE_SOLO = "price_solo_m";
+    expect(soloOnSale()).toBe(false);
+    process.env.STRIPE_PRICE_SOLO_YEARLY = " ";
+    expect(soloOnSale()).toBe(false);
+    process.env.STRIPE_PRICE_SOLO_YEARLY = "price_solo_y";
+    expect(soloOnSale()).toBe(true);
+  });
+
+  it("resolves from its price ids, and reads a yearly one as yearly", () => {
+    process.env.STRIPE_PRICE_SOLO = "price_solo_m";
+    process.env.STRIPE_PRICE_SOLO_YEARLY = "price_solo_y";
+    expect(planForPriceId("price_solo_m")).toBe("solo");
+    expect(planForPriceId("price_solo_y")).toBe("solo");
+    expect(isSelfServePlan("solo")).toBe(true);
+    expect(intervalForSubscription({ items: { data: [{ price: { id: "price_solo_y" } }] } } as never)).toBe("year");
+  });
+
+  it("costs and includes what the pricing page says", () => {
+    expect([PLAN_PRICES.solo, planChargeLabel("solo", "year"), PLAN_ARTICLE_LIMITS.solo]).toEqual(["€29", "€290 for the year", 10]);
+  });
+
+  it("no plan sells team roles as its own: every plan has them", async () => {
+    const { PLAN_FEATURES } = await import("@/lib/stripe");
+    expect(Object.values(PLAN_FEATURES).flat().join(" ")).not.toMatch(/role-based/i);
+    expect(PLAN_FEATURES.starter.join(" ")).toContain("Claude and ChatGPT");
+  });
+});

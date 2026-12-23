@@ -12,6 +12,9 @@
  * the dated defaults below otherwise. The card says which.
  */
 
+import type { PlanTier } from "@/lib/stripe";
+import { geoQuestionCap, TRACK_CAP, trackedKeywordCap } from "./plan-volumes";
+
 /** Days and weeks in an average month; the crons run daily and weekly. */
 const DAYS = 30.4;
 const WEEKS = 4.35;
@@ -45,8 +48,8 @@ export const DEFAULT_RATES: RateCard = {
 export const GEO_ENGINES = 3;
 /** workspaces.geo_samples when a row predates it. */
 export const GEO_DEFAULT_SAMPLES = 5;
-/** cron/serp tracks at most this many keywords per workspace. */
-export const TRACK_CAP = 200;
+/** cron/serp tracks at most this many keywords per workspace, or fewer on a smaller plan. */
+export { TRACK_CAP };
 /** cron/geo starts at most this many sweeps a day. */
 export const GEO_WORKSPACES_PER_RUN = 3;
 
@@ -63,6 +66,8 @@ export type WorkspaceDrivers = {
   /** workspaces.geo_samples: answers per prompt per surface in each weekly sweep. */
   geoSamples?: number | null;
   needsFirstLook: boolean;
+  /** The plan the account pays for: it caps the keywords and questions the crons buy. Null without one. */
+  plan?: PlanTier | null;
 };
 
 /**
@@ -84,7 +89,9 @@ export type WorkspaceForecast = {
 };
 
 export function forecastWorkspace(w: WorkspaceDrivers, rates: RateCard = DEFAULT_RATES): WorkspaceForecast {
-  const tracked = Math.min(w.trackedKeywords, TRACK_CAP);
+  const holder = { reason: w.plan ? "plan" : "no-plan", plan: w.plan ?? null };
+  const tracked = Math.min(w.trackedKeywords, trackedKeywordCap(holder));
+  const asked = Math.min(w.enabledPrompts, geoQuestionCap(holder));
   const serp = tracked * rates.serpQueued * DAYS;
   const backlinks = rates.backlinksSync * WEEKS;
 
@@ -96,7 +103,7 @@ export function forecastWorkspace(w: WorkspaceDrivers, rates: RateCard = DEFAULT
   // times, weekly, opt-in, and only when there is something to ask - the code
   // refuses an empty prompt set on purpose.
   const geo = w.geoTracking && w.enabledPrompts > 0
-    ? w.enabledPrompts * GEO_ENGINES * (w.geoSamples ?? GEO_DEFAULT_SAMPLES) * rates.geoProbe * WEEKS
+    ? asked * GEO_ENGINES * (w.geoSamples ?? GEO_DEFAULT_SAMPLES) * rates.geoProbe * WEEKS
     : 0;
 
   const oneOff = w.needsFirstLook ? rates.firstLook : 0;

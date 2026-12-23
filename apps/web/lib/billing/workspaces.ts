@@ -7,7 +7,7 @@
 // does: a crawl, PageSpeed, keyword discovery, voice training and, since
 // 2026-09-02, free drafts - FREE_DRAFTS of them a month since 2026-09-06.
 // With no ceiling an unpaid account could add fifty domains and get fifty of
-// each. So: one site to try it on, three on
+// each. So: one site to try it on, one on Solo, three on
 // Managed, no limit on Agency, and never a limit for self-host or operators.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -18,6 +18,7 @@ import { accountCountingClient } from "./account-client";
 /** null = unlimited. */
 export const PLAN_WORKSPACE_LIMITS: Record<PlanTier | "none", number | null> = {
   none: 1,
+  solo: 1,
   starter: 3,
   growth: null,
   scale: null,
@@ -74,7 +75,8 @@ export function workspaceLimitMessage(a: WorkspaceAllowance): string {
   // them, so `used` can be past `limit`. Saying "all 3 are in use" beside a
   // list of five is the one thing this sentence must not do.
   if (a.limit !== null && a.used > a.limit) {
-    return `This plan includes ${a.limit} workspaces and ${a.used} are in use. None has been removed; upgrade on the Billing page to add more. ${FREE_A_SLOT}`;
+    return `This plan includes ${a.limit === 1 ? "one workspace" : `${a.limit} workspaces`} and ${a.used} are in use. None has been removed; upgrade on the Billing page to add more. ${FREE_A_SLOT}`;
   }
+  if (a.limit === 1) return `This plan includes one workspace and it is in use. Upgrade on the Billing page to add more. ${FREE_A_SLOT}`;
   return `This plan includes ${a.limit} workspaces and all ${a.limit} are in use. Upgrade on the Billing page to add more. ${FREE_A_SLOT}`;
 }

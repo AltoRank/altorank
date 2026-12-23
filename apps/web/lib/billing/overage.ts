@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { billingEnabled, getStripe } from "@/lib/stripe";
+import { billingEnabled, getStripe, isSelfServePlan } from "@/lib/stripe";
 import { OVERAGE_CENTS, type Quota } from "@/lib/billing/quota";
 
 /**
@@ -14,7 +14,7 @@ import { OVERAGE_CENTS, type Quota } from "@/lib/billing/quota";
  *
  * Best-effort: if Stripe is unreachable the article still generates and the
  * failure is logged. Refusing paid-for work over a billing hiccup is worse
- * than occasionally under-billing sixty cents.
+ * than occasionally under-billing one article.
  */
 export async function recordOverageArticle(
   supabase: SupabaseClient,
@@ -22,7 +22,7 @@ export async function recordOverageArticle(
   quota: Quota,
   articleId: string | null = null,
 ): Promise<void> {
-  if (quota.plan !== "starter" && quota.plan !== "growth") return;
+  if (!isSelfServePlan(quota.plan)) return;
   const cents = OVERAGE_CENTS[quota.plan];
 
   try {

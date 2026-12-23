@@ -117,7 +117,12 @@ export function LinkingConfig({
   const detect = async () => {
     setDetecting(true);
     try {
-      const result = await runLinkDetection(workspaceId);
+      const res = await runLinkDetection(workspaceId);
+      if (!res.ok) {
+        toast.error(res.error, { duration: 10_000 });
+        return;
+      }
+      const { result } = res;
       setLastRun(result);
       const failed = result.sources.filter((s) => s.error);
       if (result.found === 0 && failed.length) {

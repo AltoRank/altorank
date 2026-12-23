@@ -20,6 +20,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BusinessProfile, InferenceReason } from "@/lib/onboarding/business-profile";
 import { inferVerifiedBusinessProfile } from "@/lib/onboarding/observed-facts";
 import type { SiteText } from "@/lib/onboarding/site-text";
+import { canSpendOnSite, SpendRefusedError } from "@/lib/billing/spend-gate";
 
 /** The profile as every reader holds it: every field optional, because rows predate most of them. */
 export interface BusinessFields {
@@ -88,10 +89,15 @@ const MISSING: Record<Exclude<InferenceReason, "ok">, string> = {
  * The workspace's profile, inferring and saving it when it is unusable.
  *
  * Spend: one structured model call, once per workspace that lacks a profile.
- * Callers on the scheduled path have already passed the entitlement gate
- * for the workspace; the wizard path never reaches here because it holds
- * the profile the person confirmed - except a store installed from the
- * Shopify App Store, which skips the wizard (lib/onboarding/pipeline.ts).
+ * The spend gate is asked here, before the site is read: resuming a site and
+ * the nightly top-up both reach the planner without having asked it, and the
+ * profile is bought before the first topic is judged, which is where the
+ * planner's own check sits (lib/keyword-research/opportunity.ts). A refusal
+ * throws, as that check does: returned as "no profile" it would read as an
+ * empty plan, and a re-plan would clear the calendar for it. The wizard path
+ * never reaches here because it holds the profile the person confirmed -
+ * except a store installed from the Shopify App Store, which skips the wizard
+ * (lib/onboarding/pipeline.ts) and is allowed as setup.
  *
  * `read`: the text to infer from, when the caller already has it and the
  * site cannot be fetched (a locked Shopify storefront).
@@ -105,6 +111,8 @@ export async function ensureBusinessProfile(
 ): Promise<EnsuredProfile> {
   if (profileUsable(business)) return { business: business ?? null, inferred: false, missing: null };
   if (!domain) return { business: null, inferred: false, missing: "no business profile, and no domain to read one from" };
+  const gate = await canSpendOnSite(supabase, workspaceId, { action: "keyword-research" });
+  if (!gate.allowed) throw new SpendRefusedError(gate);
 
   // Observed URLs checked before they are saved, as in the wizard.
   const result = await inferVerifiedBusinessProfile(domain, { read: opts.read });

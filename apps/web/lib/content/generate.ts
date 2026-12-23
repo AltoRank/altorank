@@ -33,6 +33,8 @@ import { accountCountingClient } from "@/lib/billing/account-client";
 import { BODY_LOCKED_MESSAGE } from "@/lib/billing/trial-refusal";
 import { claimPreTrialDraft, isFirstPreTrialDraft, releasePreTrialDraft, TrialHoldError, trialCancelledReason, trialHoldReason } from "@/lib/billing/trial-hold";
 import { recordOverageArticle } from "@/lib/billing/overage";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
+import { takePlanUse } from "@/lib/billing/plan-uses";
 import { recordFreeDraftWritten } from "@/lib/billing/free-drafts";
 import { accountPausedMessage } from "@/lib/billing/pause";
 import { spendClient } from "@/lib/billing/default-spend";
@@ -535,6 +537,10 @@ async function writeArticle(
     if (held) throw new TrialHoldError(held);
   }
 
+  // An account that came down to a one-site plan writes for the covered site.
+  const outside = await siteNotCovered(supabase, quota, { accountId: billedAccountId, workspaceId });
+  if (outside) throw new Error(outside);
+
   // Past the included volume a person's draft is billed the overage - once
   // the draft EXISTS, beside the free tier's counter below. This created the
   // Stripe invoice item here, before the row, the research or the model call,
@@ -556,6 +562,14 @@ async function writeArticle(
     }
     const regenerating = regeneratingText || (Boolean(articleId) && !refreshOf && (await articleHasText(supabase, articleId as string)));
     if (!regenerating) recordOverage = (id) => recordOverageArticle(supabase, billedAccountId, quota, id);
+  }
+
+  // Writing an article again adds no article, so the count above never sees
+  // it. It is an AI edit, counted with the others, and refused before
+  // anything is bought.
+  if (!autonomous && quota.reason === "plan" && articleId && !refreshOf && (await articleHasText(supabase, articleId))) {
+    const edit = await takePlanUse("ai-edit", quota, { accountId: billedAccountId, workspaceId });
+    if (!edit.ok) throw new Error(edit.error);
   }
 
   let topicBrief: Opportunity | null = null;

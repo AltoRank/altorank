@@ -19,7 +19,7 @@ export type ToolErrorCode =
 
 export const STATUS_BY_CODE: Record<ToolErrorCode, number> = {
   auth_required: 401, email_unverified: 403, forbidden: 403, unavailable: 503,
-  account_cap: 429, network_cap: 429, plan_cap: 429,
+  account_cap: 429, network_cap: 429, plan_cap: 429, month_cap: 429, month_plan_cap: 429,
   invalid_input: 400,
   not_found: 404,
   rate_limited: 429,
@@ -44,14 +44,24 @@ const MESSAGES = {
   forbidden: "Open this tool on AltoRank to continue.",
   account_cap: "You’ve used your three free runs for today. Try again after midnight UTC.",
   plan_cap: "You’ve already requested a growth plan today. Try again after midnight UTC.",
+  month_cap: "You’ve used your 10 free runs for this month. They come back on the 1st, and a trial lifts the monthly limit.",
+  month_plan_cap: "You’ve already requested this month’s free growth plan. The next one opens on the 1st, and a trial lifts the monthly limit.",
   network_cap: "This network has reached its daily limit. Try again after midnight UTC.",
   daily_cap: "Today’s free tool budget has been used. Try again after midnight UTC.",
   unavailable: "We couldn’t check your allowance. Please try again in a minute.",
 } as const;
 
+/** When a limit frees up: midnight UTC, or the 1st for a monthly one. */
+function resetsAt(code: keyof typeof MESSAGES): number {
+  const now = new Date();
+  return code === "month_cap" || code === "month_plan_cap"
+    ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
+    : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+}
+
 export function denied(code: keyof typeof MESSAGES) {
   const status = STATUS_BY_CODE[code];
   const headers: Record<string, string> = { "Cache-Control": "private, no-store" };
-  if (status === 429) headers["Retry-After"] = String(Math.ceil((86400000 - Date.now() % 86400000) / 1000));
+  if (status === 429) headers["Retry-After"] = String(Math.ceil((resetsAt(code) - Date.now()) / 1000));
   return { status, body: { ok: false as const, code, error: MESSAGES[code] }, headers };
 }

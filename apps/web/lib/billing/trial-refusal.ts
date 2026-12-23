@@ -96,3 +96,12 @@ export function trialCancelledMessage(endsAt: string): string {
 export function previewRefusal(action: string): string {
   return `${action} requires a trial. See Billing for the ${TRIAL_DAYS}-day trial with a card, or keep exploring for free.`;
 }
+
+/**
+ * The same refusal with the preview off, for an account whose setup has not
+ * written its article yet: there is nothing to explore for free, and "setup
+ * has used the one article" is not true of it.
+ */
+export function beforeSetupRefusal(action: string): string {
+  return `${action} opens with the ${TRIAL_DAYS}-day trial. Finish setup first: it writes your first article, and the trial starts from there.`;
+}

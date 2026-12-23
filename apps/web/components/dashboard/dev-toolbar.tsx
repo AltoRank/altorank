@@ -68,6 +68,7 @@ export function DevToolbar({
           className="rounded-[6px] border border-line bg-panel px-1.5 py-1 text-[12px]"
         >
           <option value="">real (from DB)</option>
+          <option value="solo">Solo €29</option>
           <option value="starter">Managed €69</option>
           <option value="growth">Agency €199</option>
           <option value="scale">Custom</option>

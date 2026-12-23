@@ -4,6 +4,8 @@ import { fail, ok } from "@/lib/agent/envelope";
 import { workspaceInAccount } from "@/lib/agent/data";
 import { addPrompts, removePrompts } from "@/lib/geo/setup";
 import { GEO_PROMPT_LIMIT } from "@/lib/geo/prompts";
+import { getQuota } from "@/lib/billing/quota";
+import { geoQuestionCap } from "@/lib/billing/plan-volumes";
 
 /**
  * GET  /api/agent/v1/geo/prompts?workspace_id=   the questions and the switch
@@ -26,10 +28,13 @@ export const GET = withAgent(async (request, ctx) => {
     .order("created_at");
   if (error) throw new Error(error.message);
   const tracking = Boolean((workspace as { geo_tracking?: boolean }).geo_tracking);
+  const limit = geoQuestionCap(await getQuota(ctx.supabase, ctx.accountId, null));
+  const unasked = Math.max(0, (data ?? []).filter((p) => p.enabled).length - limit);
   return ok(
-    { workspace_id: workspace.id, tracking, limit: GEO_PROMPT_LIMIT, prompts: data ?? [] },
+    { workspace_id: workspace.id, tracking, limit, prompts: data ?? [] },
     `${data?.length ?? 0} question(s); tracking is ${tracking ? "on" : "off"}. ` +
-      (tracking && !data?.length ? "Tracking is on but nothing will be measured until questions are added." : ""),
+      (tracking && !data?.length ? "Tracking is on but nothing will be measured until questions are added. " : "") +
+      (unasked ? `The plan asks the oldest ${limit}; the other ${unasked} are kept and not asked.` : ""),
   );
 });
 
@@ -60,7 +65,7 @@ export const POST = withAgent(async (request, ctx) => {
   // Removals first, so a swap at the limit has room.
   const removed = remove.length ? await removePrompts(ctx.supabase, ctx.accountId, workspace_id, remove) : { ok: true as const, removed: [] };
   if (!removed.ok) return fail("not_found", removed.error, "Call GET /workspaces and use an id from that list.");
-  const added = add.length ? await addPrompts(ctx.supabase, ctx.accountId, workspace_id, add) : { ok: true as const, added: [] };
+  const added = add.length ? await addPrompts(ctx.supabase, ctx.accountId, workspace_id, add, null) : { ok: true as const, added: [] };
 
   const data = { workspace_id, added: added.added, removed: removed.removed };
   if (!added.ok) {

@@ -1,7 +1,7 @@
 import { requireAuth } from "@/lib/auth/require-auth";
 import { allowedToolOrigin } from "@/lib/growth-plan/http";
 
-export type Viewer = { userId: string; accountId: string };
+export type Viewer = { userId: string; accountId: string; email?: string };
 export type ToolAccess = (Viewer & {email: string}) | "auth_required" | "email_unverified" | "forbidden";
 
 // Credentialed browser calls only. CORS alone doesn't prevent a cross-site POST.

@@ -35,7 +35,7 @@ export function StartTrialButton({
 }: {
   /** Same-origin path to land on after the card is taken. */
   returnTo?: string;
-  /** Which plan to trial: Managed by default, Agency when chosen. */
+  /** Which plan to trial: Managed by default, Solo or Agency when chosen. */
   plan?: SelfServePlan;
   /** Which price to open checkout on. Yearly is two months free (lib/stripe). */
   interval?: BillingInterval;
