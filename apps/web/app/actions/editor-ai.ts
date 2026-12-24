@@ -7,6 +7,7 @@ import { type MicroAction, type MicroField } from "@/lib/ai/micro";
 import { rewriteField } from "@/lib/ai/micro-rewrite";
 import { canSpend } from "@/lib/billing/spend-gate";
 import { takeDoor } from "@/lib/billing/spend-doors";
+import { takePlanUse } from "@/lib/billing/plan-uses";
 import { withSpendScope } from "@/lib/billing/spend-scope";
 import { generateImage } from "@/lib/ai/image-generator";
 import { outputFromRow, resolveFeaturedImage, type OutputSettingsRow } from "@/lib/onboarding/output-settings";
@@ -94,6 +95,8 @@ export async function rewriteFieldAction(input: {
       const door = await takeDoor("editor-micro", { accountId: (workspace.account_id as string | null) ?? accountId, workspaceId: article.workspace_id as string });
       if (!door.allowed) return { ok: false, error: door.message };
     }
+    const edit = await takePlanUse("ai-edit", gate.quota, { accountId: (workspace.account_id as string | null) ?? accountId, workspaceId: article.workspace_id as string });
+    if (!edit.ok) return { ok: false, error: edit.error };
     // Metered inside rewriteField; the scope puts the article and its site on the row.
     const result = await withSpendScope({ workspaceId: article.workspace_id as string, articleId: article.id, job: "editor" }, () =>
       rewriteField({
@@ -103,7 +106,10 @@ export async function rewriteFieldAction(input: {
         prompt: parsed.prompt,
         context: { keyword: article.keyword, title: article.title, outline: parsed.outline },
       }),
-    );
+    ).catch(async (err) => {
+      await edit.giveBack();
+      throw err;
+    });
     return { ok: true, text: result.text };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Rewrite failed" };
@@ -161,6 +167,8 @@ export async function regenerateImageAction(input: {
     const isBody = Boolean(parsed.context?.trim());
     const featured = resolveFeaturedImage(settings);
 
+    const edit = await takePlanUse("ai-edit", gate.quota, { accountId: (workspace.account_id as string | null) ?? accountId, workspaceId: workspace.id as string });
+    if (!edit.ok) return { ok: false, error: edit.error };
     const image = await generateImage(
       article.title,
       article.keyword,
@@ -172,7 +180,10 @@ export async function regenerateImageAction(input: {
         titleCover: isBody ? false : featured.titleCover,
         brandColor: settings.brandColor,
       },
-    );
+    ).catch(async (err) => {
+      await edit.giveBack();
+      throw err;
+    });
     const path = proposalPath(workspace.id, article.id, image.extension);
     // The bucket has no policy for a person's client (public by path only,
     // migration 112); writes go through the service role, as the generator's do.

@@ -7,14 +7,17 @@ import { requireAuth } from "@/lib/auth/require-auth";
 import { appUrl } from "@/lib/app-url";
 import type { DomainAudit } from "@/lib/types";
 import { canSpend } from "@/lib/billing/spend-gate";
-import type { BillingOutcome } from "@/lib/billing/failure";
+import { freeAuditOpen } from "@/lib/billing/free-limits";
+
+/** `trial`: the month's free audit is used, and starting a trial is the way on. */
+export type AuditStart = { ok: true; auditId: string } | { ok: false; error: string; trial?: boolean };
 
 /**
  * Start a domain audit by calling the audit API route.
  */
 export async function startDomainAudit(
   workspaceId: string,
-): Promise<BillingOutcome<{ auditId: string }>> {
+): Promise<AuditStart> {
   const { accountId, user } = await requireAuth(undefined, { workspaceId });
   const supabase = await createClient();
 
@@ -27,7 +30,8 @@ export async function startDomainAudit(
     workspaceId,
     action: "site-audit",
   });
-  if (!gate.allowed) return { ok: false, error: gate.message };
+  // Without a plan there is one audit a month; /api/audit counts it.
+  if (!gate.allowed && !freeAuditOpen(gate)) return { ok: false, error: gate.message };
 
   // Create the audit record
   const { data: audit, error } = await supabase
@@ -60,13 +64,15 @@ export async function startDomainAudit(
     .map((c) => `${c.name}=${c.value}`)
     .join("; ");
 
+  let refused: { error?: string; reason?: string } | null = null;
   try {
     const res = await fetch(`${baseUrl}/api/audit`, {
       method: "POST",
       headers: { "Content-Type": "application/json", cookie: cookieHeader },
       body: JSON.stringify({ auditId: audit.id, workspaceId }),
     });
-    if (!res.ok) throw new Error(`worker returned ${res.status}`);
+    if (res.status === 402) refused = (await res.json().catch(() => ({}))) as { error?: string; reason?: string };
+    else if (!res.ok) throw new Error(`worker returned ${res.status}`);
   } catch (err) {
     console.error(`[audit ${audit.id}] could not start:`, err);
     await supabase
@@ -74,6 +80,13 @@ export async function startDomainAudit(
       .update({ status: "failed", completed_at: new Date().toISOString() })
       .eq("id", audit.id);
     throw new Error("Could not start the audit. Please try again.");
+  }
+
+  if (refused) {
+    // Nothing ran, so nothing "failed": the row goes, rather than sitting in
+    // the list as a broken audit.
+    await supabase.from("domain_audits").delete().eq("id", audit.id).eq("workspace_id", workspaceId);
+    return { ok: false, error: refused.error ?? "Could not start the audit. Please try again.", trial: refused.reason === "free-limit" };
   }
 
   revalidatePath("/audits");

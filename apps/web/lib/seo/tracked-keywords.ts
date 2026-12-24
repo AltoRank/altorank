@@ -11,7 +11,9 @@
 // roughly $2-3/day against a €69 plan, spent mostly on terms nobody is
 // targeting. Planned and shipped are the terms a person picked; the article
 // keywords are the ones the product wrote for. The cap is a backstop, newest
-// first, and is logged by the cron when it bites.
+// first, and is logged by the cron when it bites. A smaller plan has a lower
+// one (lib/billing/plan-volumes.ts), and then what is published goes first: a
+// month's plan alone can fill fifty places with terms that have no page yet.
 //
 // Not the account gate: cron/serp skips accounts that are not entitled to
 // scheduled work (entitledToScheduledWork) and paused workspaces before it
@@ -19,12 +21,15 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Keyword } from "@/lib/types";
+import { TRACK_CAP } from "@/lib/billing/plan-volumes";
 
-export const TRACK_CAP = 200;
+export { TRACK_CAP };
 
 export async function selectTrackedKeywords(
   supabase: SupabaseClient,
   workspaceId: string,
+  /** The plan's number for one site (trackedKeywordCap). */
+  cap: number = TRACK_CAP,
 ): Promise<{ keywords: Keyword[]; error?: string }> {
   const { data: articleKw } = await supabase.from("articles").select("keyword").eq("workspace_id", workspaceId);
   const rawTerms = (articleKw ?? [])
@@ -67,7 +72,13 @@ export async function selectTrackedKeywords(
       keywords = keywords.concat(((extra ?? []) as Keyword[]).filter((k) => !seen.has(k.id)));
     }
   }
-  return { keywords };
+  return { keywords: keywords.length > cap ? withinCap(keywords, cap) : keywords };
+}
+
+/** The first `cap`: published terms, then terms an article was written for, then planned ones; newest first in each. */
+function withinCap(keywords: Keyword[], cap: number): Keyword[] {
+  const rank = (k: Keyword) => (k.status === "shipped" ? 0 : k.status === "planned" ? 2 : 1);
+  return [...keywords].sort((a, b) => rank(a) - rank(b)).slice(0, cap);
 }
 
 /**
@@ -79,11 +90,12 @@ export async function wouldTrackNightly(
   supabase: SupabaseClient,
   workspace: { id: string; domain: string | null; status?: string | null },
   keywordId: string,
+  cap: number = TRACK_CAP,
 ): Promise<{ tracked: true } | { tracked: false; why: string }> {
   if (workspace.status === "paused") return { tracked: false, why: "the site is paused" };
   if (!workspace.domain) return { tracked: false, why: "the site has no domain" };
-  const { keywords, error } = await selectTrackedKeywords(supabase, workspace.id);
+  const { keywords, error } = await selectTrackedKeywords(supabase, workspace.id, cap);
   if (error) return { tracked: false, why: `the tracked list could not be read: ${error}` };
   if (keywords.some((k) => k.id === keywordId)) return { tracked: true };
-  return { tracked: false, why: `not in the site's ${TRACK_CAP} tracked keywords` };
+  return { tracked: false, why: `not in the site's ${cap} tracked keywords` };
 }

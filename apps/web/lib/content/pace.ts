@@ -23,6 +23,8 @@
 // product to change it. The pricing page's "at the pace you set per site" was
 // describing a setting that did not exist.
 
+import { PLAN_ARTICLE_LIMITS, PLAN_RUNGS, type PlanTier } from "@/lib/stripe";
+
 export const FREE_TIER_PACE = 7;
 
 /**
@@ -57,23 +59,27 @@ export const PAID_DEFAULT_PACE = 7;
  * measured install ceiling of about 8 (lib/content/generate-queue.ts). These are
  * defaults a site can actually clear, with room to raise: MAX_PACE is 25.
  *
+ *   solo    (Solo, 10/mo)     -> 2/wk, 9 a month (3 a week would be 13)
  *   starter (Managed, 100/mo) -> 14/wk, 61 a month (61% of the allowance)
  *   growth  (Agency, 400/mo)  -> 21/wk, 91 a month (23%)
  *   scale   (Custom)          -> 21/wk; the volume is negotiated, so assume
  *                                nothing beyond what Agency clears.
  *
- * Both are inside paceAllowed for their tier, and both are values the plan
- * popover already offers ("two a day", "three a day").
+ * All are inside paceAllowed for their tier, and all are values the plan
+ * popover already offers ("2 a week", "two a day", "three a day").
  */
-export const PLAN_DEFAULT_PACE: Record<"starter" | "growth" | "scale", number> = {
+export const PLAN_DEFAULT_PACE: Record<PlanTier, number> = {
+  solo: 2,
   starter: 14,
   growth: 21,
   scale: 21,
 };
 
+const isPlanTier = (plan: string | null | undefined): plan is PlanTier => (PLAN_RUNGS as readonly string[]).includes(plan ?? "");
+
 /** The default for a tier, falling back to the generic paid pace when unknown. */
 export function paceForPlan(plan: string | null | undefined): number {
-  if (plan === "starter" || plan === "growth" || plan === "scale") return PLAN_DEFAULT_PACE[plan];
+  if (isPlanTier(plan)) return PLAN_DEFAULT_PACE[plan];
   return PAID_DEFAULT_PACE;
 }
 export const MAX_PACE = 25;
@@ -81,10 +87,16 @@ export const MAX_PACE = 25;
 /**
  * The pace to apply when a subscription becomes active.
  *
- * Only ever raises, and only from a value the product itself chose. A customer
- * who has picked their own number - including 0, which is how you pause a site
- * - has said something, and activating a plan is not a reason to overrule it.
- * Returns null when nothing should change, so the caller can skip the write.
+ * Only moves a value the product itself chose. A customer who has picked
+ * their own number - including 0, which is how you pause a site - has said
+ * something, and activating a plan is not a reason to overrule it. Returns
+ * null when nothing should change, so the caller can skip the write.
+ *
+ * It raises to the plan's pace, and comes down to it in one case: the value
+ * the product set is more than the plan includes. Signup sets 7 a week, which
+ * is 30 a month, and Solo includes 10: left alone, the month's articles would
+ * be written in ten days and the site would then stand still. The same goes
+ * for a bigger plan's own default, on an account that comes back on Solo.
  */
 export function paceOnActivation(
   current: number | null | undefined,
@@ -93,7 +105,8 @@ export function paceOnActivation(
   const target = paceForPlan(plan);
   if (current === null || current === undefined) return target;
   if (current <= 0) return null;
-  if (current >= target) return null;
+  if (current > target) return setByProduct(current) && !planCovers(current, plan) ? target : null;
+  if (current === target) return null;
   // Anything that is not the value signup set was typed by somebody. It used to
   // be enough to test `> FREE_TIER_PACE`, because signup set 1 and everything
   // above it was a choice. Now signup sets 7, so that test would have read a
@@ -103,6 +116,17 @@ export function paceOnActivation(
   // function - while a number somebody typed is still left alone.
   if (current !== FREE_TIER_PACE) return null;
   return target;
+}
+
+/** A weekly number signup or a plan's start writes, rather than a person. */
+function setByProduct(pace: number): boolean {
+  return pace === FREE_TIER_PACE || Object.values(PLAN_DEFAULT_PACE).includes(pace);
+}
+
+/** Whether a month at this pace fits in the plan's included articles. An unknown plan covers anything. */
+function planCovers(pace: number, plan: string | null | undefined): boolean {
+  const included = isPlanTier(plan) ? PLAN_ARTICLE_LIMITS[plan] : null;
+  return included === null || monthlyFromPace(pace) <= included;
 }
 
 /** Clamp a requested pace into what the column allows, refusing nonsense. */

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { inputClass, removeButtonClass, Toggle } from "@/components/settings/fields";
 import { addGeoPrompt, removeGeoPrompt, setGeoTracking } from "@/app/actions/geo";
-import { GEO_PROMPT_LIMIT } from "@/lib/geo/prompts";
 
 /**
  * Switching AI visibility on for one site, and the questions it is measured on.
@@ -20,11 +19,14 @@ export function GeoSetup({
   domain,
   tracking,
   prompts,
+  limit,
 }: {
   workspaceId: string;
   domain: string;
   tracking: boolean;
   prompts: Array<{ id: string; prompt: string }>;
+  /** Questions the account's plan asks on one site (lib/billing/plan-volumes.ts geoQuestionCap). */
+  limit: number;
 }) {
   const [on, setOn] = useState(tracking);
   const [draft, setDraft] = useState("");
@@ -89,8 +91,13 @@ export function GeoSetup({
 
       <div className="mt-4">
         <div className="text-[12.5px] font-medium text-ink-2 mb-1.5">
-          Questions buyers ask ({prompts.length}/{GEO_PROMPT_LIMIT})
+          Questions buyers ask ({prompts.length}/{limit})
         </div>
+        {prompts.length > limit && (
+          <p className="mb-2 text-[12px] leading-relaxed text-ink-2" data-testid="geo-over-limit">
+            Your plan asks the first {limit}. The others are kept and not asked: remove some to choose which, or choose a bigger plan on the Billing page.
+          </p>
+        )}
         {prompts.length > 0 && (
           <ul className="mb-2 flex flex-col gap-1.5">
             {prompts.map((p) => (
@@ -118,14 +125,15 @@ export function GeoSetup({
             aria-label="Add a question"
             // Typeable while the last one saves: a disabled field dropped
             // whatever was typed into it in the meantime.
-            disabled={prompts.length >= GEO_PROMPT_LIMIT}
+            disabled={prompts.length >= limit}
           />
-          <Button type="submit" variant="primary" disabled={pending || !draft.trim() || prompts.length >= GEO_PROMPT_LIMIT}>
+          <Button type="submit" variant="primary" disabled={pending || !draft.trim() || prompts.length >= limit}>
             Add
           </Button>
         </form>
         <p className="mt-1.5 text-[11.5px] text-ink-3">
-          Write it the way someone types it into ChatGPT. About ten questions is enough.
+          Write it the way someone types it into ChatGPT.{" "}
+          {limit < 10 ? `Your plan asks ${limit} questions a week.` : "About ten questions is enough."}
         </p>
       </div>
     </Card>

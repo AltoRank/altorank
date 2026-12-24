@@ -483,10 +483,11 @@ export const PLAN_ENDED_MESSAGE =
 
 /**
  * Overage per additional article, in cents, exactly as the pricing page
- * states it: EUR 0.60 on Managed, EUR 0.45 on Agency. Restated from
+ * states it: EUR 2 on Solo, EUR 0.60 on Managed, EUR 0.45 on Agency. Restated from
  * src/data/pricing.ts in AltoRank/altorank-marketing - change them together.
  */
 export const OVERAGE_CENTS: Record<Exclude<PlanTier, "scale">, number> = {
+  solo: 200,
   starter: 60,
   growth: 45,
 };
@@ -516,8 +517,8 @@ export const CHOOSE_PLAN_MESSAGE =
  * without a plan is a promise the product does not keep - the settings page
  * would read "Rewrites on Tue and Thu" and nothing would ever be written.
  *
- * The last sentence says only what holds without a plan: `analyzeNow` and
- * `saveBrief` have no spend gate; `generateBrief` asks canSpend("refresh"),
+ * The last sentence says only what holds without a plan: `saveBrief` has no
+ * spend gate and `analyzeNow` a few free runs a day (./free-limits.ts); `generateBrief` asks canSpend("refresh"),
  * which refuses a trial-gated account after its first draft and a no-plan
  * account whose free drafts are spent.
  */

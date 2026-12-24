@@ -1,9 +1,11 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { getWorkspaces } from "@/lib/queries/workspaces";
 import { getScopedWorkspaceId } from "@/lib/workspace-scope";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { visited } from "@/lib/accounts/visits";
 import { OnboardingProvider } from "@/components/onboarding/onboarding-provider";
 import { WorkspaceProvider } from "@/components/dashboard/workspace-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -25,7 +27,7 @@ import { FeedbackWidget } from "@/components/dashboard/feedback-widget";
 import { DevToolbar } from "@/components/dashboard/dev-toolbar";
 import { getSimulation } from "@/lib/dev/simulation";
 import { getOperatorPreview } from "@/lib/auth/preview";
-import { PLAN_LABELS, stripeTaxEnabled } from "@/lib/stripe";
+import { PLAN_LABELS, soloOnSale, stripeTaxEnabled } from "@/lib/stripe";
 import { PreviewBanner } from "@/components/dashboard/preview-banner";
 import { PaymentFailedBanner } from "@/components/dashboard/payment-failed-banner";
 import { RunFailedBanner } from "@/components/dashboard/run-failed-banner";
@@ -151,6 +153,10 @@ export default async function DashboardLayout({
   // with no cookie, a person in a paying account and a never-trialed one
   // lands on the paying account's site, not on their oldest site's gate card.
   const accountId = user ? await workingAccountId(user) : null;
+
+  // The day's visit, after the page is sent: the nightly jobs stop for free
+  // accounts nobody opens. An operator viewing as the customer is not one.
+  if (accountId && !impersonation) after(() => visited(createServiceClient(), accountId));
 
   /**
    * Real identity for the sidebar footer.
@@ -344,7 +350,7 @@ export default async function DashboardLayout({
             lines the page title up with the mark. */}
         <div className="flex flex-col min-h-0 min-w-0 overflow-x-hidden bg-bg">
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled}>
+            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled} solo={soloOnSale()}>
               {children}
             </PreviewTrialProvider>
           </main>

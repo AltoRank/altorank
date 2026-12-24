@@ -27,7 +27,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const canSpend = vi.fn();
 vi.mock("@/lib/billing/spend-gate", () => ({ canSpend: (...a: unknown[]) => canSpend(...a) }));
 const takeDoor = vi.fn();
-vi.mock("@/lib/billing/spend-doors", () => ({ takeDoor: (...a: unknown[]) => takeDoor(...a) }));
+const returnDoor = vi.fn();
+vi.mock("@/lib/billing/spend-doors", () => ({ takeDoor: (...a: unknown[]) => takeDoor(...a), returnDoor: (...a: unknown[]) => returnDoor(...a) }));
 
 const create = vi.fn();
 vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create: (...a: unknown[]) => create(...a) }; } }));
@@ -68,6 +69,24 @@ describe("rewriteFieldAction", () => {
   it("counts the press against the site's account", async () => {
     await press();
     expect(takeDoor).toHaveBeenCalledWith("editor-micro", { accountId: "acc-site", workspaceId: "ws1" });
+  });
+
+  it("counts one of the plan's AI edits, and buys nothing once they are used", async () => {
+    canSpend.mockResolvedValue({ allowed: true, reason: "plan", quota: { reason: "plan", plan: "solo" }, message: null });
+    await press();
+    expect(takeDoor).toHaveBeenCalledWith("plan-ai-edit", { accountId: "acc-site", workspaceId: "ws1" }, { limits: [expect.objectContaining({ scope: "account", limit: 100 })] }, {});
+    create.mockClear();
+    takeDoor.mockImplementation(async (door: string) => (door === "plan-ai-edit" ? { allowed: false, message: "used" } : { allowed: true, useId: null }));
+    expect(await press()).toMatchObject({ ok: false, error: expect.stringContaining("This month's 100 AI edits on Solo are used") });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("gives the AI edit back when the model did not answer", async () => {
+    canSpend.mockResolvedValue({ allowed: true, reason: "plan", quota: { reason: "plan", plan: "solo" }, message: null });
+    takeDoor.mockResolvedValue({ allowed: true, useId: "use-1" });
+    create.mockRejectedValue(new Error("overloaded"));
+    expect((await press()).ok).toBe(false);
+    expect(returnDoor).toHaveBeenCalledWith("plan-ai-edit", "acc-site", "use-1", {});
   });
 
   it("refuses past the limit and buys nothing", async () => {

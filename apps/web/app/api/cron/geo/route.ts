@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { createServiceClient } from "@/lib/supabase/server";
-import { getQuota, entitledToScheduledWork } from "@/lib/billing/quota";
+import { getQuota, entitledToScheduledWork, type Quota } from "@/lib/billing/quota";
+import { geoQuestionCap } from "@/lib/billing/plan-volumes";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
 import { getLocale } from "@/lib/seo/locales";
 import {
   collectPending,
@@ -61,13 +63,12 @@ async function run(request: Request) {
   // most expensive thing the product does on a schedule, so it is the last
   // place that should run unpaid - for posting, not for collecting what was
   // already bought.
-  const entitled = new Map<string, boolean>();
-  const isEntitled = async (accountId: string) => {
-    if (!entitled.has(accountId)) {
-      entitled.set(accountId, entitledToScheduledWork(await getQuota(supabase, accountId, null)));
-    }
-    return entitled.get(accountId)!;
+  const quotas = new Map<string, Quota>();
+  const quotaOf = async (accountId: string) => {
+    if (!quotas.has(accountId)) quotas.set(accountId, await getQuota(supabase, accountId, null));
+    return quotas.get(accountId)!;
   };
+  const isEntitled = async (accountId: string) => entitledToScheduledWork(await quotaOf(accountId));
 
   // 2. Advance every running sweep: post its next slice, then recount it.
   const budget = { posts: MAX_POSTS, deadline };
@@ -137,13 +138,22 @@ async function run(request: Request) {
         results.push({ workspaceId, domain, status: "skipped", detail: "no active plan" });
         continue;
       }
+      const quota = await quotaOf(ws.account_id as string);
+      if (await siteNotCovered(supabase, quota, { accountId: ws.account_id as string, workspaceId })) {
+        results.push({ workspaceId, domain, status: "skipped", detail: "the plan covers another of this account's sites" });
+        continue;
+      }
 
+      // The plan's number, oldest first, so the set that is measured stays the
+      // same week to week. Questions past it are kept and not asked.
       const { data: prompts } = await supabase
         .from("geo_prompts")
         .select("id, prompt")
         .eq("workspace_id", workspaceId)
         .eq("enabled", true)
-        .order("created_at");
+        .order("created_at")
+        .order("id")
+        .limit(geoQuestionCap(quota));
 
       if (!prompts?.length) {
         results.push({

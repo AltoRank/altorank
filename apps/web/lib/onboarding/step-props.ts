@@ -48,7 +48,7 @@ export const APPROVED_AS = ["approved", "scheduled"] as const;
 /** Next up's two links: the draft it names, or the rest of the review queue. */
 export const NEXT_UP_TARGETS = ["draft", "more"] as const;
 export type NextUpTarget = (typeof NEXT_UP_TARGETS)[number];
-export const TRIAL_PLANS = ["starter", "growth"] as const;
+export const TRIAL_PLANS = ["solo", "starter", "growth"] as const;
 export const TRIAL_INTERVALS = ["month", "year"] as const;
 /**
  * Which trial button was pressed: the gate's price box, its sticky bar, the

@@ -63,9 +63,10 @@ import { accountPausedMessage } from "@/lib/billing/pause";
 import { formatGraceDate } from "@/lib/billing/dunning";
 import { currentSpendScope } from "./spend-scope";
 import { freePreviewEnabled } from "./free-preview";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
 import { trialGateApplies } from "@/lib/billing/trial";
 import { PRE_TRIAL_DRAFTS, PRE_TRIAL_SETUP_RUNS, setupRunsStarted, trialCancelledReason } from "@/lib/billing/trial-hold";
-import { previewRefusal, trialRefusal } from "@/lib/billing/trial-refusal";
+import { beforeSetupRefusal, previewRefusal, trialRefusal } from "@/lib/billing/trial-refusal";
 
 /**
  * What kind of spending is being asked for.
@@ -133,6 +134,8 @@ export type SpendBlockedReason =
   | "past-due"
   /** The subscription was cancelled, or never started. */
   | "no-plan"
+  /** The plan covers fewer sites than the account has, and not this one. */
+  | "site-not-covered"
   /** The account is paused from the Billing page. */
   | "paused";
 
@@ -210,6 +213,12 @@ export async function canSpend(
       const cancelled = trialCancelledReason(quota);
       if (cancelled) return { allowed: false, reason: "trial-cancelled", quota, message: cancelled };
     }
+    // An account that came down to a one-site plan keeps its other sites to
+    // read; new work is bought for the covered one only.
+    if (options.workspaceId) {
+      const outside = await siteNotCovered(supabase, quota, { accountId: account, workspaceId: options.workspaceId });
+      if (outside) return { allowed: false, reason: "site-not-covered", quota, message: outside };
+    }
     // `getQuota` has already folded the grace window into `plan` (dunning.ts),
     // so a card failing at renewal keeps working here. The distinction is kept
     // in the result because the UI says so out loud, and because "why did this
@@ -253,15 +262,23 @@ export async function canSpend(
     // use an unspent draft as credit for manual tools or recurring jobs.
     // The setup planner uses the same keyword qualification as the manual
     // tools. Only its server-side, site-bound budget may fund that lookup.
-    const scope = action === "keyword-research" && freePreviewEnabled() ? currentSpendScope() : undefined;
+    //
+    // Whether or not the preview is on. These lines used to run only with it
+    // on, so switching it off - the thing to reach for when spending looks
+    // wrong - closed the pages and opened every paid action to a script.
+    const scope = action === "keyword-research" ? currentSpendScope() : undefined;
     const planning = scope?.job === "onboarding" && scope.workspaceId === options.workspaceId
       && Boolean(scope.runId && scope.budget?.runId === scope.runId);
-    if (freePreviewEnabled() && action !== "setup" && action !== "wizard-read" && !planning) {
+    // With it off, the one pre-trial draft may still be asked for here: the
+    // draft counter claims it once per account, whoever asks.
+    const preview = freePreviewEnabled();
+    const setupWork = action === "setup" || action === "wizard-read" || planning || (action === "draft" && !preview);
+    if (!setupWork && (preview || quota.used < PRE_TRIAL_DRAFTS)) {
       return {
         allowed: false,
         reason: "trial-required",
         quota,
-        message: previewRefusal(ACTION_NOUN[action]),
+        message: preview ? previewRefusal(ACTION_NOUN[action]) : beforeSetupRefusal(ACTION_NOUN[action]),
       };
     }
     if (quota.used >= PRE_TRIAL_DRAFTS) {

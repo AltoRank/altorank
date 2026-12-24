@@ -356,3 +356,35 @@ export async function backfillAnalytics(
   }
   return out;
 }
+
+/** How far back a returning account's missed days are fetched. */
+export const CATCH_UP_DAYS = 60;
+
+/**
+ * Fetch the days a site missed while its account was idle (lib/accounts/visits.ts).
+ *
+ * Oldest first, from the day after the recorded range ends: each day then joins
+ * the range (`nextSyncedRange`), where the newest day first would start it
+ * again and leave the history before the gap outside it. An absence longer than
+ * CATCH_UP_DAYS starts the range again, which is true: those days are missing.
+ */
+export async function catchUpAnalytics(supabase: SupabaseClient, workspaceId: string, now: Date = new Date()): Promise<number> {
+  const { data: integration } = await supabase
+    .from("workspace_integrations")
+    .select("*, workspace:workspaces(id, domain)")
+    .eq("workspace_id", workspaceId)
+    .eq("integration_id", "gsc")
+    .maybeSingle();
+  const through = (integration as { synced_through?: string | null } | null)?.synced_through;
+  if (!integration || !through) return 0;
+  const oldest = isoDaysAgo(now, CATCH_UP_DAYS);
+  const newest = isoDaysAgo(now, 1);
+  let days = 0;
+  for (let day = shiftDay(through, 1) > oldest ? shiftDay(through, 1) : oldest; day <= newest; day = shiftDay(day, 1)) {
+    const r = await syncWorkspaceAnalytics(supabase, integration as SyncableIntegration, day);
+    // Google refused the token: every day after this one would be refused too.
+    if (r.needsReconnect) break;
+    if (!r.error) days++;
+  }
+  return days;
+}

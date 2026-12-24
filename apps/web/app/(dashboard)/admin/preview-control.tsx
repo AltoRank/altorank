@@ -21,6 +21,7 @@ import { PREVIEW_COOKIE } from "@/lib/auth/preview-cookie";
 
 const PLANS = [
   { value: "", label: "No plan", hint: "What someone sees before they buy" },
+  { value: "solo", label: "Solo", hint: "€29 · 10 articles included" },
   { value: "starter", label: "Managed", hint: "€69 · 100 articles included" },
   { value: "growth", label: "Agency", hint: "€199 · 400 articles included" },
 ] as const;

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { sendPlainEmail } from "@/lib/email/resend";
 import { feedbackRecipient, NO_FEEDBACK_RECIPIENT } from "@/lib/email/feedback-recipient";
+import { createClient } from "@/lib/supabase/server";
+import { takeFreeUse } from "@/lib/billing/free-limits";
 import { requireAuth } from "@/lib/auth/require-auth";
 
 /**
@@ -21,9 +23,9 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_MESSAGE_CHARS = 4000;
 
 export async function POST(request: Request) {
-  let user;
+  let user, accountId;
   try {
-    ({ user } = await requireAuth());
+    ({ user, accountId } = await requireAuth());
   } catch {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
@@ -69,6 +71,9 @@ export async function POST(request: Request) {
     }
     attachments.push({ filename: "screenshot.png", content: base64 });
   }
+
+  const use = await takeFreeUse(await createClient(), "free-feedback", { accountId, userEmail: user.email ?? null });
+  if (!use.ok) return NextResponse.json({ error: use.error }, { status: 429 });
 
   /**
    * Through `deliver()`, like everything else.

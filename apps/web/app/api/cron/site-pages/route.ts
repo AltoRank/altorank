@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedCron } from "@/lib/cron-auth";
 import { createServiceClient } from "@/lib/supabase/server";
 import { entitledToScheduledWork, getQuota } from "@/lib/billing/quota";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
 import { syncSitePages, SitePagesWriteError } from "@/lib/seo/site-crawl";
 import { detectLinks } from "@/lib/linking/detect";
 import { observedCron } from "@/lib/observability/cron";
@@ -132,12 +133,17 @@ async function run(request: Request) {
     // first, or the skipped workspace stays at the head of the queue forever
     // and no site is ever crawled again.
     const quota = await getQuota(supabase, ws.account_id as string, null);
-    if (!entitledToScheduledWork(quota)) {
+    const skip = !entitledToScheduledWork(quota)
+      ? "no plan"
+      : (await siteNotCovered(supabase, quota, { accountId: ws.account_id as string, workspaceId }))
+        ? "the plan covers another of this account's sites"
+        : null;
+    if (skip) {
       await supabase
         .from("workspaces")
         .update({ last_pages_crawl_at: new Date().toISOString() })
         .eq("id", workspaceId);
-      results.push({ workspaceId, domain, status: "skipped", detail: "no plan" });
+      results.push({ workspaceId, domain, status: "skipped", detail: skip });
       continue;
     }
     // Stamped whatever happens, so a site whose sitemap cannot be read does

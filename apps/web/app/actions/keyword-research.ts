@@ -37,6 +37,7 @@ import { keywordProvenance } from "@/lib/keyword-research/provenance";
 import type { PlanCapacity, ResearchCandidate, ResearchKind, ResearchResult } from "@/lib/keyword-research/types";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { canSpend, type SpendDecision } from "@/lib/billing/spend-gate";
+import { takePlanUse } from "@/lib/billing/plan-uses";
 
 export interface StoredKeyword {
   id: string;
@@ -109,6 +110,33 @@ function blockedResult(kind: ResearchKind, message: string): ResearchResult {
   return { runId: null, kind, candidates: [], funnel: emptyFunnel(), trace: [], note: message };
 }
 
+/**
+ * One research run: the spend gate, then the month's number on the plan
+ * (lib/billing/plan-uses.ts), then the work. A run that ended without buying
+ * anything (no term typed, nothing to judge against, a provider that is not
+ * set up) has no `runId` and is handed back, and so is one that threw.
+ */
+async function countedRun(
+  supabase: SupabaseClient,
+  accountId: string,
+  workspaceId: string,
+  kind: ResearchKind,
+  research: () => Promise<ResearchResult>,
+): Promise<ResearchResult> {
+  const gate = await spendCheck(supabase, accountId, workspaceId);
+  if (!gate.allowed) return blockedResult(kind, gate.message);
+  const use = await takePlanUse("research", gate.quota, { accountId, workspaceId });
+  if (!use.ok) return blockedResult(kind, use.error);
+  try {
+    const result = await research();
+    if (!result.runId) await use.giveBack();
+    return result;
+  } catch (err) {
+    await use.giveBack();
+    throw err;
+  }
+}
+
 async function readCapacity(supabase: SupabaseClient, workspaceId: string): Promise<PlanCapacity> {
   const { count } = await supabase
     .from("calendar_entries")
@@ -160,34 +188,26 @@ export async function loadResearchContext(workspaceId: string): Promise<Research
 
 export async function runGenerate(workspaceId: string, input: GenerateInput): Promise<ResearchResult> {
   const { supabase, ws, accountId } = await scoped(workspaceId);
-  const gate = await spendCheck(supabase, accountId, workspaceId);
-  if (!gate.allowed) return blockedResult("generate", gate.message);
-  const instructions = await readKeywordInstructions(supabase, workspaceId);
-  return researchGenerate(supabase, ws, input, { instructions });
+  return countedRun(supabase, accountId, workspaceId, "generate", async () =>
+    researchGenerate(supabase, ws, input, { instructions: await readKeywordInstructions(supabase, workspaceId) }));
 }
 
 export async function runPlaybook(workspaceId: string, playbook: PlaybookId): Promise<ResearchResult> {
   const { supabase, ws, accountId } = await scoped(workspaceId);
-  const gate = await spendCheck(supabase, accountId, workspaceId);
-  if (!gate.allowed) return blockedResult("playbook", gate.message);
-  const instructions = await readKeywordInstructions(supabase, workspaceId);
-  return researchPlaybook(supabase, ws, playbook, { instructions });
+  return countedRun(supabase, accountId, workspaceId, "playbook", async () =>
+    researchPlaybook(supabase, ws, playbook, { instructions: await readKeywordInstructions(supabase, workspaceId) }));
 }
 
 export async function runFind(workspaceId: string, term: string): Promise<ResearchResult> {
   const { supabase, ws, accountId } = await scoped(workspaceId);
-  const gate = await spendCheck(supabase, accountId, workspaceId);
-  if (!gate.allowed) return blockedResult("manual", gate.message);
-  return researchFind(supabase, ws, term);
+  return countedRun(supabase, accountId, workspaceId, "manual", () => researchFind(supabase, ws, term));
 }
 
 export async function runImport(workspaceId: string, text: string): Promise<ResearchResult> {
   const { supabase, ws, accountId } = await scoped(workspaceId);
   // Import prices every term it is handed (one keyword_overview batch), so it
   // is a paid look-up like the rest, not a plain paste.
-  const gate = await spendCheck(supabase, accountId, workspaceId);
-  if (!gate.allowed) return blockedResult("import", gate.message);
-  return researchImport(supabase, ws, parseTermList(text));
+  return countedRun(supabase, accountId, workspaceId, "import", () => researchImport(supabase, ws, parseTermList(text)));
 }
 
 /**
@@ -404,8 +424,12 @@ export async function chatResearch(
 
   const trimmed = history.slice(-12).map((t) => ({ role: t.role, text: t.text.slice(0, 4000) }));
   return runResearchChat({ ws, capacity, planned, instructions }, trimmed, known.slice(-200), {
-    generate: (source, count) => researchGenerate(supabase, ws, { source, count, competitors: ws.profile.competitors, audiences: ws.profile.audiences }, { instructions }),
-    find: (term) => researchFind(supabase, ws, term),
-    import: (terms) => researchImport(supabase, ws, terms),
+    // Talking is not counted; each research the chat starts is one run, like
+    // the tabs'. A refusal comes back as that research's note.
+    generate: (source, count) =>
+      countedRun(supabase, accountId, workspaceId, "generate", () =>
+        researchGenerate(supabase, ws, { source, count, competitors: ws.profile.competitors, audiences: ws.profile.audiences }, { instructions })),
+    find: (term) => countedRun(supabase, accountId, workspaceId, "manual", () => researchFind(supabase, ws, term)),
+    import: (terms) => countedRun(supabase, accountId, workspaceId, "import", () => researchImport(supabase, ws, terms)),
   });
 }

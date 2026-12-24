@@ -1,7 +1,7 @@
 // The rules for one buyer question in a site's prompt set (app/actions/geo.ts).
 
-/** Questions per site. Ten is the intended set; the headroom is for swaps. */
-export const GEO_PROMPT_LIMIT = 25;
+/** Questions per site. Ten is the intended set; the headroom is for swaps. A smaller plan asks fewer (geoQuestionCap). */
+export { GEO_PROMPT_LIMIT } from "@/lib/billing/plan-volumes";
 export const GEO_PROMPT_MIN = 3;
 export const GEO_PROMPT_MAX = 200;
 

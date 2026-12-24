@@ -601,6 +601,8 @@ export type PlanChangedEmail = {
    * there is no difference to bill and no unused part to credit.
    */
   trialing?: boolean;
+  /** Articles a week that sites at Solo's own pace were raised to, when the change moved any. */
+  raisedTo?: number | null;
 };
 
 /**
@@ -626,7 +628,9 @@ export function renderPlanChanged(a: PlanChangedEmail): RenderedEmail {
       ? `There is no metered article ceiling on ${a.toLabel}.`
       : `That is ${a.articleLimit} articles a month.`;
   const slowed = a.upgrade
-    ? ""
+    ? a.raisedTo
+      ? ` Any workspace still at ${a.fromLabel}'s own pace now writes up to ${a.raisedTo} articles a week; you can change that number in its settings.`
+      : ""
     : ` Any workspace that was set to write faster than ${a.toLabel} includes has been slowed to fit it.`;
   return {
     subject: `Your plan is now ${a.toLabel}`,

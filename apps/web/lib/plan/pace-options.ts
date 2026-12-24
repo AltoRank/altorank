@@ -13,9 +13,9 @@
 // that stops the cron. Self-host and operator accounts are unmetered and see
 // every option as available.
 
-import { FREE_TIER_PACE, MAX_PACE, monthlyFromPace } from "@/lib/content/pace";
+import { FREE_TIER_PACE, MAX_PACE, monthlyFromPace, PLAN_DEFAULT_PACE } from "@/lib/content/pace";
 import type { Quota } from "@/lib/billing/quota";
-import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, type PlanTier } from "@/lib/stripe";
+import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, soloOnSale, type PlanTier } from "@/lib/stripe";
 
 /** Articles a week. 14 and 21 are two and three a day. */
 export const PACE_OPTIONS = [1, 2, 3, 5, 7, 14, 21] as const;
@@ -46,9 +46,10 @@ export function describePace(pace: number): string {
   return `${pace} a week`;
 }
 
-/** The cheapest tier whose included volume covers `monthly`; null when none is needed. */
+/** The cheapest tier on sale whose included volume covers `monthly`. Server only: it asks whether Solo is sold here. */
 export function planNeededFor(monthly: number): PlanTier {
-  for (const tier of ["starter", "growth"] as const) {
+  for (const tier of ["solo", "starter", "growth"] as const) {
+    if (tier === "solo" && !soloOnSale()) continue;
     const limit = PLAN_ARTICLE_LIMITS[tier];
     if (limit === null || monthly <= limit) return tier;
   }
@@ -134,6 +135,17 @@ export function paceOptions(quota: Pick<Quota, "limit" | "reason">): PaceOption[
       needsPlanLabel: needsPlan ? PLAN_LABELS[needsPlan] : null,
     };
   });
+}
+
+/**
+ * The pace a site moves to when the account goes up from Solo: the new plan's
+ * own, for a site still at the number Solo started it on. Someone who pays
+ * for 100 a month should not go on getting nine because the smaller plan set
+ * two a week. Any other number, or any other plan, is left alone.
+ */
+export function paceOnUpgrade(current: number | null | undefined, from: PlanTier, to: PlanTier): number | null {
+  if (from !== "solo" || current !== PLAN_DEFAULT_PACE.solo) return null;
+  return PLAN_DEFAULT_PACE[to] > current ? PLAN_DEFAULT_PACE[to] : null;
 }
 
 /**

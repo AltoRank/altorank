@@ -13,6 +13,8 @@ const updated: Record<string, unknown>[] = [];
 let insertError: { message: string } | null = null;
 /** The pending invite the action should find and reuse, when there is one. */
 let pendingInvite: { id: string; token: string } | null = null;
+/** What the free limits answer: an account with a plan by default. */
+const free = vi.hoisted(() => ({ on: false, open: 0, use: { ok: true } as { ok: true } | { ok: false; error: string } }));
 
 /** A chainable stand-in: reads answer per table, writes are recorded. */
 function builder(table: string, resolved: unknown) {
@@ -23,6 +25,7 @@ function builder(table: string, resolved: unknown) {
     eq: chain,
     ilike: chain,
     is: chain,
+    gt: () => Promise.resolve({ count: free.open, error: null }) as never,
     single: () => Promise.resolve({ data: table === "accounts" ? { name: "Acme SEO" } : null }),
     maybeSingle: () => Promise.resolve({ data: resolved, error: null }),
     then: (r: (v: unknown) => unknown) => r({ data: resolved, error: insertError }),
@@ -67,6 +70,11 @@ const { requireAuth, sendInviteEmail } = vi.hoisted(() => ({
 vi.mock("@/lib/auth/require-auth", () => ({ requireAuth }));
 vi.mock("@/lib/email/resend", () => ({ sendInviteEmail }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/billing/free-limits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/billing/free-limits")>()),
+  onFreeLimits: async () => free.on,
+  takeFreeUse: async () => free.use,
+}));
 
 function form(email = "new@acme.test", role = "editor") {
   const fd = new FormData();
@@ -77,7 +85,9 @@ function form(email = "new@acme.test", role = "editor") {
 
 async function invite(fd = form()) {
   const { inviteMember } = await import("../team");
-  return inviteMember(fd);
+  const result = await inviteMember(fd);
+  if ("refused" in result) throw new Error(`refused: ${result.refused}`);
+  return result;
 }
 
 const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -87,6 +97,7 @@ beforeEach(() => {
   updated.length = 0;
   insertError = null;
   pendingInvite = null;
+  Object.assign(free, { on: false, open: 0, use: { ok: true } });
   requireAuth.mockClear();
   sendInviteEmail.mockReset();
   sendInviteEmail.mockResolvedValue("email-id");
@@ -133,6 +144,25 @@ describe("inviteMember", () => {
     insertError = { message: "duplicate key value violates unique constraint" };
     await expect(invite()).rejects.toThrow("duplicate key");
     expect(sendInviteEmail).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing and writes nothing once a free account is over its day", async () => {
+    free.use = { ok: false, error: "You have sent as many invites as a free account can: 5 a day." };
+    await expect(invite()).rejects.toThrow("refused: You have sent as many invites");
+    expect(sendInviteEmail).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(0);
+  });
+
+  it("stops a free account at 20 open invites, but still sends one of them again", async () => {
+    free.on = true;
+    free.open = 20;
+    await expect(invite()).rejects.toThrow("refused: You have 20 invites waiting");
+    expect(sendInviteEmail).not.toHaveBeenCalled();
+    pendingInvite = { id: "inv-1", token: "tok-1" };
+    await expect(invite()).resolves.toMatchObject({ emailed: true });
+    pendingInvite = null;
+    free.open = 19;
+    await expect(invite()).resolves.toMatchObject({ emailed: true });
   });
 
   it("returns the address it validated, not the raw form value", async () => {

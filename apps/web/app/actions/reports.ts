@@ -4,28 +4,40 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { requireAuth } from "@/lib/auth/require-auth";
 import { generateReport } from "@/lib/reports/generate";
+import { takeFreeUse } from "@/lib/billing/free-limits";
+import type { BillingOutcome } from "@/lib/billing/failure";
 import { assertReportPeriod } from "@/lib/reports/period";
 import { DASHBOARD_LINK_TTL_SECONDS, REPORTS_BUCKET, storagePathFromReportUrl } from "@/lib/reports/storage";
 
 /**
- * Generate a report for a workspace.
+ * Generate a report for a workspace. An account without a plan gets a few a
+ * month; that refusal comes back as data, because a thrown server-action
+ * message is a digest in production.
  */
 export async function generateReportAction(
   workspaceId: string,
   startDate: string,
   endDate: string,
-) {
-  await requireAuth();
+): Promise<BillingOutcome> {
+  const { accountId, user } = await requireAuth(undefined, { workspaceId });
   // The two dates are whatever the form's date inputs sent, which is anything
   // a browser can send. aggregateReportData checks them too; checking here
   // says so before a client or a render is made.
   assertReportPeriod(startDate, endDate);
   const supabase = await createClient();
 
-  const result = await generateReport(supabase, workspaceId, startDate, endDate);
+  const use = await takeFreeUse(supabase, "free-report", { accountId, userEmail: user.email ?? null, workspaceId });
+  if (!use.ok) return use;
+
+  try {
+    await generateReport(supabase, workspaceId, startDate, endDate);
+  } catch (err) {
+    await use.giveBack();
+    throw err;
+  }
 
   revalidatePath("/reports");
-  return result;
+  return { ok: true };
 }
 
 /**

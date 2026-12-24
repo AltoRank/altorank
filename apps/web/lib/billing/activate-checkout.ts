@@ -189,8 +189,8 @@ export async function activateCheckout(supabase: SupabaseClient, checkout: Compl
    * Signup sets FREE_TIER_PACE, which is right while the account is free. It
    * used to set one a week against a one-draft month, and nothing raised it
    * afterwards, so a customer who paid for 100 a month kept getting about
-   * four. `paceOnActivation` only ever raises, and only from a value the
-   * product itself chose. Compare-and-set on the value read, so two doors at
+   * four. `paceOnActivation` only moves a value the product itself chose, and
+   * only comes down when that value is more than the plan includes (Solo). Compare-and-set on the value read, so two doors at
    * once raise a site once; a site somebody changed in between is left alone.
    *
    * Both checked: a failed read left the sites at the free pace and the email

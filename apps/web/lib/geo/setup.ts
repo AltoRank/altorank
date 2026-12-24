@@ -9,7 +9,9 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { entitledToScheduledWork, getQuota } from "@/lib/billing/quota";
-import { GEO_PROMPT_LIMIT, normaliseGeoPrompt } from "./prompts";
+import { geoQuestionCap } from "@/lib/billing/plan-volumes";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
+import { normaliseGeoPrompt } from "./prompts";
 
 export type GeoSetupResult = { ok: true } | { ok: false; error: string };
 
@@ -34,6 +36,8 @@ export async function setTracking(
     if (!entitledToScheduledWork(quota)) {
       return { ok: false, error: "AI visibility tracking runs on a paid plan. Choose one on the Billing page." };
     }
+    const outside = await siteNotCovered(db, quota, { accountId, workspaceId });
+    if (outside) return { ok: false, error: outside };
   }
   const { data, error } = await db
     .from("workspaces")
@@ -46,12 +50,17 @@ export async function setTracking(
   return { ok: true };
 }
 
-/** Add questions in order; stops at the first refusal and says which. */
+/**
+ * Add questions in order; stops at the first refusal and says which. The
+ * number is the plan's: an account that came down to a smaller one keeps the
+ * questions it has and adds none until it is under.
+ */
 export async function addPrompts(
   db: SupabaseClient,
   accountId: string,
   workspaceId: string,
   raw: unknown[],
+  email: string | null,
 ): Promise<GeoSetupResult & { added: string[] }> {
   const added: string[] = [];
   if (!(await siteInAccount(db, accountId, workspaceId))) return { ok: false, error: NOT_IN_ACCOUNT, added };
@@ -61,12 +70,13 @@ export async function addPrompts(
     .select("id", { count: "exact", head: true })
     .eq("workspace_id", workspaceId);
   let total = count ?? 0;
+  const limit = geoQuestionCap(await getQuota(db, accountId, email));
 
   for (const item of raw) {
     const prompt = normaliseGeoPrompt(item);
     if (!prompt.ok) return { ...prompt, added };
-    if (total >= GEO_PROMPT_LIMIT) {
-      return { ok: false, error: `Up to ${GEO_PROMPT_LIMIT} questions a site. Remove one first.`, added };
+    if (total >= limit) {
+      return { ok: false, error: `Up to ${limit} questions a site on your plan. Remove one first.`, added };
     }
     const { error } = await db.from("geo_prompts").insert({ workspace_id: workspaceId, prompt: prompt.value });
     if (error) {

@@ -44,6 +44,8 @@ import {
 } from "@/lib/email/lifecycle";
 import { describeSendOutcome, type SendOnceOutcome } from "@/lib/email/send-once";
 import { recordEvent } from "@/lib/observability/record";
+import { trackedKeywordCap } from "@/lib/billing/plan-volumes";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
 import { wouldTrackNightly } from "@/lib/seo/tracked-keywords";
 
 export type ArticleLiveSource = "found_on_site";
@@ -185,10 +187,15 @@ async function fire(
         supabase,
         { id: article.workspaceId, domain: (ws.domain as string | null) ?? null, status: (ws.status as string | null) ?? null },
         marked.prior.id,
+        trackedKeywordCap(quota),
       );
+      const outside = check.tracked && accountId ? await siteNotCovered(supabase, quota, { accountId, workspaceId: article.workspaceId }) : null;
       if (!check.tracked) {
         tracking = "not-tracked";
         trackingWhy = check.why;
+      } else if (outside) {
+        tracking = "not-tracked";
+        trackingWhy = "the plan covers another of this account's sites";
       } else {
         tracking = quota && entitledToScheduledWork(quota) ? "nightly" : "after-trial";
       }

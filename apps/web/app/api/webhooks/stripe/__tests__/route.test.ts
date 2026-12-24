@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 // ---------------------------------------------------------------------------
 // The Stripe webhook, with Stripe and Supabase both faked
@@ -531,6 +531,39 @@ describe("customer.subscription.updated / deleted", () => {
       }),
     );
     expect(accountWrite().row.plan).toBe("growth");
+  });
+
+  describe("moving to and from Solo", () => {
+    const move = (from: string, to: string) => {
+      process.env.STRIPE_PRICE_SOLO = "price_solo_m";
+      process.env.STRIPE_PRICE_SOLO_YEARLY = "price_solo_y";
+      workspaceRows = [
+        { id: "ws-1", auto_generate_weekly_limit: 14 },
+        { id: "ws-2", auto_generate_weekly_limit: 2 },
+        { id: "ws-3", auto_generate_weekly_limit: 1 },
+      ];
+      const event = subscriptionEvent("updated", { items: { data: [{ price: { id: to } }] } });
+      (event as unknown as { data: { previous_attributes?: unknown } }).data.previous_attributes = { items: { data: [{ price: { id: from } }] } };
+      accountRow = { id: "account-1", plan: "starter", plan_status: "active", payment_failed_at: null };
+      return deliver(event);
+    };
+    const paces = () => writes.filter((w) => w.table === "workspaces" && "auto_generate_weekly_limit" in w.row).map((w) => w.row.auto_generate_weekly_limit);
+    afterEach(() => {
+      delete process.env.STRIPE_PRICE_SOLO;
+      delete process.env.STRIPE_PRICE_SOLO_YEARLY;
+    });
+
+    it("down: writes the plan and slows only the site above its pace", async () => {
+      await move(STARTER, "price_solo_y");
+      expect(accountWrite().row.plan).toBe("solo");
+      expect(paces()).toEqual([2]);
+    });
+
+    it("up: takes the site still at Solo's pace to the bigger plan's, and leaves the rest", async () => {
+      await move("price_solo_m", STARTER);
+      expect(accountWrite().row.plan).toBe("starter");
+      expect(paces()).toEqual([14]);
+    });
   });
 
   it("falls back to the hint only when the price is not one we sell", async () => {

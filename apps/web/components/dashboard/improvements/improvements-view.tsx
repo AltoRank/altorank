@@ -136,7 +136,12 @@ export function ImprovementsView({ workspaceId, gscConnected, cms, refresh, cand
   function runAnalyze() {
     startAnalyze(async () => {
       try {
-        const r = await analyzeNow(workspaceId);
+        const res = await analyzeNow(workspaceId);
+        if (!res.ok) {
+          toast.error(res.error, { duration: 10_000 });
+          return;
+        }
+        const r = res.result;
         if (r.reason === "gsc_not_connected") {
           toast.error("Search Console is not connected, so there is nothing to analyse.");
         } else {

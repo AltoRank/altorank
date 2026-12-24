@@ -16,6 +16,7 @@ import { recordSpend, anthropicCost } from "@/lib/billing/spend";
 import { entitledToScheduledWork, getQuota, needsPlanToShip, SCHEDULED_REWRITES_NEED_PLAN } from "@/lib/billing/quota";
 import { draftHoldReason } from "@/lib/billing/trial-hold";
 import { canSpend } from "@/lib/billing/spend-gate";
+import { takeFreeUse } from "@/lib/billing/free-limits";
 import type { BillingOutcome } from "@/lib/billing/failure";
 import type { Evidence, ExecutionDecisions, Opportunity, RefreshCandidate } from "@/lib/refresh/types";
 
@@ -31,12 +32,14 @@ import type { Evidence, ExecutionDecisions, Opportunity, RefreshCandidate } from
 const IMPROVEMENTS = "/improvements";
 
 /** Run the detectors for one site now. Database only; no model, no spend. */
-export async function analyzeNow(workspaceId: string): Promise<AnalyzeResult> {
-  await requireAuth();
+export async function analyzeNow(workspaceId: string): Promise<BillingOutcome<{ result: AnalyzeResult }>> {
+  const { accountId, user } = await requireAuth(undefined, { workspaceId });
   const supabase = await createClient();
+  const use = await takeFreeUse(supabase, "free-improvement-check", { accountId, userEmail: user.email ?? null, workspaceId });
+  if (!use.ok) return use;
   const result = await analyzeWorkspace(supabase, workspaceId, { readBodies: readArticlesWhole });
   revalidatePath(IMPROVEMENTS);
-  return result;
+  return { ok: true, result };
 }
 
 async function ownCandidate(candidateId: string): Promise<RefreshCandidate> {

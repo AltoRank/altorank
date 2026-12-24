@@ -19,8 +19,8 @@ export async function setGeoTracking(workspaceId: string, enabled: boolean): Pro
 }
 
 export async function addGeoPrompt(workspaceId: string, raw: string): Promise<GeoActionResult> {
-  const { accountId } = await requireAuth();
-  const res = await addPrompts(await createClient(), accountId, workspaceId, [raw]);
+  const { accountId, user } = await requireAuth();
+  const res = await addPrompts(await createClient(), accountId, workspaceId, [raw], user.email ?? null);
   if (res.added.length) revalidatePath("/geo");
   return res.ok ? { ok: true } : { ok: false, error: res.error };
 }

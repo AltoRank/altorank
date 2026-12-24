@@ -13,3 +13,9 @@ it.each([null, "", "scale:year", "growth:weekly", "growth:year:extra", "starter:
     expect(trialSelection(value)).toEqual({ plan: "starter", interval: "month" });
   },
 );
+
+it("keeps a Solo choice while Solo is on sale, and falls back to Managed when it is not", () => {
+  expect(trialSelection("solo:year", true)).toEqual({ plan: "solo", interval: "year" });
+  expect(trialSelection("solo:month", true)).toEqual({ plan: "solo", interval: "month" });
+  expect(trialSelection("solo:year")).toEqual({ plan: "starter", interval: "month" });
+});

@@ -303,9 +303,23 @@ describe("a trial-gated account spends on setup and nothing after it", () => {
     }
   });
 
-  it("allows setup: nothing is written yet", async () => {
+  it("allows the setup run's own research, and nobody else's, with the preview off", async () => {
+    // Off used to mean open: with no article yet, every paid action answered
+    // "free allowance" to whoever asked.
     getQuota.mockResolvedValue(gated(0));
-    expect(await canSpend(client(), "a", { action: "keyword-research" })).toMatchObject({ allowed: true, reason: "free-allowance" });
+    const budget = { runId: "run", claim: vi.fn(), settle: vi.fn(), room: vi.fn() };
+    await withSpendScope({ job: "onboarding", budget, runId: "run", workspaceId: "w" }, async () => {
+      expect(await canSpend(client(), "a", { action: "keyword-research", workspaceId: "w" })).toMatchObject({ allowed: true, reason: "free-allowance" });
+    });
+    for (const action of ["keyword-research", "keyword-scoring", "site-audit", "voice-training", "serp-lookup",
+      "backlink-lookup", "refresh", "recommendations", "geo-probe", "scheduled-work"] as const) {
+      const d = await canSpend(client(), "a", { action, workspaceId: "w" });
+      expect(d).toMatchObject({ allowed: false, reason: "trial-required" });
+      if (!d.allowed) expect(d.message).toContain("Finish setup first");
+    }
+    for (const action of ["setup", "wizard-read", "draft"] as const) {
+      expect((await canSpend(client(), "a", { action })).allowed).toBe(true);
+    }
   });
 
   it("refuses everything once the first article exists, in the trial's words", async () => {

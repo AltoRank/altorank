@@ -132,3 +132,24 @@ describe("paceOnActivation with a tier", () => {
     expect(paceOnActivation(null, null)).toBe(PAID_DEFAULT_PACE);
   });
 });
+
+describe("starting on Solo", () => {
+  it("comes down to two a week from any pace the product set", () => {
+    // Signup's 7 a week is 30 a month against 10 included, and 14 and 21 are
+    // what the bigger plans start on: an account coming back on Solo.
+    for (const pace of [null, undefined, 7, 14, 21]) expect(paceOnActivation(pace, "solo")).toBe(2);
+  });
+
+  it("leaves a number the owner chose, and a paused site", () => {
+    for (const pace of [0, 1, 2, 3, 5, 10, 25]) expect(paceOnActivation(pace, "solo")).toBeNull();
+  });
+
+  it("changes nothing for the bigger plans", () => {
+    expect(paceOnActivation(21, "starter")).toBeNull();
+    expect(paceOnActivation(14, "starter")).toBeNull();
+  });
+
+  it("fits a month in what is included", () => {
+    expect(monthlyFromPace(PLAN_DEFAULT_PACE.solo)).toBeLessThanOrEqual(PLAN_ARTICLE_LIMITS.solo as number);
+  });
+});

@@ -6,7 +6,7 @@
 //
 // Only what lib/plan/draft-claim.ts, lib/plan/resume-week.ts and the planner
 // use: eq, neq, is, not, in, gte, lte, lt, `or` (with nested `and(...)`), order, limit,
-// maybeSingle, a head count, update ... select, insert and delete. Values are
+// range, maybeSingle, a head count, update ... select, insert and delete. Values are
 // compared as strings, which is right for the ISO dates and timestamps these
 // columns hold.
 
@@ -90,6 +90,7 @@ export class FakeDb {
     const preds: Pred[] = [];
     const orders: Array<[string, boolean, boolean]> = [];
     let lim: number | null = null;
+    let skip = 0;
     let mode: "select" | "update" | "insert" | "delete" = "select";
     let patch: Row = {};
     let insertRows: Row[] = [];
@@ -100,8 +101,9 @@ export class FakeDb {
     const run = async () => {
       await tick();
       if (mode === "insert") {
-        for (const r of insertRows) this.rows(table).push({ id: `id-${++this.nextId}`, ...r });
-        return { data: insertRows, error: null };
+        const made = insertRows.map((r): Row => ({ id: `id-${++this.nextId}`, ...r }));
+        this.rows(table).push(...made);
+        return { data: single ? { ...made[0] } : made.map((r) => ({ ...r })), error: null };
       }
       let matched = this.rows(table).filter((r) => preds.every((p) => p(r)));
       if (mode === "delete") {
@@ -125,6 +127,7 @@ export class FakeDb {
           return (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1);
         });
       }
+      if (skip) matched = matched.slice(skip);
       if (lim !== null) matched = matched.slice(0, lim);
       const count = matched.length;
       if (single) return { data: matched[0] ? { ...matched[0] } : null, error: null };
@@ -151,6 +154,7 @@ export class FakeDb {
       or: (expr: string) => (preds.push(orFilter(expr)), q),
       order: (c: string, o?: { ascending?: boolean; nullsFirst?: boolean }) => (orders.push([c, o?.ascending !== false, o?.nullsFirst === true]), q),
       limit: (n: number) => ((lim = n), q),
+      range: (from: number, to: number) => ((skip = from), (lim = to - from + 1), q),
       maybeSingle: () => ((single = true), run()),
       single: () => ((single = true), run()),
       then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => run().then(resolve, reject),

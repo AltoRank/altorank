@@ -36,7 +36,7 @@
 // Pure and client-safe: the gate renders it, the tests read it.
 
 import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
-import { GUARANTEE_EXTENSION_DAYS, monthlyFromPace, paceOnActivation, TRIAL_GUARANTEE_ARTICLES, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
+import { GUARANTEE_EXTENSION_DAYS, monthlyFromPace, paceOnActivation, PLAN_DEFAULT_PACE, TRIAL_GUARANTEE_ARTICLES, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { formatTrialDate } from "./trial";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,11 +49,13 @@ export interface TrialOfferFacts {
   taxAdded: boolean;
   /** The site's pace today (workspaces.auto_generate_weekly_limit), which the plan may raise when the trial starts. */
   weeklyPace?: number | null;
+  /** Solo is on sale here (lib/stripe.ts soloOnSale), so the offer may name it. */
+  solo?: boolean;
 }
 
 /** The facts for a trial started at `now`. */
-export function trialOfferFacts(now: Date, taxAdded: boolean, weeklyPace?: number | null): TrialOfferFacts {
-  return { endsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS).toISOString(), taxAdded, ...(weeklyPace === undefined ? {} : { weeklyPace }) };
+export function trialOfferFacts(now: Date, taxAdded: boolean, weeklyPace?: number | null, solo = false): TrialOfferFacts {
+  return { endsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS).toISOString(), taxAdded, ...(weeklyPace === undefined ? {} : { weeklyPace }), ...(solo ? { solo } : {}) };
 }
 
 /**
@@ -90,7 +92,7 @@ export function trialWeekLine(weeklyPace: number | null | undefined, plan: SelfS
  */
 export function trialGuaranteeLine(weeklyPace?: number | null, plan: SelfServePlan = "starter"): string {
   const pace = weeklyPace === undefined ? null : paceInTrial(weeklyPace, plan);
-  const number = pace === null || pace <= 0 ? TRIAL_GUARANTEE_ARTICLES : Math.min(TRIAL_GUARANTEE_ARTICLES, pace);
+  const number = Math.min(TRIAL_GUARANTEE_ARTICLES, pace === null || pace <= 0 ? PLAN_DEFAULT_PACE[plan] : pace);
   const slower = pace === null ? " (or your own weekly number, if you set it lower)" : "";
   return `If we write fewer than ${number} new ${number === 1 ? "article" : "articles"} in your trial${slower}, we add ${GUARANTEE_EXTENSION_DAYS} more free days before any charge.`;
 }
@@ -139,7 +141,7 @@ export function yearlyPerMonth(plan: SelfServePlan = "starter"): string {
   return `€${Math.round(euros(PLAN_YEARLY_PRICES[plan]) / 12).toLocaleString("en")}`;
 }
 
-/** "€69/month" or "€690/year" (Managed), "€199/month" or "€1,990/year" (Agency). */
+/** "€29/month" or "€290/year" (Solo), "€69/month" or "€690/year" (Managed), "€199/month" or "€1,990/year" (Agency). */
 export function priceLabel(interval: BillingInterval, plan: SelfServePlan = "starter"): string {
   return interval === "month" ? `${PLAN_PRICES[plan]}/month` : `${PLAN_YEARLY_PRICES[plan]}/year`;
 }
@@ -153,7 +155,7 @@ export function priceLabel(interval: BillingInterval, plan: SelfServePlan = "sta
  */
 export const CANCEL_LINE = "Cancel in Settings › Billing before the trial ends and nothing is charged.";
 
-/** The plan the gate offers first, by name: Managed. Agency is the quiet second choice. */
+/** The plan the gate offers first, by name: Managed. Solo and Agency are the quiet other choices. */
 export const TRIAL_PLAN = PLAN_LABELS.starter;
 
 /** The heading over the topics the trial would write next. */
@@ -180,6 +182,7 @@ export function nextArticlesLine(named: boolean): string {
 export function planDetails(plan: SelfServePlan = "starter"): string[] {
   return [
     `Up to ${PLAN_ARTICLE_LIMITS[plan]} articles a month, written at the pace you set`,
+    ...(plan === "solo" ? ["One site, with every feature in smaller amounts"] : []),
     "Nothing publishes until you approve it",
     "Writing and topic research included",
   ];
@@ -217,6 +220,17 @@ export function otherPlanLine(plan: SelfServePlan, interval: BillingInterval): s
   return plan === "starter"
     ? `Running sites for clients? Try ${PLAN_LABELS.growth} instead: ${priceLabel(interval, "growth")}`
     : `Back to ${PLAN_LABELS.starter}: ${priceLabel(interval, "starter")}`;
+}
+
+/**
+ * The second line under the offer, where Solo is on sale: the smaller plan
+ * for someone with one site, or the way back from it. Managed stays the plan
+ * the offer opens on.
+ */
+export function soloLine(plan: SelfServePlan, interval: BillingInterval): string {
+  return plan === "solo"
+    ? `More than one site, or more articles? ${PLAN_LABELS.starter} is ${priceLabel(interval, "starter")}`
+    : `Only one site? ${PLAN_LABELS.solo} is ${priceLabel(interval, "solo")}`;
 }
 
 /** The sticky bar's sentence: the same price as the box, for the same button. How to cancel is the box's to say. */

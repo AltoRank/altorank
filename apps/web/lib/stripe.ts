@@ -1,11 +1,13 @@
 import Stripe from "stripe";
+import { PLAN_AI_EDITS, PLAN_GEO_QUESTIONS, PLAN_RESEARCH_RUNS, PLAN_TRACKED_KEYWORDS } from "@/lib/billing/plan-volumes";
 
 /**
  * Stripe client + plan config.
  *
  * Self-serve plans map to Stripe price IDs set in env; 'scale' is sales-led
  * (no self-serve checkout). Env used:
- *   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH
+ *   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH,
+ *   and STRIPE_PRICE_SOLO with STRIPE_PRICE_SOLO_YEARLY, which put Solo on sale (soloOnSale)
  * (apiVersion is intentionally omitted so the account's pinned version is used.)
  *
  * Constructed lazily on purpose. `new Stripe("")` throws "Neither apiKey nor
@@ -68,8 +70,10 @@ export function winbackCouponId(): string | null {
   return id ? id : null;
 }
 
-export type PlanTier = "starter" | "growth" | "scale";
-export type SelfServePlan = "starter" | "growth";
+/** Every plan, smallest first. The order is the ladder: what is an upgrade, and what is the next plan up. */
+export const PLAN_RUNGS = ["solo", "starter", "growth", "scale"] as const;
+export type PlanTier = (typeof PLAN_RUNGS)[number];
+export type SelfServePlan = Exclude<PlanTier, "scale">;
 
 export type BillingInterval = "month" | "year";
 
@@ -80,6 +84,10 @@ export const PLAN_PRICE_IDS: Record<
   SelfServePlan,
   Record<BillingInterval, string | undefined>
 > = {
+  solo: {
+    month: process.env.STRIPE_PRICE_SOLO,
+    year: process.env.STRIPE_PRICE_SOLO_YEARLY,
+  },
   starter: {
     month: process.env.STRIPE_PRICE_STARTER,
     year: process.env.STRIPE_PRICE_STARTER_YEARLY,
@@ -89,6 +97,19 @@ export const PLAN_PRICE_IDS: Record<
     year: process.env.STRIPE_PRICE_GROWTH_YEARLY,
   },
 };
+
+/**
+ * Whether this deployment sells Solo: both of its Stripe prices are set.
+ * Until they are, no page, offer or suggestion names it. Both, because every
+ * place that sells a plan offers it monthly and yearly.
+ *
+ * Server only: the ids are not in the browser's bundle, so a client component
+ * is told by the page that renders it. Read at call time, like the price ids
+ * the webhook compares.
+ */
+export function soloOnSale(): boolean {
+  return Boolean(process.env.STRIPE_PRICE_SOLO?.trim() && process.env.STRIPE_PRICE_SOLO_YEARLY?.trim());
+}
 
 /**
  * Which tier a Stripe price id sells, or undefined for one we do not recognise.
@@ -102,10 +123,11 @@ export const PLAN_PRICE_IDS: Record<
  *
  * Env is read on every call rather than captured at import so a price id
  * rotated in the environment takes effect on the next event, and so tests can
- * set the four variables they need.
+ * set the variables they need.
  */
 export function planForPriceId(priceId: string | null | undefined): SelfServePlan | undefined {
   if (!priceId) return undefined;
+  if (priceId === process.env.STRIPE_PRICE_SOLO || priceId === process.env.STRIPE_PRICE_SOLO_YEARLY) return "solo";
   if (
     priceId === process.env.STRIPE_PRICE_STARTER ||
     priceId === process.env.STRIPE_PRICE_STARTER_YEARLY
@@ -121,7 +143,7 @@ export function planForPriceId(priceId: string | null | undefined): SelfServePla
 
 /** True when `plan` is a tier we sell self-serve, for narrowing untrusted strings. */
 export function isSelfServePlan(plan: unknown): plan is SelfServePlan {
-  return plan === "starter" || plan === "growth";
+  return plan === "solo" || plan === "starter" || plan === "growth";
 }
 
 /**
@@ -131,6 +153,7 @@ export function isSelfServePlan(plan: unknown): plan is SelfServePlan {
  * `scale` is sales-led: null means no metered ceiling here.
  */
 export const PLAN_ARTICLE_LIMITS: Record<PlanTier, number | null> = {
+  solo: 10,
   starter: 100,
   growth: 400,
   scale: null,
@@ -138,7 +161,8 @@ export const PLAN_ARTICLE_LIMITS: Record<PlanTier, number | null> = {
 
 // The `starter`/`growth` keys are persisted on subscriptions, so they stay as
 // they are; renaming them would need a migration. Only the display labels track
-// the ladder, which converged on 2026-08-15: Solo became Managed.
+// the ladder. `starter` was called Solo until 2026-08-15 and is Managed since;
+// today's Solo is a plan of its own with its own key, `solo` (migration 129).
 /**
  * Days of the card trial on a hosted plan. Set per checkout session rather
  * than on the Stripe Price, so a price with no trial configured in the
@@ -153,12 +177,14 @@ export const PLAN_ARTICLE_LIMITS: Record<PlanTier, number | null> = {
 export const TRIAL_DAYS = 7;
 
 export const PLAN_LABELS: Record<PlanTier, string> = {
+  solo: "Solo",
   starter: "Managed",
   growth: "Agency",
   scale: "Custom",
 };
 
 export const PLAN_PRICES: Record<PlanTier, string> = {
+  solo: "€29",
   starter: "€69",
   growth: "€199",
   scale: "Let's talk",
@@ -170,6 +196,7 @@ export const PLAN_PRICES: Record<PlanTier, string> = {
  * be quoted in the unit the buyer thinks in.
  */
 export const PLAN_YEARLY_PRICES: Record<PlanTier, string> = {
+  solo: "€290",
   starter: "€690",
   growth: "€1,990",
   scale: "Let's talk",
@@ -198,7 +225,8 @@ export function intervalForSubscription(sub: IntervalSource | null | undefined):
   const recurring = price?.recurring?.interval;
   if (recurring === "year" || recurring === "month") return recurring;
   const id = price?.id;
-  if (id && (id === process.env.STRIPE_PRICE_STARTER_YEARLY || id === process.env.STRIPE_PRICE_GROWTH_YEARLY)) return "year";
+  const yearly = [process.env.STRIPE_PRICE_SOLO_YEARLY, process.env.STRIPE_PRICE_STARTER_YEARLY, process.env.STRIPE_PRICE_GROWTH_YEARLY];
+  if (id && yearly.includes(id)) return "year";
   return sub?.metadata?.interval === "year" ? "year" : "month";
 }
 
@@ -214,8 +242,10 @@ export function planChargeLabel(tier: PlanTier, interval: BillingInterval): stri
 
 /** One line on who each rung is for. Mirrors `desc` in the pricing data. */
 export const PLAN_TAGLINES: Record<PlanTier, string> = {
+  solo:
+    "For one site and a couple of articles a week. Everything in Managed, in smaller amounts.",
   starter:
-    "No API keys to manage, because model and data costs are included. For solo operators and agencies running one or two brands.",
+    "No API keys to manage, because model and data costs are included. For an article or more a day, on up to three sites.",
   growth:
     "For agencies running content across a full client roster. Everything metered on output, not seats or workspaces.",
   scale:
@@ -246,6 +276,17 @@ export const PLAN_TAGLINES: Record<PlanTier, string> = {
  * (2026-09-02, see lib/publishing/attribution.ts).
  */
 export const PLAN_FEATURES: Record<PlanTier, string[]> = {
+  solo: [
+    "10 articles / month included, at the pace you set",
+    "1 site",
+    "€2 per additional article",
+    `${PLAN_TRACKED_KEYWORDS.solo} keywords ranked every night`,
+    `${PLAN_GEO_QUESTIONS.solo} AI visibility questions, asked every week`,
+    `${PLAN_RESEARCH_RUNS.solo} keyword research runs and ${PLAN_AI_EDITS.solo} AI edits / month`,
+    "No API keys needed, costs included",
+    "Voice profile, CMS connections, Claude and ChatGPT: every feature",
+    "Email support",
+  ],
   starter: [
     "100 articles / month included, at the pace you set per site",
     "Articles publish without the AltoRank line",
@@ -253,7 +294,10 @@ export const PLAN_FEATURES: Record<PlanTier, string[]> = {
     "€0.60 per additional article",
     "No API keys needed, costs included",
     "Voice profile training",
-    "Keyword research + rank tracking",
+    `Keyword research, ${PLAN_RESEARCH_RUNS.starter} runs / month`,
+    `${PLAN_TRACKED_KEYWORDS.starter} keywords ranked every night and ${PLAN_GEO_QUESTIONS.starter} AI visibility questions, per site`,
+    `${PLAN_AI_EDITS.starter} AI edits / month`,
+    "Works from Claude and ChatGPT: connect your account",
     "CMS connection set up with you (10 platforms, git, webhook)",
     "Email support",
   ],
@@ -262,7 +306,7 @@ export const PLAN_FEATURES: Record<PlanTier, string[]> = {
     "400 articles / month included, at the pace you set per site",
     "Unlimited workspaces: a site or a client each",
     "€0.45 per additional article",
-    "Role-based permissions for your team",
+    `${PLAN_RESEARCH_RUNS.growth} keyword research runs and ${PLAN_AI_EDITS.growth?.toLocaleString("en-US")} AI edits / month`,
     "Priority support, same-day",
     "Onboarding call and migration help",
   ],

@@ -8,6 +8,8 @@ vi.mock("@/lib/auth/require-auth", () => ({
   requireAuth: async () => ({ user: { id: "u1", email: "person@example.com" }, accountId: "acc1" }),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({}) }));
+const takeFreeUse = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/billing/free-limits", () => ({ takeFreeUse }));
 vi.mock("@/lib/workspace-scope", () => ({ getScopedWorkspaceId: async () => null }));
 vi.mock("@/lib/tools/rate-limit", () => ({ takeToolRateLimit: () => ({ allowed: true }) }));
 
@@ -27,6 +29,7 @@ describe("feedback recipient", () => {
   beforeEach(() => {
     sendPlainEmail.mockReset();
     sendPlainEmail.mockResolvedValue("em_1");
+    takeFreeUse.mockReset().mockResolvedValue({ ok: true });
     process.env.RESEND_API_KEY = "re_test";
   });
   afterEach(() => {
@@ -55,6 +58,15 @@ describe("feedback recipient", () => {
     delete process.env.FEEDBACK_EMAIL;
     const res = await integrationPOST(req({ integrationId: "ghost", integrationName: "Ghost" }));
     expect(res.status).toBe(503);
+    expect(sendPlainEmail).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a free account over its daily feedback, and says why", async () => {
+    process.env.FEEDBACK_EMAIL = "ops@example.com";
+    takeFreeUse.mockResolvedValue({ ok: false, error: "That is as much feedback as we can take in a day." });
+    const res = await feedbackPOST(req({ message: "it broke" }));
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toContain("as much feedback");
     expect(sendPlainEmail).not.toHaveBeenCalled();
   });
 

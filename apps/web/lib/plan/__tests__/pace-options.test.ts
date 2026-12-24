@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { describePace, maxAllowedPace, paceAllowed, paceMeaning, paceOptions, planNeededFor, PACE_OPTIONS } from "../pace-options";
 import { FREE_TIER_PACE, MAX_PACE, monthlyFromPace } from "@/lib/content/pace";
 
@@ -115,5 +115,27 @@ describe("paceOnDowngrade", () => {
     expect(paceOnDowngrade(3, "starter")).toBeNull();
     expect(paceOnDowngrade(null, "starter")).toBeNull();
     expect(paceOnDowngrade(25, "growth")).toBeNull();
+  });
+});
+
+describe("Solo's pace", () => {
+  it("is suggested for a small month only while it is on sale", () => {
+    expect(planNeededFor(9)).toBe("starter");
+    vi.stubEnv("STRIPE_PRICE_SOLO", "price_solo_m");
+    expect(planNeededFor(9)).toBe("starter");
+    vi.stubEnv("STRIPE_PRICE_SOLO_YEARLY", "price_solo_y");
+    expect(planNeededFor(9)).toBe("solo");
+    expect(planNeededFor(11)).toBe("starter");
+    vi.unstubAllEnvs();
+  });
+
+  it("slows a site that comes down to it, and lets go of it on the way up", async () => {
+    const { paceOnDowngrade, paceOnUpgrade } = await import("../pace-options");
+    expect(paceOnDowngrade(14, "solo")).toBe(2);
+    expect(paceOnDowngrade(2, "solo")).toBeNull();
+    expect(paceOnUpgrade(2, "solo", "starter")).toBe(14);
+    expect(paceOnUpgrade(1, "solo", "starter")).toBeNull();
+    expect(paceOnUpgrade(0, "solo", "starter")).toBeNull();
+    expect(paceOnUpgrade(2, "starter", "growth")).toBeNull();
   });
 });

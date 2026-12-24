@@ -32,12 +32,14 @@ export function StartAuditButton({ workspaceId }: { workspaceId: string }) {
       size="sm"
       variant="accent"
       disabled={pending}
-      onClick={() => ask ? ask("audit") :
+      onClick={() =>
         startTransition(async () => {
           try {
             const res = await startDomainAudit(workspaceId);
             if (!res.ok) {
-              toast.error(res.error, { duration: 12_000 });
+              // The free one this month is used: offer the trial that opens more.
+              if (ask && res.trial) ask("audit");
+              else toast.error(res.error, { duration: 12_000 });
               return;
             }
             posthog.capture("audit_started", { workspace_id: workspaceId });

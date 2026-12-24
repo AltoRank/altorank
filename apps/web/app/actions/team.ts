@@ -19,6 +19,7 @@ import {
 import { readMemberSites } from "@/lib/team/member-sites";
 import { z } from "zod";
 import crypto from "node:crypto";
+import { FREE_OPEN_INVITES, onFreeLimits, takeFreeUse } from "@/lib/billing/free-limits";
 
 // Every action here is owner/admin only, checked on the server. The Team page
 // hides the controls from editors as well, but hiding is presentation; these
@@ -55,7 +56,10 @@ export type InviteResult = {
   emailError: string | null;
 };
 
-export async function inviteMember(formData: FormData): Promise<InviteResult> {
+/** A free account over its invite limit: as data, because a thrown message is a digest in production. */
+export type InviteRefused = { refused: string };
+
+export async function inviteMember(formData: FormData): Promise<InviteResult | InviteRefused> {
   const { user, accountId } = await requireAuth(["owner", "admin"]);
 
   const supabase = await createClient();
@@ -105,6 +109,25 @@ export async function inviteMember(formData: FormData): Promise<InviteResult> {
     .ilike("email", parsed.email)
     .is("accepted_at", null)
     .maybeSingle();
+
+  // Every press sends an email from our domain, to an address nobody has
+  // confirmed, with a name the sender chose. Without a plan that is limited:
+  // so many open at once, and so many a day, sending one again included.
+  const who = { accountId, userEmail: user.email ?? null };
+  if (!pending && (await onFreeLimits(supabase, who))) {
+    const { count, error: openError } = await supabase
+      .from("invites")
+      .select("id", { count: "exact", head: true })
+      .eq("account_id", accountId)
+      .is("accepted_at", null)
+      .gt("expires_at", new Date().toISOString());
+    if (openError) throw new Error(openError.message);
+    if ((count ?? 0) >= FREE_OPEN_INVITES) {
+      return { refused: `You have ${FREE_OPEN_INVITES} invites waiting for an answer, which is the most a free account can have. Take one back, or wait for a reply.` };
+    }
+  }
+  const use = await takeFreeUse(supabase, "free-invite", who);
+  if (!use.ok) return { refused: use.error };
 
   const token = (pending?.token as string | undefined) ?? crypto.randomBytes(32).toString("hex");
 

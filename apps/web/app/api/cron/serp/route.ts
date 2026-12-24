@@ -6,7 +6,9 @@ import { syncBacklinks } from "@/lib/seo/backlinks";
 import { createServiceClient } from "@/lib/supabase/server";
 import { postRankingTasks } from "@/lib/seo/serp";
 import type { Workspace } from "@/lib/types";
-import { selectTrackedKeywords, TRACK_CAP } from "@/lib/seo/tracked-keywords";
+import { selectTrackedKeywords } from "@/lib/seo/tracked-keywords";
+import { trackedKeywordCap } from "@/lib/billing/plan-volumes";
+import { siteNotCovered } from "@/lib/billing/covered-sites";
 import { observedCron } from "@/lib/observability/cron";
 
 /**
@@ -87,6 +89,11 @@ async function run(request: Request) {
       });
       continue;
     }
+    if (await siteNotCovered(supabase, quota, { accountId: ws.account_id as string, workspaceId: ws.id })) {
+      results.push({ workspaceId: ws.id, domain: ws.domain, checked: 0, skipped: "the plan covers another of this account's sites" });
+      continue;
+    }
+    const cap = trackedKeywordCap(quota);
 
     // Billed to this workspace through a spend scope (lib/billing/spend-scope.ts),
     // not the process-global reporter that whatever else ran armed over.
@@ -112,7 +119,7 @@ async function run(request: Request) {
         // Planned and shipped terms plus the article keywords, newest first,
         // capped. The same selection the found-live receipt reads before it
         // tells a customer a term is tracked: see lib/seo/tracked-keywords.ts.
-        const { keywords, error: kwError } = await selectTrackedKeywords(supabase, ws.id);
+        const { keywords, error: kwError } = await selectTrackedKeywords(supabase, ws.id, cap);
 
         if (kwError) {
           results.push({
@@ -124,8 +131,8 @@ async function run(request: Request) {
           return;
         }
 
-        if (keywords.length === TRACK_CAP) {
-          console.warn(`[serp] workspace ${ws.domain}: tracking capped at ${TRACK_CAP} keywords`);
+        if (keywords.length === cap) {
+          console.warn(`[serp] workspace ${ws.domain}: tracking capped at ${cap} keywords`);
         }
         if (keywords.length === 0) {
           results.push({

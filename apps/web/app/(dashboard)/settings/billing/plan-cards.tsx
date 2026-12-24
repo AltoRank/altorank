@@ -8,6 +8,7 @@ import { createCheckoutSession, createBillingPortalSession } from "@/app/actions
 import { planCardRelation, type BillingInterval } from "@/lib/billing/plan-interval";
 import { trackStep } from "@/lib/onboarding/track-step";
 import { currentViewport } from "@/lib/onboarding/step-props";
+import type { PlanTier, SelfServePlan } from "@/lib/stripe";
 
 /**
  * The ladder, on the page where you buy it.
@@ -22,10 +23,8 @@ import { currentViewport } from "@/lib/onboarding/step-props";
  * pulls in the Stripe SDK, which must not reach the client bundle.
  */
 
-type SelfServePlan = "starter" | "growth";
-
 export type PlanCard = {
-  tier: "starter" | "growth" | "scale";
+  tier: PlanTier;
   label: string;
   monthly: string;
   yearly: string;
@@ -45,10 +44,11 @@ export function PlanCards({
   cancelHandledBelow = false,
   trialEligible = false,
   trialEndsLabel = null,
+  siteCount = 0,
 }: {
   plans: PlanCard[];
   /** The tier actually being paid for, or null when nothing is. */
-  currentTier: "starter" | "growth" | "scale" | null;
+  currentTier: PlanTier | null;
   /**
    * Monthly or yearly, for the tier being paid for. Null when nothing is paid
    * for or Stripe could not say; the tier alone then decides "your plan".
@@ -93,6 +93,8 @@ export function PlanCards({
   trialEligible?: boolean;
   /** "Trial ends in 3 days" while the current plan is a trial, else null. */
   trialEndsLabel?: string | null;
+  /** Sites on the account: the one-site plan says what happens to the others. */
+  siteCount?: number;
 }) {
   const [pending, start] = useTransition();
   const locked = canManage === false;
@@ -131,8 +133,10 @@ export function PlanCards({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-[12.5px] text-ink-3">
-          Billing is per account, not per workspace — one plan covers every workspace
-          in the list.
+          Billing is per account, not per workspace.{" "}
+          {plans.some((p) => p.tier === "solo")
+            ? "Solo covers one workspace; the other plans cover all of yours, up to the number they include."
+            : "One plan covers every workspace in the list."}
         </div>
         <div className="flex self-start rounded-[7px] border border-line p-0.5 text-[12px]">
           {(["month", "year"] as const).map((iv) => (
@@ -150,7 +154,7 @@ export function PlanCards({
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className={cn("grid gap-4", plans.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3")}>
         {plans.map((p) => {
           // "Current" means paid for, not merely stored: `plan` defaults to
           // starter on an empty row, and presenting that default as a purchase
@@ -208,6 +212,13 @@ export function PlanCards({
                   </li>
                 ))}
               </ul>
+
+              {p.tier === "solo" && siteCount > 1 && (
+                <p className="m-0 mt-3 text-[12px] leading-relaxed text-ink-2" data-testid="solo-sites-note">
+                  You have {siteCount} sites. {p.label} writes for one of them: the oldest that is not paused. The
+                  others stay here to read and edit.
+                </p>
+              )}
 
               {/* Pushed to the bottom so the buttons line up across cards whose
                   feature lists are different lengths. */}

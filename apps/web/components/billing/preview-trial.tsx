@@ -12,7 +12,7 @@ const prompts = {
   plan: ["Continue with AltoRank", "Keep writing, researching and publishing from this workspace."],
   draft: ["Write another article", "Your preview includes one draft. Start a trial to write more from your plan."],
   research: ["Research more keywords", "A trial unlocks fresh keyword ideas, search volume and difficulty. Your saved results stay free."],
-  audit: ["Run a fresh site audit", "Start a trial to crawl the site again. You can still read your saved report."],
+  audit: ["Run a fresh site audit", "You have used this month's free audit. Start a trial to crawl the site again, or keep reading your saved report."],
   automate: ["Plan and automate articles", "Set a publishing schedule and generate more drafts during your trial."],
   rewrite: ["Rewrite with AI", "A trial unlocks AI editing and image generation. You can still edit and export by hand."],
   publish: ["Publish more articles", "Your preview includes one CMS delivery. Start a trial for further publishing."],
@@ -22,10 +22,12 @@ const PreviewTrial = createContext<((action: Action) => void) | null>(null);
 export const usePreviewTrial = () => useContext(PreviewTrial);
 
 /** The dashboard stays mounted behind checkout. The client never grants access. */
-export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded = false }: {
+export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded = false, solo = false }: {
   children: React.ReactNode; enabled: boolean; canBuy: boolean; site?: string;
   /** VAT is switched on for checkout (STRIPE_TAX_ENABLED), read on the server. */
   taxAdded?: boolean;
+  /** Solo is on sale here (lib/stripe.ts soloOnSale), read on the server. */
+  solo?: boolean;
 }) {
   const [prompt, setPrompt] = useState<{ action: Action; returnTo: string } | null>(null);
   useEffect(() => {
@@ -47,7 +49,7 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded
     <PreviewTrial.Provider value={enabled ? ask : null}>
       {enabled && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2 text-sm text-ink-2">
-          <span><strong className="text-ink">Free preview</strong> · One draft and one manual CMS delivery</span>
+          <span><strong className="text-ink">Free preview</strong> · One draft, one CMS delivery and a site audit each month</span>
           {canBuy ? (
             <button type="button" className="font-medium text-accent-ink underline underline-offset-2" onClick={() => ask("plan")}>
               View {TRIAL_DAYS}-day trial
@@ -60,7 +62,7 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded
         <Dialog open onOpenChange={(open) => { if (!open) setPrompt(null); }} title={prompts[prompt.action][0]} description={prompts[prompt.action][1]}
           // The card form opens inside this box: taller than a short window, its title left the screen.
           className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-          {canBuy ? <TrialOffer returnTo={prompt.returnTo} compact surface="preview" taxAdded={taxAdded} /> :
+          {canBuy ? <TrialOffer returnTo={prompt.returnTo} compact surface="preview" taxAdded={taxAdded} solo={solo} /> :
             <p className="text-sm">Ask the account owner to start the trial.</p>}
           <button type="button" className="mt-4 text-sm text-ink-2 underline underline-offset-2" onClick={() => setPrompt(null)}>
             Keep exploring for free

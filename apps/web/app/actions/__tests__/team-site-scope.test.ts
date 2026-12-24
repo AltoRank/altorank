@@ -58,6 +58,8 @@ function reads(table: string) {
   return q as never;
 }
 
+// These accounts have a plan; the free limits are in team-invite.test.ts.
+vi.mock("@/lib/billing/free-limits", () => ({ FREE_OPEN_INVITES: 20, onFreeLimits: async () => false, takeFreeUse: async () => ({ ok: true }) }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     from: (table: string) => ({
