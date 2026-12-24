@@ -20,19 +20,26 @@
 // windows and is not written to. Both are "Workspace status" mail, so the
 // unsubscribe link in the footer stops them.
 //
+// With the free dashboard on (FREE_PREVIEW_ENABLED) there is no gate: the
+// first visit is the owner opening the dashboard with a draft written
+// (app/api/onboard/step), and the same two emails say what that person has.
+// They read "you read the article" and led to a setup page that names no next
+// article, until 2026-12-24.
+//
 // Run from the generate cron, beside the other things the schedule has to
 // say out loud (./schedule-events.ts). Neither can fail the run.
 
 import { marketName } from "@/lib/onboarding/locale";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountRecipients } from "./account-recipients";
-import { emailHeader, esc, trialGateUrl } from "./article-emails";
+import { articleUrl, emailHeader, esc, keywordsUrl, trialGateUrl } from "./article-emails";
 import { emailButton, emailParagraph, EMAIL_INK_2, EMAIL_INK_3 } from "./layout";
 import { describeSendOutcome, sendOnce, type RenderedEmail } from "./send-once";
 import { whyUrl } from "./why-link";
 import { accountTrialGate } from "@/lib/billing/body-lock";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { priceLabel } from "@/lib/billing/trial-offer";
-import { TRIAL_DAYS } from "@/lib/stripe";
+import { soloOnSale, TRIAL_DAYS } from "@/lib/stripe";
 import { GATE_REASON_LABELS } from "@/lib/onboarding/gate-answer";
 import { gateAnswered } from "@/lib/onboarding/gate-answer-store";
 import { nextArticles } from "@/lib/onboarding/next-articles";
@@ -77,6 +84,7 @@ export interface NextTopic {
 export interface GateFollowupFacts {
   workspaceId: string;
   domain: string | null;
+  articleId: string;
   /** The first article's title. */
   title: string;
   /** The owner put the first article on their own site (lib/found-on-site). */
@@ -93,10 +101,14 @@ function searched(volume: number | null, market?: string | null): string {
   return volume && volume > 0 ? `, searched about ${volume.toLocaleString("en")} times a month${market ? ` in ${market}` : ""}` : "";
 }
 
+/** What the trial costs after it: the cheapest plan on sale, "from" when there is one below Managed. */
+const thenPrice = () => (soloOnSale() ? `from ${priceLabel("month", "solo")}` : priceLabel("month"));
+
 /** A day after the gate: what the trial would write next, by name. */
 export function renderGateFollowupTopics(a: GateFollowupFacts, recipient: string): RenderedEmail {
   const site = a.domain ?? "your site";
   const why = whyUrl(a.workspaceId, recipient);
+  const preview = freePreviewEnabled();
   return {
     subject: `Your next articles for ${site}`,
     preheader: a.topics.length > 1 ? `${a.topics[0].term} and ${a.topics.length - 1} more are ready to write.` : `${a.topics[0]?.term ?? "The next one"} is ready to write.`,
@@ -104,20 +116,21 @@ export function renderGateFollowupTopics(a: GateFollowupFacts, recipient: string
     html:
       emailHeader(site, "Your next articles") +
       emailParagraph(
-        `The first article we wrote for <strong>${esc(site)}</strong>, “${esc(a.title)}”, is still in your account.` +
+        `The first article we wrote for <strong>${esc(site)}</strong>, “${esc(a.title)}”, is ${preview ? "in your dashboard. It can be edited and exported without a card" : "still in your account"}.` +
           (a.live ? ` You put it on your site, so it can already be found.` : ""),
       ) +
       emailParagraph(`One article gets found for one search. A site gets found by adding one every week. These are ready to write next:`) +
       a.topics.map((t) => emailParagraph(`<strong>${esc(t.term)}</strong>${esc(searched(t.volume, a.market))}`)).join("") +
-      emailParagraph(`The ${TRIAL_DAYS}-day trial writes them. A card is required, €0 is charged today, then ${esc(priceLabel("month"))} unless you cancel first.`) +
-      emailButton(trialGateUrl(), "See your next articles") +
+      emailParagraph(`The ${TRIAL_DAYS}-day trial writes them. A card is required, €0 is charged today, then ${esc(thenPrice())} unless you cancel first.`) +
+      emailButton(preview ? keywordsUrl() : trialGateUrl(), "See your next articles") +
       (why ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:${EMAIL_INK_3};">Not for you? ${link(why, "Tell us what stopped you")}. It takes one click.</p>` : ""),
   };
 }
 
 /** Four days after the gate: the one question, each answer a link. */
-export function renderGateFollowupWhy(a: Pick<GateFollowupFacts, "workspaceId" | "domain">, recipient: string): RenderedEmail {
+export function renderGateFollowupWhy(a: Pick<GateFollowupFacts, "workspaceId" | "domain" | "articleId">, recipient: string): RenderedEmail {
   const site = a.domain ?? "your site";
+  const preview = freePreviewEnabled();
   const answers = GATE_REASONS.map((reason) => {
     const href = whyUrl(a.workspaceId, recipient, reason);
     return href ? `<p style="margin:0 0 8px;font-size:14px;line-height:1.5;">${link(href, GATE_REASON_LABELS[reason])}</p>` : "";
@@ -129,11 +142,13 @@ export function renderGateFollowupWhy(a: Pick<GateFollowupFacts, "workspaceId" |
     html:
       emailHeader(site, "What stopped you?") +
       emailParagraph(
-        `You read the article we wrote for <strong>${esc(site)}</strong> and did not start the trial. That is fine. We would like to know why, so we fix the right thing.`,
+        (preview
+          ? `Your first article for <strong>${esc(site)}</strong> is written and your dashboard is open, but you have not started the trial.`
+          : `You read the article we wrote for <strong>${esc(site)}</strong> and did not start the trial.`) + ` That is fine. We would like to know why, so we fix the right thing.`,
       ) +
       emailParagraph(`Pick the closest one:`) +
       answers +
-      `<p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:${EMAIL_INK_3};">Your article stays in your account either way: ${link(trialGateUrl(), "open it")}.</p>`,
+      `<p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:${EMAIL_INK_3};">Your article stays in your account either way: ${link(preview ? articleUrl(a.articleId) : trialGateUrl(), "open it")}.</p>`,
   };
 }
 
@@ -153,6 +168,7 @@ export async function gateFollowupFacts(supabase: SupabaseClient, workspaceId: s
   return {
     workspaceId,
     domain,
+    articleId: article.id,
     title: article.title,
     live: article.status === "live",
     topics: names.map((term) => ({ term, volume: volumes.get(term.trim().toLowerCase()) ?? null })),

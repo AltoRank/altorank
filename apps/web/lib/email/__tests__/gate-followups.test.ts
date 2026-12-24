@@ -75,6 +75,7 @@ describe("the two emails", () => {
   const facts = {
     workspaceId: WS,
     domain: "acme-clinic.example",
+    articleId: "a1",
     title: "Trigger Finger: Causes & Treatment",
     live: false,
     topics: [{ term: "trigger finger treatment", volume: 4400 }, { term: "knee support for torn meniscus", volume: null }],
@@ -94,6 +95,27 @@ describe("the two emails", () => {
     expect(e.html).not.toMatch(/\b(traffic|rank(s|ed|ing)?|visitors|guarantee[ds]?)\b/i);
     expect(e.html).toContain("/why?w=" + WS);
     expect(e.footerNote).toContain("At most one more email follows");
+  });
+
+  it("on the free dashboard, says what is free and leads where the next articles and the draft are", () => {
+    vi.stubEnv("FREE_PREVIEW_ENABLED", "1");
+    const next = renderGateFollowupTopics(facts, "owner@acme.example");
+    expect(next.html).toContain("is in your dashboard. It can be edited and exported without a card.");
+    expect(next.html).toContain('href="https://app.altorank.co/keywords"');
+    expect(next.html).not.toContain("/onboarding");
+    const why = renderGateFollowupWhy(facts, "owner@acme.example");
+    expect(why.html).toContain("your dashboard is open, but you have not started the trial.");
+    // Opening the dashboard is not reading the article.
+    expect(why.html).not.toContain("You read the article");
+    expect(why.html).toContain('href="https://app.altorank.co/content/a1"');
+    vi.unstubAllEnvs();
+  });
+
+  it("quotes the cheapest plan on sale", () => {
+    vi.stubEnv("STRIPE_PRICE_SOLO", "price_solo");
+    vi.stubEnv("STRIPE_PRICE_SOLO_YEARLY", "price_solo_yearly");
+    expect(renderGateFollowupTopics(facts, "owner@acme.example").html).toContain("€0 is charged today, then from €29/month unless you cancel first");
+    vi.unstubAllEnvs();
   });
 
   it("says so when the owner already put the first article on their site", () => {
