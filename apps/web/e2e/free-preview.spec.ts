@@ -102,6 +102,21 @@ test("the owner can explore and edit only their first setup draft without checko
     }
   }
 
+  // Locked pages open the same offer, and AI visibility says what it would measure.
+  await page.goto("/geo");
+  await expect(page.getByTestId("geo-locked")).toContainText("Do they name you?");
+  await expect(page.getByText("Mention rate", { exact: true })).toHaveCount(0);
+  for (const [path, button, title] of [
+    ["/geo", "See the 7-day trial", "Track your AI visibility"],
+    ["/backlinks", "Check my backlinks", "Check your backlinks"],
+    ["/voice", "Train new voice", "Train your brand voice"],
+  ] as const) {
+    await page.goto(path);
+    await page.getByRole("button", { name: button, exact: true }).first().click();
+    await expect(page.getByRole("dialog").getByRole("heading", { name: title })).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Keep exploring for free" }).click();
+  }
+
   // Check real persisted usage signals, including the action that opened the offer.
   // Browser actions can arrive out of order or more than once.
   await expect.poll(async () => {
@@ -109,7 +124,7 @@ test("the owner can explore and edit only their first setup draft without checko
       .eq("source", "onboarding.step").eq("account_id", signedIn.accountId);
     if (error) throw new Error(error.message);
     return data.map(({ context }) => context.step === "preview_action_blocked" ? context.action : context.step);
-  }).toEqual(expect.arrayContaining(["preview_opened", "preview_draft_saved", "research", "draft", "offer_seen"]));
+  }).toEqual(expect.arrayContaining(["preview_opened", "preview_draft_saved", "research", "draft", "visibility", "backlinks", "voice", "offer_seen"]));
 
   const { data: other, error } = await admin().from("articles")
     .insert({ workspace_id: signedIn.workspaces[0].id, title: "Another draft", slug: "another-draft", status: "draft" })

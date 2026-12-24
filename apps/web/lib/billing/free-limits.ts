@@ -15,14 +15,23 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getQuota } from "./quota";
 import type { SpendDecision } from "./spend-gate";
-import { returnDoor, takeDoor, type FreeDoor } from "./spend-doors";
+import { DOOR_LIMITS, returnDoor, takeDoor, type FreeDoor } from "./spend-doors";
 
 /** Invites waiting for an answer that an account without a plan may have at once. */
 export const FREE_OPEN_INVITES = 20;
 
+/** The free preview in one line, for the bar over the dashboard. The counts are the limits' own. */
+export function freePreviewIncludes(): string {
+  const count = (door: FreeDoor, noun: string) => {
+    const { limit } = DOOR_LIMITS[door][0];
+    return `${limit} ${noun}${limit === 1 ? "" : "s"}`;
+  };
+  return `One draft and one CMS delivery, plus ${count("free-audit", "site audit")} and ${count("free-report", "report")} every 30 days`;
+}
+
 export type FreeUse =
   | { ok: true; /** Whether this account is counted at all. */ counted: boolean; giveBack: () => Promise<void> }
-  | { ok: false; error: string };
+  | { ok: false; error: string; /** A trial or a plan lifts the limit, so the screen offers one. */ trial: true };
 
 export interface FreeUser {
   /** The account that owns the site, or the signed-in one for account-level work. */
@@ -46,7 +55,7 @@ export async function onFreeLimits(supabase: SupabaseClient, who: FreeUser): Pro
 export async function takeFreeUse(supabase: SupabaseClient, door: FreeDoor, who: FreeUser): Promise<FreeUse> {
   if (!(await onFreeLimits(supabase, who))) return { ok: true, counted: false, giveBack: nothingToReturn };
   const taken = await takeDoor(door, { accountId: who.accountId, workspaceId: who.workspaceId });
-  if (!taken.allowed) return { ok: false, error: taken.message };
+  if (!taken.allowed) return { ok: false, error: taken.message, trial: true };
   return { ok: true, counted: true, giveBack: () => returnDoor(door, who.accountId, taken.useId) };
 }
 

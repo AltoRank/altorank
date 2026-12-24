@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { inviteMember } from "@/app/actions/team";
 import { Button, Icons, Dialog } from "@/components/ui";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { WorkspaceAccessPicker } from "@/components/settings/workspace-access-picker";
 import { INVITABLE_ROLES, ROLE_LABEL, EDITOR_LIMITS_COPY } from "@/lib/team/access";
@@ -27,6 +28,7 @@ export function InviteMemberForm({ limited = false }: { limited?: boolean } = {}
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<string[]>([]);
   const [pending, startTransition] = useTransition();
+  const ask = usePreviewTrial();
   const formRef = useRef<HTMLFormElement>(null);
 
   return (
@@ -45,7 +47,11 @@ export function InviteMemberForm({ limited = false }: { limited?: boolean } = {}
               try {
                 const result = await inviteMember(fd);
                 if ("refused" in result) {
-                  toast.error(result.refused, { duration: 10_000 });
+                  if (ask && result.trial) {
+                    // One box at a time: the offer opens in place of this one.
+                    setOpen(false);
+                    ask("invite");
+                  } else toast.error(result.refused, { duration: 10_000 });
                   return;
                 }
                 // "Sent" only when it was. A refused email still leaves a

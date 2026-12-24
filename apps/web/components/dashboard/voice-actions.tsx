@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button, Icons, Dialog } from "@/components/ui";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { useOnboarding } from "@/components/onboarding/use-onboarding";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { createVoiceProfile } from "@/app/actions/voice";
@@ -20,6 +21,7 @@ export function VoiceActions({ workspaces }: VoiceActionsProps) {
   const { active } = useWorkspace();
   const target = active ?? workspaces[0] ?? null;
   const [open, setOpen] = useState(false);
+  const ask = usePreviewTrial();
   const [pending, setPending] = useState(false);
   const onboarding = useOnboarding();
   const router = useRouter();
@@ -58,7 +60,7 @@ export function VoiceActions({ workspaces }: VoiceActionsProps) {
       <Button
         variant="accent"
         data-onboarding="train-voice"
-        onClick={() => setOpen(true)}
+        onClick={() => ask ? ask("voice") : setOpen(true)}
       >
         <Icons.plus size={14} />
         Train new voice

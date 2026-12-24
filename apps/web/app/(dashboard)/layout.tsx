@@ -20,6 +20,7 @@ import { entitledToScheduledWork } from "@/lib/billing/quota";
 import { trialGateState, trialThenLabel } from "@/lib/billing/trial";
 import { PreviewTrialProvider } from "@/components/billing/preview-trial";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { freePreviewIncludes } from "@/lib/billing/free-limits";
 import { openBeforeTrial, REQUEST_PATH_HEADER } from "@/lib/billing/gate-paths";
 import { usageLine } from "@/lib/billing/usage-line";
 import { siteAllowanceFrom } from "@/lib/workspaces/allowance";
@@ -350,7 +351,7 @@ export default async function DashboardLayout({
             lines the page title up with the mark. */}
         <div className="flex flex-col min-h-0 min-w-0 overflow-x-hidden bg-bg">
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled} solo={soloOnSale()}>
+            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled} solo={soloOnSale()} included={freePreviewIncludes()}>
               {children}
             </PreviewTrialProvider>
           </main>

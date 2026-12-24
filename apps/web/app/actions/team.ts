@@ -57,7 +57,7 @@ export type InviteResult = {
 };
 
 /** A free account over its invite limit: as data, because a thrown message is a digest in production. */
-export type InviteRefused = { refused: string };
+export type InviteRefused = { refused: string; /** A trial or a plan lifts the limit. */ trial?: boolean };
 
 export async function inviteMember(formData: FormData): Promise<InviteResult | InviteRefused> {
   const { user, accountId } = await requireAuth(["owner", "admin"]);
@@ -123,11 +123,11 @@ export async function inviteMember(formData: FormData): Promise<InviteResult | I
       .gt("expires_at", new Date().toISOString());
     if (openError) throw new Error(openError.message);
     if ((count ?? 0) >= FREE_OPEN_INVITES) {
-      return { refused: `You have ${FREE_OPEN_INVITES} invites waiting for an answer, which is the most a free account can have. Take one back, or wait for a reply.` };
+      return { refused: `You have ${FREE_OPEN_INVITES} invites waiting for an answer, which is the most a free account can have. Take one back, or wait for a reply.`, trial: true };
     }
   }
   const use = await takeFreeUse(supabase, "free-invite", who);
-  if (!use.ok) return { refused: use.error };
+  if (!use.ok) return { refused: use.error, trial: use.trial };
 
   const token = (pending?.token as string | undefined) ?? crypto.randomBytes(32).toString("hex");
 

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { inputClass, removeButtonClass, Toggle } from "@/components/settings/fields";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { addGeoPrompt, removeGeoPrompt, setGeoTracking } from "@/app/actions/geo";
 
 /**
@@ -31,8 +32,10 @@ export function GeoSetup({
   const [on, setOn] = useState(tracking);
   const [draft, setDraft] = useState("");
   const [pending, startTransition] = useTransition();
+  const ask = usePreviewTrial();
 
   function toggle(next: boolean) {
+    if (ask && next) return ask("visibility");
     setOn(next);
     startTransition(async () => {
       const res = await setGeoTracking(workspaceId, next);
@@ -84,7 +87,7 @@ export function GeoSetup({
 
       <Toggle
         label="Track AI visibility for this site"
-        hint="A new sweep starts once a week. Paid plans only."
+        hint={ask ? "Starts with the trial. Questions you add now are kept for it." : "A new sweep starts once a week. Paid plans only."}
         checked={on}
         onChange={toggle}
       />

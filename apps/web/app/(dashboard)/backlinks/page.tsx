@@ -6,7 +6,7 @@ import { ExchangeRequestForm } from "@/components/dashboard/exchange-actions";
 import { ExchangeMarketplace } from "@/components/dashboard/exchange-marketplace";
 import { getOpenRequests } from "@/lib/queries/exchange";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { BacklinkFreshness } from "@/components/dashboard/backlink-freshness";
+import { BacklinkFreshness, BacklinksEmpty } from "@/components/dashboard/backlink-freshness";
 import { BacklinkFilters } from "@/components/dashboard/backlink-filters";
 import { ExportCsv } from "@/components/dashboard/export-csv";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
@@ -216,11 +216,11 @@ export default async function BacklinksPage({ searchParams }: Props) {
                     {params.status ? (
                       <>No {params.status} links right now.</>
                     ) : (
-                      <span className="inline-block max-w-[56ch] leading-[1.6]">
+                      <BacklinksEmpty><span className="inline-block max-w-[56ch] leading-[1.6]">
                         No backlinks tracked yet. They come from DataForSEO&rsquo;s backlink index, read once a week
                         inside the nightly rank run; Check now looks the site up immediately. A site with no links in
                         the index shows an empty table, not a zero.
-                      </span>
+                      </span></BacklinksEmpty>
                     )}
                   </td>
                 </tr>

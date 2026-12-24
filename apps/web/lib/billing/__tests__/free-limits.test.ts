@@ -8,7 +8,7 @@ const getQuota = vi.hoisted(() => vi.fn());
 vi.mock("../quota", async (original) => ({ ...(await original<object>()), getQuota }));
 vi.mock("../default-spend", () => ({ spendClient: () => null, recordSpendByDefault: vi.fn() }));
 
-import { freeAuditOpen, takeFreeAudit, takeFreeUse } from "../free-limits";
+import { freeAuditOpen, freePreviewIncludes, takeFreeAudit, takeFreeUse } from "../free-limits";
 import { resetDoorMemory, type FreeDoor } from "../spend-doors";
 import type { SpendDecision } from "../spend-gate";
 
@@ -30,7 +30,7 @@ describe("takeFreeUse", () => {
   ])("%s: %i, then a refusal that names the number", async (door, limit) => {
     for (let i = 0; i < limit; i++) expect((await takeFreeUse(db, door, who)).ok).toBe(true);
     const refused = await takeFreeUse(db, door, who);
-    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining(`${limit} `) });
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining(`${limit} `), trial: true });
     // Another account is counted apart.
     expect((await takeFreeUse(db, door, { ...who, accountId: "other" })).ok).toBe(true);
   });
@@ -47,6 +47,10 @@ describe("takeFreeUse", () => {
       if (use.ok) await use.giveBack();
     }
   });
+});
+
+it("says what the preview holds with the limits' own numbers", () => {
+  expect(freePreviewIncludes()).toBe("One draft and one CMS delivery, plus 1 site audit and 2 reports every 30 days");
 });
 
 describe("the monthly site audit", () => {

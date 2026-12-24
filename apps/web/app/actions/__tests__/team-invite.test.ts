@@ -14,7 +14,7 @@ let insertError: { message: string } | null = null;
 /** The pending invite the action should find and reuse, when there is one. */
 let pendingInvite: { id: string; token: string } | null = null;
 /** What the free limits answer: an account with a plan by default. */
-const free = vi.hoisted(() => ({ on: false, open: 0, use: { ok: true } as { ok: true } | { ok: false; error: string } }));
+const free = vi.hoisted(() => ({ on: false, open: 0, use: { ok: true } as { ok: true } | { ok: false; error: string; trial: true } }));
 
 /** A chainable stand-in: reads answer per table, writes are recorded. */
 function builder(table: string, resolved: unknown) {
@@ -147,7 +147,9 @@ describe("inviteMember", () => {
   });
 
   it("sends nothing and writes nothing once a free account is over its day", async () => {
-    free.use = { ok: false, error: "You have sent as many invites as a free account can: 5 a day." };
+    free.use = { ok: false, error: "You have sent as many invites as a free account can: 5 a day.", trial: true };
+    const { inviteMember } = await import("../team");
+    expect(await inviteMember(form())).toMatchObject({ trial: true });
     await expect(invite()).rejects.toThrow("refused: You have sent as many invites");
     expect(sendInviteEmail).not.toHaveBeenCalled();
     expect(inserted).toHaveLength(0);

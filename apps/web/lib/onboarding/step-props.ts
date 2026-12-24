@@ -87,7 +87,10 @@ export type GateReason = (typeof GATE_REASONS)[number];
 export const GATE_ANSWER_VIAS = ["gate", "email"] as const;
 export type GateAnswerVia = (typeof GATE_ANSWER_VIAS)[number];
 
-export const PREVIEW_ACTIONS = ["draft", "research", "audit", "automate", "rewrite", "publish"] as const;
+export const PREVIEW_ACTIONS = [
+  "draft", "research", "audit", "automate", "rewrite", "publish",
+  "report", "links", "check", "improve", "invite", "visibility", "backlinks", "voice",
+] as const;
 
 /** The props each step may carry, and the list each value must be on. */
 const ALLOWED: Partial<Record<OnboardingStepName, Record<string, readonly string[]>>> = {
