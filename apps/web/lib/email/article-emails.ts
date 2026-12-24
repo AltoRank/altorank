@@ -139,6 +139,11 @@ export function articleUrl(articleId: string): string {
   return appLink(`/content/${articleId}`);
 }
 
+/** The keyword list: every topic a follow-up names, with its searches. */
+export function keywordsUrl(): string {
+  return appLink("/keywords");
+}
+
 /** Where a batch of drafts is read: the review queue, filtered to it. */
 export function reviewQueueUrl(): string {
   return appLink("/articles?status=review");
