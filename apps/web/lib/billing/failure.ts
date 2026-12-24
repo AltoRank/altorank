@@ -21,8 +21,8 @@
 /** What a billing action that ends in a redirect returns. */
 export type BillingRedirect = { ok: true; url: string; sessionId?: string } | { ok: false; error: string };
 
-/** What a billing action that only writes returns. */
-export type BillingOutcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+/** What a billing action that only writes returns. `trial`: starting one would have let it through. */
+export type BillingOutcome<T = object> = ({ ok: true } & T) | { ok: false; error: string; trial?: boolean };
 
 /**
  * Turn a Stripe (or any) failure into a sentence for the person who pressed

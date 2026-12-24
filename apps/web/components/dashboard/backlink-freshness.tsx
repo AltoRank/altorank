@@ -4,6 +4,7 @@ import { useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { fetchBacklinks } from "@/app/actions/seo";
 import type { Workspace } from "@/lib/types";
 
@@ -26,6 +27,7 @@ export function BacklinkFreshness({
   lastCheckedAt: string | null;
 }) {
   const [pending, start] = useTransition();
+  const ask = usePreviewTrial();
   const workspaceId = scopedId ?? workspaces[0]?.id ?? "";
   if (!workspaceId) return null;
 
@@ -40,7 +42,7 @@ export function BacklinkFreshness({
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="cursor-help font-mono text-[11px] text-ink-3">
-            {when ? `checked weekly · last ${when}` : "checked weekly"}
+            {when ? `checked weekly · last ${when}` : ask ? "not checked yet" : "checked weekly"}
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-[280px]">
@@ -56,7 +58,7 @@ export function BacklinkFreshness({
               variant="ghost"
               disabled={!due || pending}
               onClick={() =>
-                start(async () => {
+                ask ? ask("backlinks") : start(async () => {
                   try {
                     const r = await fetchBacklinks(workspaceId);
                     // The billing refusal travels as data (a thrown message is
@@ -86,5 +88,17 @@ export function BacklinkFreshness({
         )}
       </Tooltip>
     </div>
+  );
+}
+
+/** The empty table's words. In the free preview nothing has looked yet, so it says so and offers the trial. */
+export function BacklinksEmpty({ children }: { children: React.ReactNode }) {
+  const ask = usePreviewTrial();
+  if (!ask) return <>{children}</>;
+  return (
+    <span className="inline-flex max-w-[56ch] flex-col items-center gap-3 leading-[1.6]">
+      This site&rsquo;s backlinks have not been checked yet. The trial unlocks the check, and repeats it every week.
+      <Button variant="accent" onClick={() => ask("backlinks")}>Check my backlinks</Button>
+    </span>
   );
 }

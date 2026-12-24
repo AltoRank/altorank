@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { StatusPill } from "@/components/ui/status-pill";
 import { TabRow } from "@/components/ui/tab-row";
 import { Icons } from "@/components/ui/icons";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { cn, plural } from "@/lib/utils";
 import {
   analyzeNow,
@@ -124,6 +125,7 @@ export function ImprovementsView({ workspaceId, gscConnected, cms, refresh, cand
   const router = useRouter();
   const [tab, setTab] = useState<"all" | ReviewStatus>("all");
   const [analyzing, startAnalyze] = useTransition();
+  const ask = usePreviewTrial();
 
   const visible = tab === "all" ? executions : executions.filter((e) => e.review_status === tab);
   const blockerCount =
@@ -138,7 +140,8 @@ export function ImprovementsView({ workspaceId, gscConnected, cms, refresh, cand
       try {
         const res = await analyzeNow(workspaceId);
         if (!res.ok) {
-          toast.error(res.error, { duration: 10_000 });
+          if (ask && res.trial) ask("check");
+          else toast.error(res.error, { duration: 10_000 });
           return;
         }
         const r = res.result;
@@ -332,6 +335,7 @@ function CandidateItem({ candidate: c, scheduleRuns }: { candidate: CandidateRow
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState(c.brief ?? "");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const ask = usePreviewTrial();
   const [pending, start] = useTransition();
 
   const act = (label: string, fn: () => Promise<unknown>) =>
@@ -400,7 +404,7 @@ function CandidateItem({ candidate: c, scheduleRuns }: { candidate: CandidateRow
                     aria-label="Run on or after"
                     className="bg-bg border border-line rounded-[6px] px-2 py-1 text-[12px] font-mono"
                   />
-                  <Button size="sm" disabled={pending || !date} onClick={() => act("Scheduled", async () => {
+                  <Button size="sm" disabled={pending || !date} onClick={() => ask ? ask("improve") : act("Scheduled", async () => {
                       const res = await scheduleCandidate(c.id, date);
                       if (!res.ok) throw new Error(res.error);
                     })}>
@@ -430,7 +434,7 @@ function CandidateItem({ candidate: c, scheduleRuns }: { candidate: CandidateRow
               variant="ghost"
               disabled={pending}
               onClick={() =>
-                act("Brief written", async () => {
+                ask ? ask("improve") : act("Brief written", async () => {
                   const res = await generateBrief(c.id);
                   // A billing refusal arrives as data, not as a throw: a
                   // thrown server-action message is a digest in production.

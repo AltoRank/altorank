@@ -3,6 +3,7 @@ import { getWorkspaces } from "@/lib/queries/workspaces";
 import { getGeoPrompts, getLatestGeoRun, summariseRows } from "@/lib/queries/geo";
 import { deriveGeoActions } from "@/lib/geo/actions";
 import { GeoSetup } from "@/components/dashboard/geo-setup";
+import { GeoLocked, HiddenInPreview } from "@/components/dashboard/geo-locked";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { geoExplainer } from "@/lib/explainers";
 import { PageHead, StatusPill, Card, StatStrip, Chip, DotSep } from "@/components/ui";
@@ -104,6 +105,7 @@ export default async function GeoPage() {
         actions={<HowItWorks explainer={geoExplainer} />}
       />
 
+      <HiddenInPreview when={!run}>
       <StatStrip
         stats={[
           {
@@ -139,6 +141,7 @@ export default async function GeoPage() {
           },
         ]}
       />
+      </HiddenInPreview>
 
       {/* space-y-5, not `flex flex-col gap-5`. A flex column inside a
           fixed-height scroll container shrinks its children to fit, and every
@@ -170,6 +173,8 @@ export default async function GeoPage() {
             </div>
           </Card>
         )}
+
+        {measured && !run && <GeoLocked domain={measuredDomain || measured.name} />}
 
         {measured && (
           <GeoSetup

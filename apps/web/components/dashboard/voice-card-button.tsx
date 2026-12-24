@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button, Dialog } from "@/components/ui";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { createVoiceProfile, retrainVoice } from "@/app/actions/voice";
 import { VoiceManualEditor } from "./voice-manual-editor";
 
@@ -20,6 +21,7 @@ export function VoiceCardButton({ workspaceId, trained, hasSample, profileId, ru
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [editing, setEditing] = useState(false);
+  const ask = usePreviewTrial();
   const router = useRouter();
 
   async function handleTrain(e: React.FormEvent<HTMLFormElement>) {
@@ -85,7 +87,7 @@ export function VoiceCardButton({ workspaceId, trained, hasSample, profileId, ru
           <Button
             size="sm"
             className="flex-1 justify-center"
-            onClick={handleRetrain}
+            onClick={() => ask ? ask("voice") : handleRetrain()}
             disabled={pending}
           >
             {pending ? "Retraining…" : "Retrain"}
@@ -115,7 +117,7 @@ export function VoiceCardButton({ workspaceId, trained, hasSample, profileId, ru
       <Button
         size="sm"
         className="w-full justify-center"
-        onClick={() => setOpen(true)}
+        onClick={() => ask ? ask("voice") : setOpen(true)}
       >
         Train voice
       </Button>

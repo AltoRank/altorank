@@ -4,6 +4,7 @@ import { useTransition, useState } from "react";
 import { toast } from "sonner";
 import { generateReportAction } from "@/app/actions/reports";
 import { Button, Icons } from "@/components/ui";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import posthog from "posthog-js";
 
@@ -23,6 +24,7 @@ import posthog from "posthog-js";
 export function GenerateReportButton() {
   const { workspaces, active } = useWorkspace();
   const [pending, startTransition] = useTransition();
+  const ask = usePreviewTrial();
   const [showPicker, setShowPicker] = useState(false);
   const target = active ?? workspaces[0];
 
@@ -57,7 +59,8 @@ export function GenerateReportButton() {
           try {
             const res = await generateReportAction(target.id, start, end);
             if (!res.ok) {
-              toast.error(res.error, { duration: 10_000 });
+              if (ask && res.trial) ask("report");
+              else toast.error(res.error, { duration: 10_000 });
               return;
             }
             posthog.capture("report_generated", { workspace_id: target.id });

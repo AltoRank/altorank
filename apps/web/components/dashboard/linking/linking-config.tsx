@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button, Card, Dialog, Icons, SearchInput } from "@/components/ui";
+import { usePreviewTrial } from "@/components/billing/preview-trial";
 import type { DetectResult, LinkSourceRow, SourceKind } from "@/lib/linking/detect";
 import { DEFAULT_SOURCE_NOTE, isDefaultSource, type DefaultSourceUrls } from "@/lib/linking/default-sources";
 import {
@@ -100,6 +101,7 @@ export function LinkingConfig({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [detecting, setDetecting] = useState(false);
+  const ask = usePreviewTrial();
   const [lastRun, setLastRun] = useState<DetectResult | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -119,7 +121,8 @@ export function LinkingConfig({
     try {
       const res = await runLinkDetection(workspaceId);
       if (!res.ok) {
-        toast.error(res.error, { duration: 10_000 });
+        if (ask && res.trial) ask("links");
+        else toast.error(res.error, { duration: 10_000 });
         return;
       }
       const { result } = res;
