@@ -28,6 +28,7 @@ import {
   type SetupUnfinishedEmail,
 } from "./lifecycle";
 import { describeSendOutcome } from "./send-once";
+import { SETUP_NOT_STARTED } from "./setup-reminders";
 import { setupFinishedElsewhere } from "@/lib/onboarding/setup-state";
 import { accountTrialGate } from "@/lib/billing/body-lock";
 
@@ -360,10 +361,11 @@ export async function sweepUnfinishedSetups(supabase: SupabaseClient, now: Date 
 
     // The ledger first, in one read: a stalled site stays stalled for as long
     // as it exists, and this runs four times a day. `sendOnce` would refuse
-    // the duplicate anyway; this saves reading the facts to build it.
+    // the duplicate anyway; this saves reading the facts to build it. A site
+    // already told that setup never ran is not told it stopped halfway.
     const ids = (data ?? []).map((ws) => ws.id as string);
     const { data: told } = ids.length
-      ? await supabase.from("sent_emails").select("workspace_id").eq("email_type", "setup_unfinished").in("workspace_id", ids)
+      ? await supabase.from("sent_emails").select("workspace_id").in("email_type", ["setup_unfinished", SETUP_NOT_STARTED]).in("workspace_id", ids)
       : { data: [] };
     const done = new Set((told ?? []).map((r) => r.workspace_id as string));
 

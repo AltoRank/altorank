@@ -116,10 +116,10 @@ function client() {
         return {
           // The sweep's ledger read: which of these sites were already told.
           select: () => ({
-            eq: (_c: string, type: string) => ({
+            in: (_c: string, types: string[]) => ({
               in: async (_col: string, ids: string[]) => ({
                 data: ids
-                  .filter((id) => [...claimed].some((k) => k.startsWith(`${type}|${id}|`)))
+                  .filter((id) => [...claimed].some((k) => types.some((type) => k.startsWith(`${type}|${id}|`))))
                   .map((id) => ({ workspace_id: id })),
                 error: null,
               }),
@@ -468,6 +468,13 @@ describe("sweepUnfinishedSetups", () => {
     expect(workspaceFilters).toContainEqual(["not first_analysed_at is", null]);
     expect(workspaceFilters).toContainEqual(["neq status", "paused"]);
     expect(workspaceFilters).toContainEqual(["lt created_at", "2026-09-07T07:00:00.000Z"]);
+  });
+
+  it("stands down for a site told that its setup never ran (./setup-reminders.ts)", async () => {
+    workspaceRows = [{ id: "ws-1", domain: "acme.com", account_id: "ag-1", topical_profile: null }];
+    claimed.add("setup_not_started|ws-1|owner@acme.com");
+    expect(await sweepUnfinishedSetups(client(), now)).toEqual([]);
+    expect(sends()).toHaveLength(0);
   });
 
   it("tells each stalled site once and reports it", async () => {
