@@ -30,6 +30,7 @@ import {
   sweepUnfinishedSetups,
 } from "@/lib/email/schedule-events";
 import { sweepGateFollowups } from "@/lib/email/gate-followups";
+import { sweepNeverStarted, sweepUnopenedDrafts } from "@/lib/email/setup-reminders";
 import {
   orderByStaleness,
   latestPerWorkspace,
@@ -615,6 +616,11 @@ async function run(request: Request) {
   // written" is most obviously true and least visible.
   const pausedNotices = await announcePausedSites(supabase);
 
+  // The people whose setup never ran, once, a day after they confirmed. Before
+  // the sweep below, which stands down for a site told here
+  // (lib/email/setup-reminders.ts).
+  const neverStarted = await sweepNeverStarted(supabase);
+
   // The sites whose wizard stalled a day ago or more and got no draft above -
   // the analyze cron has read them, and this says what it found and where
   // setup stopped. A site that did get a draft was told at that moment.
@@ -623,6 +629,10 @@ async function run(request: Request) {
   // The people who read the trial offer and left: the next articles a day
   // later, the one question four days later (lib/email/gate-followups.ts).
   const gateFollowups = await sweepGateFollowups(supabase);
+
+  // The first articles nobody has opened, once, a day after the email that
+  // said they were ready (lib/email/setup-reminders.ts).
+  const unopenedDrafts = await sweepUnopenedDrafts(supabase);
 
   // Drafts sitting in review that nobody has been told about. The signup
   // fan-out announces its own batch from `after()` on the onboarding worker,
@@ -642,8 +652,10 @@ async function run(request: Request) {
     resumes: resumes.lines,
     pauseReminders,
     pausedNotices,
+    neverStarted,
     setupNotices,
     gateFollowups,
+    unopenedDrafts,
     unannounced,
     owedBodies: { dispatched: owed.dispatched.length, gaveUp: owed.gaveUp.length },
     generated: results.filter((r) => r.status === "generated").length,
