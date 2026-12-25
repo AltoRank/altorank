@@ -168,3 +168,25 @@ export function asksForCard(ending: SetupEnding): boolean {
 
 /** The sticky bar and the offer must share the same eligibility. */
 export const asksWithOffer = asksForCard;
+
+/**
+ * Whether the trial is offered folded shut, under the free way on, where the
+ * screen does not ask for a card. Setup that failed left nobody a way to buy:
+ * the trial was not on the screen at all (2026-12-24). A trial does help
+ * there: it plans the site again, writes the week (lib/plan/resume-week.ts)
+ * and opens setup to an account whose free attempt is spent, and its first
+ * charge waits for the articles (lib/billing/trial-guarantee.ts).
+ *
+ *   retry, first-failed, no-article   offered. The free way on (run it again,
+ *                                     or write to us) is said first
+ *   provider-down, recovering         not: the free retry is due tonight, it
+ *                                     runs only before the trial
+ *                                     (provider-retry-gate.ts), and trial days
+ *                                     would be spent on our outage
+ *   nothing-planned                   not: nothing cleared the bar, so there
+ *                                     is no week to sell
+ *   proposal, owner-question          not: one free click or answer is next
+ */
+export function offersTrialQuietly(ending: SetupEnding): boolean {
+  return ending === "retry" || ending === "first-failed" || ending === "no-article";
+}

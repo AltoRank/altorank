@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 // The card form itself is tested with billing; here it is a marker, so the
 // question is only whether the ask is rendered at all.
-const priceBox = vi.hoisted(() => ({ onSeen: undefined as undefined | (() => void) }));
+const priceBox = vi.hoisted(() => ({ onSeen: undefined as undefined | (() => void), surface: undefined as string | undefined }));
 vi.mock("@/components/billing/trial-offer", () => ({
   TrialOffer: () => <div data-testid="trial-offer">Start 7-day trial</div>,
-  TrialPriceBox: ({ onSeen }: { onSeen?: () => void }) => {
+  TrialPriceBox: ({ onSeen, surface }: { onSeen?: () => void; surface?: string }) => {
     priceBox.onSeen = onSeen;
+    priceBox.surface = surface;
     return <div data-testid="trial-offer">Start 7-day trial</div>;
   },
 }));
@@ -19,7 +20,8 @@ const track = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/onboarding/track-step", () => ({ trackStep: (...a: unknown[]) => track(...a) }));
 
 import { SetupAsk, NOTHING_PLANNED_HEADING, nothingPlannedLede } from "../setup-ask";
-import { asksForCard, asksWithOffer, setupEnding } from "@/lib/onboarding/setup-retry";
+import { asksForCard, asksWithOffer, offersTrialQuietly, setupEnding } from "@/lib/onboarding/setup-retry";
+import { SETUP_ENDINGS } from "@/lib/onboarding/step-props";
 import { reduceOnboarding, initialOnboardingState, stateFromRun, type EmptyPool, type OnboardingEvent, type OnboardingRunRow } from "@/lib/onboarding/events";
 
 // renderToStaticMarkup, as the editor panels are tested: no jsdom in this repo.
@@ -130,6 +132,42 @@ describe("SetupAsk", () => {
     expect(lede).not.toMatch(/24 hours|our team|hear back/i);
     expect(lede).not.toMatch(/trial|card/i);
     expect(nothingPlannedLede("", null)).toContain("We read your site and did not find a search");
+  });
+});
+
+describe("the trial after a setup that failed: folded shut, under the free way on", () => {
+  const offer = { interval: "month" as const, onInterval: () => undefined, facts: { endsAt: "2027-01-01T00:00:00.000Z", taxAdded: false } };
+  const render = (ending: (typeof SETUP_ENDINGS)[number], canBuy = true) =>
+    text(renderToStaticMarkup(<SetupAsk ending={ending} canBuy={canBuy} offer={offer} workspaceId="ws1" />));
+
+  it("is there for the endings a trial helps, closed, after the free way on", () => {
+    for (const ending of ["retry", "first-failed", "no-article"] as const) {
+      const html = render(ending);
+      expect(html).toContain("Or start a 7-day trial");
+      expect(html).toMatch(/<details(?![^>]*\bopen\b)[^>]*data-testid="quiet-trial"/);
+      expect(html.indexOf("Nothing has been charged")).toBeLessThan(html.indexOf("quiet-trial"));
+      expect(priceBox.surface).toBe("quiet_box");
+      // Not the gate: no gate_shown, no sticky bar.
+      expect(html).not.toContain("gate_shown");
+      expect(asksWithOffer(ending)).toBe(false);
+    }
+    expect(render("retry")).toContain("Running setup again is free, so try that first.");
+    expect(render("first-failed")).toContain("You do not need one to get help with the missing draft.");
+  });
+
+  it("is on no other ending: least of all an outage of ours, whose free retry a trial would cancel", () => {
+    expect(SETUP_ENDINGS.filter(offersTrialQuietly)).toEqual(["retry", "first-failed", "no-article"]);
+    for (const ending of SETUP_ENDINGS.filter((e) => !offersTrialQuietly(e))) expect(render(ending)).not.toContain("quiet-trial");
+  });
+
+  it("is not shown to a member, who cannot start it", () => {
+    for (const ending of ["retry", "first-failed", "no-article"] as const) expect(render(ending, false)).not.toMatch(/trial-offer|quiet-trial/);
+  });
+
+  it("keeps the gate's own box counted as the gate's", () => {
+    priceBox.surface = undefined;
+    render("article");
+    expect(priceBox.surface).toBeUndefined();
   });
 });
 
