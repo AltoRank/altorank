@@ -60,7 +60,7 @@ function gate(over: Partial<Parameters<typeof OnboardingWizard>[0]> = {}) {
       initialProfile={{ ...EMPTY_PROFILE, name: "Acme", offerings: ["kits"] }}
       initialSite={{ sitemapUrl: "", blogRootUrl: "", exampleArticleUrls: [] }}
       offer={{ endsAt: "2026-10-19T12:00:00.000Z", taxAdded: false }}
-      preTrialSetup={{ setupAllowed: true, firstAttempted: false }}
+      preTrialSetup={{ setupAllowed: true, firstAttempted: false, hasTopics: false }}
       initialRun={{ run: run({}), article: null, stale: false }}
       {...over}
     />,
@@ -76,7 +76,7 @@ describe("the gate's way forward when setup planned nothing", () => {
   });
 
   it("offers nothing the server would refuse", () => {
-    const html = text(gate({ preTrialSetup: { setupAllowed: false, firstAttempted: false } }));
+    const html = text(gate({ preTrialSetup: { setupAllowed: false, firstAttempted: false, hasTopics: false } }));
     expect(html).not.toContain("Change what we found");
   });
 
@@ -136,7 +136,7 @@ describe("the provider-down ending", () => {
     expect(html).toContain("not with acme-shop.example");
     expect(html).toContain("We try again automatically");
     expect(html).not.toMatch(/Run setup again|Start 7-day trial|Change what we found|Setup did not finish/);
-    const refused = text(gate({ initialRun: { run: down, article: null, stale: false }, preTrialSetup: { setupAllowed: false, firstAttempted: false } }));
+    const refused = text(gate({ initialRun: { run: down, article: null, stale: false }, preTrialSetup: { setupAllowed: false, firstAttempted: false, hasTopics: false } }));
     expect(refused).not.toContain("We try again");
   });
 

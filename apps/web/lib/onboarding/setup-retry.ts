@@ -51,11 +51,12 @@ export function setupFellShort(state: OnboardingState): boolean {
  *                   /api/onboard/start asks before it starts one)
  *   firstAttempted  the one pre-trial article has been claimed: attempted,
  *                   whether or not it was written (claimPreTrialDraft)
+ *   hasTopics       the site has saved keywords a trial could plan from
  */
-export type PreTrialSetup = { setupAllowed: boolean; firstAttempted: boolean };
+export type PreTrialSetup = { setupAllowed: boolean; firstAttempted: boolean; hasTopics: boolean };
 
 /** Nothing about the trial stands in the way: self-host, a plan, an operator. */
-export const OPEN_SETUP: PreTrialSetup = { setupAllowed: true, firstAttempted: false };
+export const OPEN_SETUP: PreTrialSetup = { setupAllowed: true, firstAttempted: false, hasTopics: false };
 
 /**
  * Whether to offer running setup again.
@@ -168,3 +169,26 @@ export function asksForCard(ending: SetupEnding): boolean {
 
 /** The sticky bar and the offer must share the same eligibility. */
 export const asksWithOffer = asksForCard;
+
+/**
+ * Whether the trial is offered folded shut, under the free way on, where the
+ * screen does not ask for a card. Setup that failed left nobody a way to buy:
+ * the trial was not on the screen at all (2026-12-24).
+ *
+ * Only where a trial has something to write from. A trial start runs no setup:
+ * it plans the month from the keywords already saved and drafts the week
+ * (lib/plan/resume-week.ts), so a site with none saved would hand over a card
+ * for an empty calendar. And never after an outage of ours, whatever ending it
+ * has aged into: trial days would be spent on it, and the free overnight retry
+ * runs only before the trial (provider-retry-gate.ts).
+ *
+ *   retry, first-failed, no-article   offered. The free way on (run it again,
+ *                                     or write to us) is said first
+ *   provider-down, recovering         not: the free retry is due tonight
+ *   nothing-planned                   not: nothing cleared the bar
+ *   proposal, owner-question          not: one free click or answer is next
+ */
+export function offersTrialQuietly(ending: SetupEnding, run: OnboardingState | null, hasTopics: boolean): boolean {
+  if (!hasTopics || (run && providerDown(run))) return false;
+  return ending === "retry" || ending === "first-failed" || ending === "no-article";
+}

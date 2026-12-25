@@ -92,6 +92,7 @@ export function TrialPriceBox({
   nextArticles = [],
   readyTopics = 0,
   returnTo = "/dashboard",
+  surface = "price_box",
   onSeen,
 }: {
   canBuy: boolean;
@@ -106,6 +107,8 @@ export function TrialPriceBox({
   /** How many topics are held for the trial, checked and writable (lib/onboarding/plan.ts `heldTopics`). */
   readyTopics?: number;
   returnTo?: string;
+  /** Which offer the button belongs to, for the funnel. */
+  surface?: TrialSurface;
   /** Told once, the first time the box is actually on screen (lib/onboarding/seen-once.ts). */
   onSeen?: () => void;
 }) {
@@ -170,7 +173,7 @@ export function TrialPriceBox({
           interval={interval}
           returnTo={returnTo}
           onError={setError}
-          surface="price_box"
+          surface={surface}
           label={`Start ${TRIAL_DAYS}-day trial`}
           className="w-full justify-center py-2.5 text-[14px]"
           // From lg the form opens in place of the button, in the rail

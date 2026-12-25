@@ -15,7 +15,7 @@
 // new run no longer ends here; a run recorded before that still renders it.
 
 import { TrialOffer, TrialPriceBox } from "@/components/billing/trial-offer";
-import type { BillingInterval, SelfServePlan } from "@/lib/stripe";
+import { TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
 import type { TrialOfferFacts } from "@/lib/billing/trial-offer";
 import { asksForCard, type SetupEnding } from "@/lib/onboarding/setup-retry";
 import { judgedRows, type EmptyPool } from "@/lib/onboarding/events";
@@ -67,7 +67,41 @@ export interface GateOffer {
   readyTopics?: number;
 }
 
-/** The card ask, or, when setup planned nothing, the note that replaces it. */
+/**
+ * The trial after a setup that failed, folded shut under the free way on
+ * (setup-retry.ts `offersTrialQuietly`). It is not the gate: no `gate_shown` and no sticky
+ * bar, and `offer_seen` only once somebody opens it. Only for the owner, who
+ * is the one person who can start it.
+ */
+function QuietTrial({ ending, offer, returnTo, onSeen }: { ending: SetupEnding; offer: GateOffer; returnTo: string; onSeen: () => void }) {
+  return (
+    <details className="mt-3" data-testid="quiet-trial">
+      <summary className="inline-flex min-h-11 cursor-pointer list-none items-center text-[13px] text-ink-2 underline decoration-line underline-offset-[3px] hover:text-ink [&::-webkit-details-marker]:hidden">
+        Or start a {TRIAL_DAYS}-day trial
+      </summary>
+      <p className="m-0 mb-3 mt-1 text-[13px] leading-[1.6] text-ink-2">
+        {ending === "retry"
+          ? "Setup is free to run, so try that first. A trial plans articles from the topics saved for your site and starts writing them."
+          : "A trial plans articles from the topics saved for your site and starts writing them. You do not need one to get help with the missing draft."}
+      </p>
+      <TrialPriceBox
+        canBuy
+        interval={offer.interval}
+        onInterval={offer.onInterval}
+        plan={offer.plan}
+        onPlan={offer.onPlan}
+        facts={offer.facts}
+        nextArticles={offer.nextArticles}
+        readyTopics={offer.readyTopics}
+        returnTo={returnTo}
+        surface="quiet_box"
+        onSeen={onSeen}
+      />
+    </details>
+  );
+}
+
+/** The card ask, or, when setup did not deliver, what is said in its place. */
 export function SetupAsk({
   ending,
   canBuy,
@@ -75,6 +109,7 @@ export function SetupAsk({
   offer,
   below,
   workspaceId,
+  quietTrial = false,
 }: {
   ending: SetupEnding;
   canBuy: boolean;
@@ -85,16 +120,23 @@ export function SetupAsk({
   below?: React.ReactNode;
   /** The site setup ran for; without it, the one in scope. */
   workspaceId?: string;
+  /** Offer the trial folded shut beside an ending that does not ask for a card. */
+  quietTrial?: boolean;
 }) {
   // Which ending was on screen, every branch: the funnel's denominator for
   // the card ask is the endings that asked (onboarding.step).
   const shown = <TrackStep step="setup_ending_shown" workspaceId={workspaceId} props={{ ending }} />;
-  // A retry: the button is above, and there is nothing to ask for.
+  // Rendered is not seen: below lg the box sits under the article, and the
+  // quiet one is folded shut.
+  const onSeen = () => trackStep("offer_seen", { ...(workspaceId ? { workspaceId } : {}), props: { viewport: currentViewport() } });
+  const quiet = quietTrial && canBuy && offer ? <QuietTrial ending={ending} offer={offer} returnTo={returnTo} onSeen={onSeen} /> : null;
+  // A retry: the button is above, it is free, and it comes first.
   if (ending === "retry")
     return (
       <>
         {shown}
         <p className="m-0 text-[12.5px] text-ink-2">Nothing has been charged, and running setup again costs nothing.</p>
+        {quiet}
       </>
     );
   // The run asked something of its owner: the box above is the way on.
@@ -105,8 +147,9 @@ export function SetupAsk({
         <p className="m-0 text-[12.5px] text-ink-2">Nothing has been charged, and nothing is written until you say so.</p>
       </>
     );
-  // The free attempt may already be spent. Never offer an ineligible retry
-  // or make a subscription the remedy for a missing first article.
+  // The free attempt may already be spent. Never offer an ineligible retry,
+  // and never make a subscription the remedy for a missing first article: the
+  // way to get help is said first, and the trial is folded under it.
   if (ending === "first-failed" || ending === "no-article" || ending === "recovering" || ending === "provider-down") {
     return (
       <>
@@ -119,6 +162,7 @@ export function SetupAsk({
           <a className="inline-flex min-h-11 items-center text-sm text-accent-ink underline underline-offset-4"
             href="mailto:hello@altorank.co?subject=Help%20with%20my%20first%20draft">hello@altorank.co</a>
         </div>
+        {quiet}
       </>
     );
   }
@@ -145,8 +189,7 @@ export function SetupAsk({
           nextArticles={offer.nextArticles}
           readyTopics={offer.readyTopics}
           returnTo={returnTo}
-          // Rendered is not seen: below lg the box sits under the article.
-          onSeen={() => trackStep("offer_seen", { ...(workspaceId ? { workspaceId } : {}), props: { viewport: currentViewport() } })}
+          onSeen={onSeen}
         />
       ) : (
         <TrialOffer canBuy={canBuy} returnTo={returnTo} surface="price_box" />

@@ -76,7 +76,7 @@ import { createDraftSaver } from "@/lib/onboarding/draft-saver";
 import { FirstLookReportView } from "@/components/onboarding/first-look-report";
 import type { FirstLookReport } from "@/lib/onboarding/first-look-report";
 import type { FirstArticleCard } from "@/lib/onboarding/first-article";
-import { OPEN_SETUP, runStateOf, setupEnding, type PreTrialSetup, type SetupEnding } from "@/lib/onboarding/setup-retry";
+import { offersTrialQuietly, OPEN_SETUP, runStateOf, setupEnding, type PreTrialSetup, type SetupEnding } from "@/lib/onboarding/setup-retry";
 import { NOTHING_PLANNED_HEADING, nothingPlannedLede } from "@/components/onboarding/setup-ask";
 import { OwnerQuestionBox, ProposedTopicBox } from "@/components/onboarding/owner-asks";
 import { providerRetryWindowOpen } from "@/lib/onboarding/provider-retry-window";
@@ -1414,6 +1414,7 @@ function TrialGateScreen({
         workspaceId={workspaceId}
         canBuy={canBuy}
         ending={ending}
+        quietTrial={offersTrialQuietly(ending, runState, setup.hasTopics)}
         heading={words.heading}
         lede={words.lede}
         retry={
@@ -1693,6 +1694,7 @@ function RunScreen({
             workspaceId={workspaceId}
             canBuy={canBuy}
             ending={ending}
+            quietTrial={offersTrialQuietly(ending, state, preTrialSetup.hasTopics)}
             heading={words.heading}
             lede={words.lede}
             retry={

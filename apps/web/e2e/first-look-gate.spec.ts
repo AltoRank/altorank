@@ -330,6 +330,49 @@ test.describe("after a setup that planned nothing or met an outage", () => {
     await expect(page.getByText(/Setup did not finish/)).toHaveCount(0);
     await shot(page, "b17-provider-down-1280");
   });
+
+  test("a setup that failed keeps its free way on first, with the trial folded under it", async ({ page, account }) => {
+    await fakeStripe(page);
+    await seedRun(account, {
+      status: "error",
+      error: "The setup worker stopped responding.",
+      phases: [
+        { phase: "scanning", status: "failed", detail: "The setup worker stopped responding." },
+        { phase: "keywords", status: "skipped" },
+        { phase: "pages", status: "skipped" },
+        { phase: "planning", status: "skipped" },
+        { phase: "drafting", status: "skipped" },
+      ],
+    });
+    await forceGate(page);
+    await signIn(page, account.email, "/onboarding");
+    await expect(page.getByRole("heading", { name: "Setup did not finish" })).toBeVisible();
+    // Nothing saved to write from: a trial would open an empty calendar.
+    await expect(page.getByTestId("quiet-trial")).toHaveCount(0);
+    const { error } = await admin().from("keywords").insert({ workspace_id: account.workspaces[0].id, term: "guided walking holidays" });
+    expect(error).toBeNull();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Run setup again" })).toBeVisible();
+    // Shut: no trial button on the screen, and no bar asking for one.
+    const start = page.getByRole("button", { name: /Start 7-day trial/ });
+    await expect(start).toBeHidden();
+    await expect(page.getByTestId("trial-bar")).toHaveCount(0);
+    await shot(page, "failed-setup-shut-1280");
+
+    await page.getByText("Or start a 7-day trial").click();
+    await expect(page.getByText("Setup is free to run, so try that first.", { exact: false })).toBeVisible();
+    await expect(page.getByTestId("trial-charge-line")).toContainText("€0 today");
+    await expect(start).toBeVisible();
+    await shot(page, "failed-setup-open-1280");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await start.scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("trial-bar")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await shot(page, "failed-setup-open-390");
+    await start.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
 });
 
 test.describe("while the run is still reading the site", () => {
