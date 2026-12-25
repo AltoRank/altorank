@@ -11,6 +11,7 @@ import { accountNameFromDomain } from "@/lib/domain/account-name";
 import { normalizeDomain, DOMAIN_PATTERN } from "@/lib/growth-plan/build";
 import { checkDomainReachable } from "@/lib/domain/reachable";
 import { EMAIL_SHAPE_MESSAGE, emailLooksDeliverable } from "@/lib/auth/email-shape";
+import { KEPT_HOST_FIELD, emailTypo, emailTypoMessage, readKeptHost } from "@/lib/auth/email-typo";
 import { landedAway, resolveOwnSite } from "@/lib/domain/own-site";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { fullArticleOn } from "@/lib/onboarding/full-article-switch";
@@ -105,6 +106,15 @@ async function signUp(formData: FormData) {
   // (2026-12-11). Asked again on the email step, the site kept.
   if (!emailLooksDeliverable(email)) {
     redirect("/signup?" + noticeQuery(EMAIL_SHAPE_MESSAGE) + "&domain=" + encodeURIComponent(domain) + "&step=email" + carry);
+  }
+  // `me@yahho.com` has the shape and reaches nobody. The form asks first
+  // (components/auth/email-field.tsx); this is for a submit from before its
+  // script ran.
+  const typo = emailTypo(email, readKeptHost(formData.get(KEPT_HOST_FIELD)));
+  if (typo) {
+    redirect(
+      "/signup?" + noticeQuery(emailTypoMessage(typo)) + "&domain=" + encodeURIComponent(domain) + "&step=email&" + KEPT_HOST_FIELD + "=" + encodeURIComponent(typo.host) + carry,
+    );
   }
 
   // The account's name, from the domain, because asking for both is asking
@@ -303,7 +313,7 @@ async function emailCodeToTakenAddress() {
 }
 
 export default async function SignUpPage(props: {
-  searchParams: Promise<{ error?: string; nk?: string; success?: string; domain?: string; taken?: string; step?: string }>;
+  searchParams: Promise<{ error?: string; nk?: string; success?: string; domain?: string; taken?: string; step?: string; kept_host?: string }>;
 }) {
   const searchParams = await props.searchParams;
   // Only a sentence this app signed is shown (lib/auth/notice.ts).
@@ -392,7 +402,11 @@ export default async function SignUpPage(props: {
         )}
         {/* The domain, then the email, then a code typed on the next page:
             no password, and no leaving the tab to click a link. */}
-        <SignupSteps prefilledDomain={prefilled} startOnDomain={Boolean(searchParams?.error) && searchParams?.step !== "email"} />
+        <SignupSteps
+          prefilledDomain={prefilled}
+          startOnDomain={Boolean(searchParams?.error) && searchParams?.step !== "email"}
+          keptHost={readKeptHost(searchParams?.[KEPT_HOST_FIELD])}
+        />
       </form>
 
       <p className="text-center text-sm text-ink-3">

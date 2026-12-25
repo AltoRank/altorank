@@ -43,6 +43,7 @@ import SignUpPage from "../page";
 import { AddressTakenError } from "@/lib/auth/address-taken";
 import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_USER_COOKIE, TAKEN_SIGNUP_COOKIE } from "@/lib/auth/pending-signup";
 import { EMAIL_SHAPE_MESSAGE } from "@/lib/auth/email-shape";
+import { emailTypoMessage } from "@/lib/auth/email-typo";
 
 type Result = { data?: unknown; error: { message: string; code?: string } | null };
 
@@ -158,6 +159,16 @@ describe("an email no code can reach", () => {
     expect(url).toBe("/signup?" + noticeQuery(EMAIL_SHAPE_MESSAGE) + "&domain=acme.com&step=email" + CARRY);
     expect(mocks.sendSignupConfirmation).not.toHaveBeenCalled();
     expect(admin.inserts).toEqual([]);
+  });
+});
+
+describe("an email one slip from a big provider", () => {
+  it("is asked about on the email step with nothing created, then goes through when kept", async () => {
+    const url = await submit({ ...BASE, email: "me@yahho.com", ...SOURCE });
+    expect(url).toBe("/signup?" + noticeQuery(emailTypoMessage({ host: "yahho.com", meant: "yahoo.com" })) + "&domain=acme.com&step=email&kept_host=yahho.com" + CARRY);
+    expect(mocks.sendSignupConfirmation).not.toHaveBeenCalled();
+    expect(admin.inserts).toEqual([]);
+    expect(await submit({ ...BASE, email: "me@yahho.com", kept_host: "yahho.com" })).toBe("/signup/verify");
   });
 });
 

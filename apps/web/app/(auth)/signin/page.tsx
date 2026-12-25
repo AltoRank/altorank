@@ -4,6 +4,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { safeNextPath } from "@/lib/auth/next-path";
 import { signInMethod } from "@/lib/auth/signin-path";
+import { KEPT_HOST_FIELD, readKeptHost } from "@/lib/auth/email-typo";
 import { SignInForm } from "@/components/auth/signin-form";
 import { inviteJoinPath, inviteTokenFromNext } from "@/lib/team/invite";
 import {
@@ -66,6 +67,7 @@ export default async function SignInPage(props: {
         initialMethod={signInMethod(searchParams?.method)}
         error={readNotice(searchParams) ?? undefined}
         source={signupSourceFields(source)}
+        keptHost={readKeptHost(searchParams?.[KEPT_HOST_FIELD])}
         requestCode={requestSignInCode}
         signIn={signInWithPassword}
       />
