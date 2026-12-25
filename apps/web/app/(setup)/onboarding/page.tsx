@@ -106,11 +106,25 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         // A person who also belongs to an account the gate lets them into is
         // offered its sites here, beside signing out.
         openSitesOutside(workspace.account_id as string),
-        canSpend(supabase, workspace.account_id as string, {
-          userEmail: auth.user.email ?? undefined,
-          workspaceId: workspace.id as string,
-          action: "setup",
-        }).then((gate): PreTrialSetup => ({ setupAllowed: gate.allowed, firstAttempted: quota.used >= PRE_TRIAL_DRAFTS })),
+        Promise.all([
+          canSpend(supabase, workspace.account_id as string, {
+            userEmail: auth.user.email ?? undefined,
+            workspaceId: workspace.id as string,
+            action: "setup",
+          }),
+          // What a trial could plan from, for the offer after a setup that
+          // failed. Unread counts as none: the offer is then left out.
+          supabase
+            .from("keywords")
+            .select("id")
+            .eq("workspace_id", workspace.id)
+            .is("plan_excluded_at", null)
+            .limit(1),
+        ]).then(([gate, topics]): PreTrialSetup => ({
+          setupAllowed: gate.allowed,
+          firstAttempted: quota.used >= PRE_TRIAL_DRAFTS,
+          hasTopics: (topics.data?.length ?? 0) > 0,
+        })),
         // A refresh can happen while a run is in progress, even after the
         // profile is saved. Check the owner's settings alongside that run.
         auth.role === "owner" && auth.user.email
@@ -180,7 +194,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   return (
     <>
     {status === "cancelled" && <TrackStep step="checkout_cancelled" workspaceId={workspace.id as string} />}
-    {status === "cancelled" && !welcomeShown && <p role="status" className="p-4 text-center text-sm">Checkout was cancelled. Nothing was charged, and your first article and plan are saved. {freePreview ? "You can keep exploring for free." : "Start the trial below whenever you are ready."}</p>}
+    {status === "cancelled" && !welcomeShown && <p role="status" className="p-4 text-center text-sm">Checkout was cancelled. Nothing was charged{firstArticle?.article || firstArticle?.writing ? ", and your first article and plan are saved" : ""}. {freePreview ? "You can keep exploring for free." : "Start the trial below whenever you are ready."}</p>}
     {freePreview && Boolean(workspace.business_profile) && (
       <Link href="/dashboard" className="block p-3 text-center text-sm font-medium text-accent-ink underline underline-offset-2">
         Explore my workspace

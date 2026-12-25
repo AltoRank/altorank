@@ -17,7 +17,7 @@
 import { TrialOffer, TrialPriceBox } from "@/components/billing/trial-offer";
 import { TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
 import type { TrialOfferFacts } from "@/lib/billing/trial-offer";
-import { asksForCard, offersTrialQuietly, type SetupEnding } from "@/lib/onboarding/setup-retry";
+import { asksForCard, type SetupEnding } from "@/lib/onboarding/setup-retry";
 import { judgedRows, type EmptyPool } from "@/lib/onboarding/events";
 import { trackStep } from "@/lib/onboarding/track-step";
 import { currentViewport } from "@/lib/onboarding/step-props";
@@ -69,7 +69,7 @@ export interface GateOffer {
 
 /**
  * The trial after a setup that failed, folded shut under the free way on
- * (`offersTrialQuietly`). It is not the gate: no `gate_shown` and no sticky
+ * (setup-retry.ts `offersTrialQuietly`). It is not the gate: no `gate_shown` and no sticky
  * bar, and `offer_seen` only once somebody opens it. Only for the owner, who
  * is the one person who can start it.
  */
@@ -81,8 +81,8 @@ function QuietTrial({ ending, offer, returnTo, onSeen }: { ending: SetupEnding; 
       </summary>
       <p className="m-0 mb-3 mt-1 text-[13px] leading-[1.6] text-ink-2">
         {ending === "retry"
-          ? "Running setup again is free, so try that first. A trial plans your topics again and starts writing your first week."
-          : "A trial plans your topics again and starts writing your first week. You do not need one to get help with the missing draft."}
+          ? "Setup is free to run, so try that first. A trial plans articles from the topics saved for your site and starts writing them."
+          : "A trial plans articles from the topics saved for your site and starts writing them. You do not need one to get help with the missing draft."}
       </p>
       <TrialPriceBox
         canBuy
@@ -109,6 +109,7 @@ export function SetupAsk({
   offer,
   below,
   workspaceId,
+  quietTrial = false,
 }: {
   ending: SetupEnding;
   canBuy: boolean;
@@ -119,6 +120,8 @@ export function SetupAsk({
   below?: React.ReactNode;
   /** The site setup ran for; without it, the one in scope. */
   workspaceId?: string;
+  /** Offer the trial folded shut beside an ending that does not ask for a card. */
+  quietTrial?: boolean;
 }) {
   // Which ending was on screen, every branch: the funnel's denominator for
   // the card ask is the endings that asked (onboarding.step).
@@ -126,7 +129,7 @@ export function SetupAsk({
   // Rendered is not seen: below lg the box sits under the article, and the
   // quiet one is folded shut.
   const onSeen = () => trackStep("offer_seen", { ...(workspaceId ? { workspaceId } : {}), props: { viewport: currentViewport() } });
-  const quiet = canBuy && offer && offersTrialQuietly(ending) ? <QuietTrial ending={ending} offer={offer} returnTo={returnTo} onSeen={onSeen} /> : null;
+  const quiet = quietTrial && canBuy && offer ? <QuietTrial ending={ending} offer={offer} returnTo={returnTo} onSeen={onSeen} /> : null;
   // A retry: the button is above, it is free, and it comes first.
   if (ending === "retry")
     return (

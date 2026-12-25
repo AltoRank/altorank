@@ -114,10 +114,13 @@ export function GateTop({
   startedAt = null,
   railExtra = null,
   railSlot,
+  quietTrial = false,
 }: {
   workspaceId: string;
   canBuy: boolean;
   ending: SetupEnding;
+  /** After a setup that failed: the trial is offered, folded shut (setup-retry.ts `offersTrialQuietly`). */
+  quietTrial?: boolean;
   /** For an ending with no article; an article's own heading follows it being written. */
   heading: string;
   lede: string;
@@ -292,6 +295,7 @@ export function GateTop({
         <SetupAsk
           ending={ending}
           canBuy={canBuy}
+          quietTrial={quietTrial}
           returnTo={afterCheckout}
           offer={{ interval, onInterval: setInterval, plan, onPlan: setPlan, facts: offer, nextArticles, readyTopics: held }}
           workspaceId={workspaceId}
