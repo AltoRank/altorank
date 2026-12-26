@@ -91,7 +91,10 @@ describe("testIntegrationConfig", () => {
 
 describe("connectIntegration", () => {
   it("asks for a member of the site and refuses a local address", async () => {
-    await expect(connectIntegration("ws-1", "wordpress", wp("http://127.0.0.1"))).rejects.toThrow(/public sites only/);
+    expect(await connectIntegration("ws-1", "wordpress", wp("http://127.0.0.1"))).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/public sites only/),
+    });
     expect(requireAuth).toHaveBeenCalledWith(undefined, { workspaceId: "ws-1" });
     expect(testConnection).not.toHaveBeenCalled();
   });

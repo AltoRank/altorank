@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 vi.mock("@/app/actions/articles", () => ({ updateArticle: async () => {}, deleteArticle: async () => {} }));
 vi.mock("@/app/actions/publish", () => ({
-  publishArticle: async () => ({}),
-  retryPublish: async () => ({}),
+  publishArticle: async () => ({ ok: true }),
+  retryPublish: async () => ({ ok: true }),
   holdArticle: async () => {},
   releaseHold: async () => {},
 }));

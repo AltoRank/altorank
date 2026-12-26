@@ -55,9 +55,17 @@ describe("requestOnce (loopback server, guard off)", () => {
   beforeAll(async () => {
     server = createServer((req, res) => {
       let body = "";
-      req.on("data", (c) => (body += c));
+      const raw: Buffer[] = [];
+      req.on("data", (c: Buffer) => {
+        body += c;
+        raw.push(c);
+      });
       req.on("end", () => {
         seen.push({ method: req.method, headers: req.headers, body });
+        if (req.url === "/echo") {
+          res.writeHead(200, { "content-type": "application/octet-stream" });
+          return res.end(Buffer.concat(raw));
+        }
         if (req.url === "/redirect") {
           res.writeHead(302, { location: "http://169.254.169.254/" });
           return res.end();
@@ -97,6 +105,12 @@ describe("requestOnce (loopback server, guard off)", () => {
 
   afterAll(async () => {
     await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  it("sends bytes as they are: an image must not pass through UTF-8", async () => {
+    const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80]);
+    const res = await requestOnce(new URL(`${base}/echo`), { method: "POST", body: image }, 5000, false);
+    expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([...image]);
   });
 
   it("sends the method, headers and body, and returns a standard Response", async () => {

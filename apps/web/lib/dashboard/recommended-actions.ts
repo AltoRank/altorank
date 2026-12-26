@@ -126,13 +126,11 @@ export function recommendedActions(state: DashboardState): RecommendedAction[] {
   if (!state.cmsConnected) {
     out.push({
       id: "connect-cms",
-      // "Connect" led to /connect, where every CMS tile offers "Request
-      // integration" (lib/cms/connectable.ts: connections are set up with the
-      // customer until each connector has published to a live site). The card
-      // now says that, so the button keeps the promise it makes.
+      // Which platforms a person can connect alone is lib/cms/connectable.ts;
+      // the rest are set up with the customer. The card says both.
       title: "Publishing is not set up yet",
       consequence:
-        "We connect your CMS with you. Until then, each approved article goes out as Markdown or HTML that you paste into your site.",
+        "Connect WordPress yourself, or ask us to connect another CMS. Until then, each approved article goes out as Markdown or HTML that you paste into your site.",
       cta: "Set up publishing",
       href: "/connect",
     });

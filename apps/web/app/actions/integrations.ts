@@ -12,15 +12,17 @@ import { listWebflowSites, listWebflowCollections, listWebflowFields } from "@/l
 import { listWixSites } from "@/lib/cms/wix";
 import { listShopifyBlogs, shopifyCredential, shopifyCredentialsOf } from "@/lib/cms/shopify";
 import { assertSiteUrl } from "@/lib/cms/site-fetch";
+import { normalizeSiteUrl } from "@/lib/cms/wordpress-site-url";
 import { CONNECTABLE_CMS, canOpenConnectForm, notConnectableMessage } from "@/lib/cms/connectable";
 import type { ShopifyCredentials } from "@/lib/types";
 import { z } from "zod";
 
+/** The messages are shown in the connect dialog as they stand. */
 const wordpressSchema = z.object({
   type: z.literal("wordpress"),
-  siteUrl: z.string().url(),
-  username: z.string().min(1),
-  applicationPassword: z.string().min(1),
+  siteUrl: z.string().transform(normalizeSiteUrl).pipe(z.string().url("Enter your site's address, like https://example.com.")),
+  username: z.string().trim().min(1, "Enter the username of the WordPress account."),
+  applicationPassword: z.string().trim().min(1, "Paste the application password you made in WordPress."),
 });
 
 /**
@@ -265,6 +267,8 @@ async function attempt<T>(fn: () => Promise<T>): Promise<ListResult<T>> {
   try {
     return { ok: true, data: await fn() };
   } catch (e) {
+    // A ZodError's own message is its issues as JSON; the person needs the sentences.
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues.map((i) => i.message).join(" ") };
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
@@ -315,7 +319,7 @@ export async function testIntegrationConfig(
   workspaceId: string,
   config: CMSConfig,
   publishMode: PublishMode = DEFAULT_PUBLISH_MODE,
-): Promise<ListResult<true>> {
+): Promise<ListResult<{ note?: string }>> {
   // The test is part of connecting a site, so it asks what Connect asks: a
   // member who can act on this site.
   await requireAuth(undefined, { workspaceId });
@@ -326,11 +330,16 @@ export async function testIntegrationConfig(
     assertConfigAddresses(parsed);
     const test = await resolveCMSAdapter(parsed).testConnection();
     if (!test.ok) throw new Error(test.error ?? "Connection failed");
-    return true as const;
+    return test.note ? { note: test.note } : {};
   });
   return result.ok ? result : { ok: false, error: brief(result.error) };
 }
 
+/**
+ * Test the connection and save it. A refusal is returned, not thrown: Next
+ * replaces the message of an error thrown by a server action with a generic
+ * sentence in production, and the message is what tells the person what to fix.
+ */
 export async function connectIntegration(
   workspaceId: string,
   integrationId: string,
@@ -342,9 +351,20 @@ export async function connectIntegration(
    * is the one outcome this must never produce.
    */
   publishMode: PublishMode = DEFAULT_PUBLISH_MODE,
-) {
+): Promise<ListResult<{ note?: string }>> {
   await requireAuth(undefined, { workspaceId });
+  const result = await attempt(() => saveConnection(workspaceId, integrationId, config, publishMode));
+  if (!result.ok) return { ok: false, error: brief(result.error) };
+  revalidatePath("/connect");
+  return result;
+}
 
+async function saveConnection(
+  workspaceId: string,
+  integrationId: string,
+  config: CMSConfig,
+  publishMode: PublishMode,
+): Promise<{ note?: string }> {
   // Validate config
   const parsed = parseConfig(config);
   const mode = publishModeSchema.parse(publishMode);
@@ -384,7 +404,7 @@ export async function connectIntegration(
   const test = await adapter.testConnection();
 
   if (!test.ok) {
-    throw new Error(`Connection failed: ${test.error}`);
+    throw new Error(test.error ?? "The connection test failed.");
   }
 
   // Encrypt sensitive fields before storage
@@ -402,8 +422,11 @@ export async function connectIntegration(
       onConflict: "workspace_id,integration_id",
     });
 
-  if (error) throw new Error(error.message);
-  revalidatePath("/connect");
+  if (error) {
+    console.error("[integrations] could not save a connection:", error.message);
+    throw new Error("The connection works but could not be saved here. Press Connect again in a minute.");
+  }
+  return test.note ? { note: test.note } : {};
 }
 
 export async function disconnectIntegration(id: string) {
