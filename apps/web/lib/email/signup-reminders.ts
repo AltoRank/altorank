@@ -25,7 +25,7 @@
 // Run from the hourly cron (app/api/cron/publish). Never throws.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { signupLinkFor } from "./auth-emails";
+import { beforeTrialPromise, signupLinkFor } from "./auth-emails";
 import { emailButton, emailParagraph, EMAIL_INK } from "./layout";
 import { describeSendOutcome, sendOnce, type RenderedEmail } from "./send-once";
 
@@ -69,7 +69,7 @@ export function renderSignupReminder(url: string, email: string, opts: { domain:
       emailButton(url, "Confirm my email") +
       emailParagraph(
         `Once you are in, we read ${esc(site)} and write your first article. It takes a few minutes.` +
-          (opts.beforeTrial ? " No card is asked for until you have seen your first article's title, outline and sources. The full text opens with the trial." : ""),
+          (opts.beforeTrial ? ` ${beforeTrialPromise()}` : ""),
       ) +
       emailParagraph("The link expires in one hour. After that, enter your email on the signup page again and we send a new code."),
   };

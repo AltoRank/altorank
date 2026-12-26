@@ -19,10 +19,13 @@ const LABEL = "text-[12.5px] font-medium text-ink-2 mb-1.5 block";
  */
 export function SignupSteps({
   prefilledDomain,
+  prefilledEmail = null,
   startOnDomain = false,
   keptHost = null,
 }: {
   prefilledDomain: string | null;
+  /** The address of a try whose code could not be sent. */
+  prefilledEmail?: string | null;
   startOnDomain?: boolean;
   /** A mail host the server already asked about (lib/auth/email-typo.ts). */
   keptHost?: string | null;
@@ -138,6 +141,7 @@ export function SignupSteps({
               inputRef={emailRef}
               id="signup-email"
               keptHost={keptHost}
+              defaultValue={prefilledEmail ?? undefined}
               pattern={EMAIL_INPUT_PATTERN}
               title={EMAIL_SHAPE_MESSAGE}
               autoComplete="email"

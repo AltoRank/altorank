@@ -130,6 +130,7 @@ export function FirstArticleCardView({
   workspaceId,
   settling = false,
   onRevealing,
+  locked = null,
 }: {
   article: FirstArticleCard | null;
   /** Shown while the page has not yet read the card for a draft the run just wrote. */
@@ -152,6 +153,8 @@ export function FirstArticleCardView({
   settling?: boolean;
   /** Passed to the reader: whether text is still appearing. */
   onRevealing?: (revealing: boolean) => void;
+  /** Said when the text is not shown here, in place of "opens when your trial starts": the free preview needs no trial for it. */
+  locked?: string | null;
 }) {
   const outlinedOnPage = article ? article.state === "outlined" : pending?.outlined === true;
   // Written once the server says so, whichever read says it first.
@@ -347,7 +350,7 @@ export function FirstArticleCardView({
       {!showText && (
         <p className="m-0 mt-4 flex items-center gap-1.5 text-[12.5px] text-ink-2">
           <Icons.lock size={12} />
-          {written ? "The full text opens when your trial starts." : "The full text opens when your trial starts. It keeps being written while you decide."}
+          {locked ? locked : written ? "The full text opens when your trial starts." : "The full text opens when your trial starts. It keeps being written while you decide."}
         </p>
       )}
       {article && article.more > 0 && (

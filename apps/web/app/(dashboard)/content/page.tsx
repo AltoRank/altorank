@@ -13,6 +13,9 @@ import { trialGateState } from "@/lib/billing/trial";
 import { previewRefusal } from "@/lib/billing/trial-refusal";
 import { quotaExceededMessage } from "@/lib/billing/quota";
 import { getRequestQuota } from "@/lib/queries/quota";
+import { sessionTrialGate } from "@/lib/billing/body-lock";
+import { readyTopics } from "@/lib/onboarding/ready-topics";
+import { NextTopicsCard } from "@/components/billing/see-trial";
 import { PageHead, DotSep, StatusPill } from "@/components/ui";
 import { Card } from "@/components/ui/card";
 import { CalendarControls } from "@/components/dashboard/calendar-controls";
@@ -104,6 +107,11 @@ export default async function CalendarPage({ searchParams }: Props) {
   } else if (quota && quota.reason === "no-plan" && quota.limit !== null && (quota.remaining ?? 0) <= 0) {
     writeGate = { ok: false, reason: quotaExceededMessage(quota) };
   }
+
+  // What waits for the trial, named above the free preview's calendar: with
+  // its one article written, the rest of the month is blank squares.
+  const inPreview = freePreviewEnabled() && scopedWs !== undefined && (await sessionTrialGate(scopedWs.account_id, auth.user?.email ?? null)) === "gated";
+  const ready = inPreview && scopeId ? await readyTopics(scopeId) : null;
 
   // Planned keywords beyond what the plan still includes this month, in
   // scheduled order. Derived, never stored: an upgrade or a new month thaws
@@ -262,7 +270,8 @@ export default async function CalendarPage({ searchParams }: Props) {
           {/* An empty month renders a grid of blank squares: the per-day hint
               is hidden until hover, so the one screen a new site sees most
               said nothing at all about why it was empty or what to do. */}
-          {monthIsEmpty && !week && (
+          {ready && <NextTopicsCard topics={ready} />}
+          {monthIsEmpty && !week && !ready?.names.length && (
             <p className="mb-3 text-[12.5px] leading-[1.6] text-ink-3">
               {nothingToPlanFrom
                 ? "Nothing is scheduled this month, and there are no keywords to schedule from yet. Use Research keywords above; the plan is built from the ones this site can realistically rank for."

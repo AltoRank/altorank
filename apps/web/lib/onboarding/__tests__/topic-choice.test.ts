@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { awaitPick, chooseTopic, choiceWait, readPick, settlePick, swapFirstTopic, topicChoiceOn, TOPIC_CHOICE_MS } from "../topic-choice";
+import { askMoreTime, awaitPick, chooseTopic, choiceWait, longChoiceWait, readPick, settlePick, swapFirstTopic, topicChoiceOn, TOPIC_CHOICE_LONG_MS, TOPIC_CHOICE_MS } from "../topic-choice";
 import { initialOnboardingState, reduceOnboarding, stateFromRun, topicChoices, type OnboardingRunRow } from "../events";
 import { withoutChecking } from "../run-store";
 import { isClientStep } from "../step-names";
@@ -102,6 +102,48 @@ describe("the wait", () => {
   });
 });
 
+describe("more time", () => {
+  it("moves the end of the wait, once, for the run it was asked of", async () => {
+    const { db, events } = fakeDb({ run: run() });
+    const c = clock(async (at) => {
+      if (at === 40_500) expect(await askMoreTime(db, { workspaceId: WS, userId: "u1" })).toEqual({ ok: true });
+      if (at === 90_000) await chooseTopic(db, { workspaceId: WS, term: "acme two", userId: "u1" });
+    });
+    expect(await awaitPick(db, SCOPE, 3, TOPIC_CHOICE_MS, c, TOPIC_CHOICE_LONG_MS)).toEqual({ index: 1, picked: true });
+    expect(c.now()).toBe(90_000);
+    expect(events.map((e) => e.context.step)).toEqual(["topic_more_time", "topic_chosen"]);
+  });
+
+  it("still ends: at the long limit when asked, at the short one when not", async () => {
+    const asked = fakeDb({ run: run() });
+    await askMoreTime(asked.db, { workspaceId: WS, userId: "u1" });
+    const long = clock();
+    expect(await awaitPick(asked.db, SCOPE, 3, TOPIC_CHOICE_MS, long, TOPIC_CHOICE_LONG_MS)).toEqual({ index: 0, picked: false });
+    expect(long.now()).toBe(TOPIC_CHOICE_LONG_MS);
+    const short = clock();
+    await awaitPick(fakeDb().db, SCOPE, 3, TOPIC_CHOICE_MS, short, TOPIC_CHOICE_LONG_MS);
+    expect(short.now()).toBe(TOPIC_CHOICE_MS);
+  });
+
+  it("never outlives the worker", () => {
+    expect(longChoiceWait(60_000)).toBe(TOPIC_CHOICE_LONG_MS);
+    expect(longChoiceWait(150_000)).toBe(90_000);
+    expect(longChoiceWait(210_000)).toBe(30_000);
+  });
+
+  it("is refused when it could not be given: picked already, moved on, too close to the end, not kept", async () => {
+    const ask = (d: ReturnType<typeof fakeDb>, now?: number) => askMoreTime(d.db, { workspaceId: WS, userId: "u1" }, now);
+    const picked = fakeDb({ run: run() });
+    await settlePick(picked.db, SCOPE, "auto");
+    expect(await ask(picked)).toMatchObject({ ok: false });
+    expect(await ask(fakeDb({ run: run({ status: "partial" }) }))).toMatchObject({ ok: false });
+    expect(await ask(fakeDb({ run: null }))).toMatchObject({ ok: false });
+    const started = "2026-12-26T06:00:00.000Z";
+    expect(await ask(fakeDb({ run: run({ started_at: started }) }), Date.parse(started) + 230_000)).toMatchObject({ ok: false, message: expect.stringContaining("pick one now") });
+    expect(await ask(fakeDb({ run: run(), writeFails: true }))).toMatchObject({ ok: false });
+  });
+});
+
 describe("the owner's click", () => {
   it("is kept with who made it, and the first one stands", async () => {
     const { db, events } = fakeDb({ run: run() });
@@ -131,6 +173,7 @@ describe("the owner's click", () => {
 
   it("cannot be recorded by the browser on its own", () => {
     expect(isClientStep("topic_chosen")).toBe(false);
+    expect(isClientStep("topic_more_time")).toBe(false);
   });
 });
 

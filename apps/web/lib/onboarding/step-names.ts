@@ -34,6 +34,8 @@ export const ONBOARDING_STEPS = [
   // Which topic the run writes first: the owner's pick of the ones offered,
   // or `auto` when nobody picked in time (./topic-choice.ts).
   "topic_chosen",
+  // The owner asked for longer to pick it (./topic-choice.ts).
+  "topic_more_time",
   "gate_shown",
   "preview_opened",
   "preview_action_blocked",
@@ -82,7 +84,7 @@ export function isOnboardingStep(value: unknown): value is OnboardingStepName {
  * started by /api/onboard/start or the overnight provider retry, a trial by
  * Stripe's webhook, an approval by lib/articles/approve.ts.
  */
-export const SERVER_ONLY_STEPS: readonly OnboardingStepName[] = ["site_added", "run_started", "topic_chosen", "checkout_ready", "checkout_completed", "checkout_expired", "trial_started", "first_payment", "article_approved"];
+export const SERVER_ONLY_STEPS: readonly OnboardingStepName[] = ["site_added", "run_started", "topic_chosen", "topic_more_time", "checkout_ready", "checkout_completed", "checkout_expired", "trial_started", "first_payment", "article_approved"];
 
 /** A step the browser may report (/api/onboard/step). */
 export function isClientStep(value: unknown): value is OnboardingStepName {

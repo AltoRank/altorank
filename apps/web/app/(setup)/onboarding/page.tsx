@@ -22,6 +22,7 @@ import { canSpend } from "@/lib/billing/spend-gate";
 import { PRE_TRIAL_DRAFTS } from "@/lib/billing/trial-hold";
 import { OPEN_SETUP, type PreTrialSetup } from "@/lib/onboarding/setup-retry";
 import { TrackStep } from "@/components/onboarding/track-step";
+import { topicChoiceOn } from "@/lib/onboarding/topic-choice";
 import { fullArticleOn, readFirstArticleBody } from "@/lib/onboarding/first-article-body";
 import { trialOfferFacts } from "@/lib/billing/trial-offer";
 import { soloOnSale, stripeTaxEnabled } from "@/lib/stripe";
@@ -203,6 +204,8 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     <FreePreviewProvider enabled={freePreview}>
     <OnboardingWizard
       draftEmails={draftEmails}
+      // The first run of an account before its trial is the one that asks.
+      topicPick={preTrial && !firstArticle?.article && topicChoiceOn() && (auth.role === "owner" || auth.role === "admin")}
       canBuy={auth.role === "owner"}
       workspaceId={workspace.id}
       userId={auth.user.id}

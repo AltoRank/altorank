@@ -82,12 +82,12 @@ export function trialRefusal(ask: TrialRefusalAsk): string {
  * The cancellation keeps `plan_status = trialing` until the trial's last day,
  * and every drafting door read that as a paid plan: a person who cancelled on
  * day two was drafted the rest of the week, at the paid pace, for nothing
- * (assessment 2026-09-29). What they already have stays readable until the
- * trial ends; nothing new is written, and "Keep my plan" undoes it.
+ * (assessment 2026-09-29). What they already have stays readable, after the
+ * trial too; nothing new is written, and "Keep my plan" undoes it.
  */
 export function trialCancelledMessage(endsAt: string): string {
   return (
-    `Your trial is cancelled, so nothing new is drafted. The drafts already written stay readable until the trial ends on ${formatTrialDate(endsAt)}, and nothing is charged. ` +
+    `Your trial is cancelled, so nothing new is drafted. The drafts already written stay yours to read and export. The trial ends on ${formatTrialDate(endsAt)}, and nothing is charged. ` +
     `To keep writing, choose Keep my plan on the Billing page.`
   );
 }

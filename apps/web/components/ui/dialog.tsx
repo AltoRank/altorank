@@ -136,8 +136,10 @@ export function Dialog({
             exit={{ opacity: 0, scale: 0.96, y: "-48%" }}
             transition={{ type: "spring", damping: 30, stiffness: 400 }}
           >
-            {/* Header */}
-            <div className="flex items-start justify-between px-5 pt-5 pb-0">
+            {/* Header. Held at the top of a panel that scrolls within itself:
+                a card form opening further down scrolled the only close button
+                out of view. */}
+            <div className="sticky top-0 z-[1] flex items-start justify-between rounded-t-xl bg-bg px-5 pb-2 pt-5">
               <div>
                 <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
                 {description && (
@@ -145,15 +147,17 @@ export function Dialog({
                 )}
               </div>
               <button
+                type="button"
+                aria-label="Close"
                 onClick={close}
-                className="w-7 h-7 rounded-md inline-grid place-items-center text-ink-3 hover:text-ink hover:bg-panel-2 transition-colors cursor-pointer -mr-1 -mt-1"
+                className="w-7 h-7 shrink-0 rounded-md inline-grid place-items-center text-ink-3 hover:text-ink hover:bg-panel-2 transition-colors cursor-pointer -mr-1 -mt-1"
               >
                 <Icons.x size={14} />
               </button>
             </div>
 
             {/* Body */}
-            <div className="px-5 py-4">{children}</div>
+            <div className="px-5 pb-4 pt-2">{children}</div>
           </motion.div>
         </>
       )}

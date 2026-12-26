@@ -20,6 +20,7 @@ import { getRequestQuota } from "@/lib/queries/quota";
 import { quotaExceededMessage } from "@/lib/billing/quota";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { TrialOffer } from "@/components/billing/trial-offer";
+import { trialOfferFacts } from "@/lib/billing/trial-offer";
 import { soloOnSale, stripeTaxEnabled } from "@/lib/stripe";
 
 /** ISO date `n` days ago, for the analytics window. */
@@ -210,7 +211,7 @@ export default async function ArticlesPage({ searchParams }: Props) {
 
       {offerTrial && (
         <div className="px-6 pt-5">
-          <TrialOffer returnTo="/articles?status=review" compact surface="articles" taxAdded={stripeTaxEnabled} solo={soloOnSale()} />
+          <TrialOffer returnTo="/articles?status=review" compact surface="articles" {...trialOfferFacts(new Date(), stripeTaxEnabled, undefined, soloOnSale())} />
         </div>
       )}
 

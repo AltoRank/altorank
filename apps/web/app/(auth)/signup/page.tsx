@@ -17,7 +17,7 @@ import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { fullArticleOn } from "@/lib/onboarding/full-article-switch";
 import { billingEnabled, TRIAL_DAYS } from "@/lib/stripe";
 import { SignupSteps } from "@/components/auth/signup-steps";
-import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_MAX_AGE, PENDING_SIGNUP_USER_COOKIE, TAKEN_SIGNUP_COOKIE, TAKEN_SIGNUP_MAX_AGE } from "@/lib/auth/pending-signup";
+import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_MAX_AGE, PENDING_SIGNUP_USER_COOKIE, RETRY_SIGNUP_COOKIE, RETRY_SIGNUP_MAX_AGE, TAKEN_SIGNUP_COOKIE, TAKEN_SIGNUP_MAX_AGE } from "@/lib/auth/pending-signup";
 import { isAddressTaken } from "@/lib/auth/address-taken";
 import { emailSignInCode } from "@/lib/auth/code-signin";
 import { DEFAULT_AFTER_SIGN_IN } from "@/lib/auth/next-path";
@@ -145,9 +145,18 @@ async function signUp(formData: FormData) {
       });
       redirect("/signup?taken=1" + carry);
     }
+    // Back on the email step with both answers kept: it came back empty, and
+    // the person had to type their site and address again to try once more.
+    (await cookies()).set(RETRY_SIGNUP_COOKIE, email.trim(), {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/signup",
+      maxAge: RETRY_SIGNUP_MAX_AGE,
+    });
     redirect(
       "/signup?" + noticeQuery(authErrorMessage(e instanceof Error ? e.message : "Could not create the account")) +
-        carry,
+        "&domain=" + encodeURIComponent(domain) + "&step=email" + carry,
     );
   }
   const data = { user: { id: userId } };
@@ -321,6 +330,7 @@ export default async function SignUpPage(props: {
   const domain = normalizeDomain(searchParams?.domain ?? "");
   const prefilled = DOMAIN_PATTERN.test(domain) ? domain : null;
   const fullRead = !billingEnabled || fullArticleOn();
+  const retryEmail = shownError && searchParams?.step === "email" ? ((await cookies()).get(RETRY_SIGNUP_COOKIE)?.value ?? null) : null;
   // Read the same way the action reads them, so only values that pass the
   // shape checks are ever echoed into the form. A visitor who came straight
   // here (an AI answer's link, a bookmark) brings no `ref`, so the Referer
@@ -404,6 +414,7 @@ export default async function SignUpPage(props: {
             no password, and no leaving the tab to click a link. */}
         <SignupSteps
           prefilledDomain={prefilled}
+          prefilledEmail={retryEmail}
           startOnDomain={Boolean(searchParams?.error) && searchParams?.step !== "email"}
           keptHost={readKeptHost(searchParams?.[KEPT_HOST_FIELD])}
         />

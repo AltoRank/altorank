@@ -34,32 +34,42 @@ describe("TrialOffer", () => {
     buttons.length = 0;
     const html = text(renderToStaticMarkup(<TrialOffer />));
     expect(buttons[0]).toMatchObject({ plan: "starter", interval: "month" });
-    expect(html).toContain("then Managed at €69 per month");
+    expect(html).toContain("Card required. €0 today. Then €69/month after 7 days unless you cancel.");
   });
 
   it("starts the Agency trial at the Agency price when Agency is the plan", () => {
     buttons.length = 0;
     const html = text(renderToStaticMarkup(<TrialOffer initialPlan="growth" />));
     expect(buttons[0]).toMatchObject({ plan: "growth" });
-    expect(html).toContain("then Agency at €199 per month");
-    expect(html).toContain("€1,990 per year");
+    expect(html).toContain("Then €199/month after 7 days");
   });
 
   it("says what the plan includes, above the price it is the price of", () => {
     const html = text(renderToStaticMarkup(<TrialOffer />));
     expect(html).toContain("Up to 100 articles a month");
-    expect(html.indexOf("Up to 100 articles a month")).toBeLessThan(html.indexOf("then Managed at €69 per month"));
+    expect(html.indexOf("Up to 100 articles a month")).toBeLessThan(html.indexOf("Then €69/month"));
     expect(text(renderToStaticMarkup(<TrialOffer initialPlan="growth" />))).toContain("Up to 400 articles a month");
   });
 
-  it("quotes yearly per month, the way the pricing page does", () => {
-    expect(text(renderToStaticMarkup(<TrialOffer />))).toContain("€58 per month, billed €690 per year");
-    expect(text(renderToStaticMarkup(<TrialOffer initialPlan="growth" />))).toContain("€166 per month, billed €1,990 per year");
+  it("lists every plan on sale as a choice of its own, with its price and what it covers", () => {
+    const html = renderToStaticMarkup(<TrialOffer solo />);
+    const at = (tier: string) => text(html.slice(html.indexOf(`data-testid="plan-${tier}"`)).split("</button>")[0]);
+    expect(at("solo")).toContain("Solo €29 a month Up to 10 articles a month · 1 site");
+    expect(at("starter")).toContain("Managed €69 a month Up to 100 articles a month · up to 3 sites");
+    expect(at("growth")).toContain("Agency €199 a month Up to 400 articles a month · unlimited sites");
+    expect(renderToStaticMarkup(<TrialOffer />)).not.toContain("plan-solo");
+  });
+
+  it("names the day of the first charge when the server gave one, above the button, with the reminder", () => {
+    const html = text(renderToStaticMarkup(<TrialOffer solo initialPlan="solo" endsAt="2026-10-19T09:30:00.000Z" />));
+    expect(html).toContain("Card required. €0 today. Then €29/month from October 19 unless you cancel.");
+    expect(html).toContain("We email you 3 days before the trial ends.");
+    expect(html.indexOf("Card required.")).toBeLessThan(html.indexOf("Start 7-day trial"));
   });
 
   it("names VAT only when it is switched on, and does not promise it: checkout decides per price", () => {
     expect(text(renderToStaticMarkup(<TrialOffer />))).not.toContain("VAT");
-    expect(text(renderToStaticMarkup(<TrialOffer taxAdded />))).toContain("€69 per month (VAT may be added at checkout).");
+    expect(text(renderToStaticMarkup(<TrialOffer taxAdded />))).toContain("€69/month (plus VAT where it applies)");
   });
 });
 
@@ -150,7 +160,8 @@ describe("Solo, as the second line", () => {
     expect(box({})).not.toContain("Solo");
     expect(box({ solo: true })).toContain("Only one site? Solo is €29/month");
     expect(text(renderToStaticMarkup(<TrialOffer />))).not.toContain("Solo");
-    expect(text(renderToStaticMarkup(<TrialOffer solo />))).toContain("Only one site? Solo is €29/month");
+    // The box in the app gives it a row of its own instead of a second line.
+    expect(text(renderToStaticMarkup(<TrialOffer solo />))).toContain("Solo €29 a month");
   });
 
   it("leaves Managed as the plan the offer opens on", () => {

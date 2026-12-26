@@ -73,6 +73,17 @@ describe("renderConfirmSignup", () => {
     expect(html).not.toMatch(/read your first drafts/);
   });
 
+  it("in the free preview, does not say the text waits for the trial", () => {
+    vi.stubEnv("FREE_PREVIEW_ENABLED", "1");
+    try {
+      const { html } = renderConfirmSignup(url, "a@x.co", { beforeTrial: true });
+      expect(html).toContain("You can read, edit and export your first article without a card.");
+      expect(html).not.toMatch(/opens with the trial/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("asks for no card where there is no trial gate", () => {
     const { html } = renderConfirmSignup(url, "a@x.co");
     expect(html).not.toMatch(/card/i);

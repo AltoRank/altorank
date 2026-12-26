@@ -193,6 +193,14 @@ export function PollRefusedLine({ refused }: { refused: PollRefusal }) {
           </Link>{" "}
           to see it.
         </>
+      ) : refused === "not-started" ? (
+        <>
+          You were signed out before setup could start.{" "}
+          <Link href="/signin?next=%2Fonboarding" className="text-ink underline decoration-line underline-offset-[3px]">
+            Sign in again
+          </Link>{" "}
+          to start it.
+        </>
       ) : (
         "This account can no longer see this site's setup, so this screen stopped following it."
       )}
@@ -212,6 +220,7 @@ export function SetupLoading({
   understood,
   opening,
   draftEmails,
+  topicPick = false,
 }: {
   /**
    * What the site read found (./what-we-understood.tsx). With it the screen
@@ -221,6 +230,8 @@ export function SetupLoading({
   /** The check the owner came from a free tool for, above the run (./tool-result.tsx). */
   opening?: React.ReactNode;
   draftEmails?: boolean | null;
+  /** This run may offer the owner a choice of topic (lib/onboarding/topic-choice.ts), which closes on its own. */
+  topicPick?: boolean;
   workspaceId: string;
   /** The screen has lost the server for a few polls and is trying again; the run is not over. */
   reconnecting?: boolean;
@@ -262,7 +273,14 @@ export function SetupLoading({
           {choices ? "Your topics are ready" : leadingHeadline(leading, domain)}
         </h1>
         <div className={`m-0 mt-2 text-[13px] leading-[1.6] text-ink-2 [text-wrap:balance] ${understood ? "" : "mx-auto max-w-[440px]"}`}>
-          You can close this page. Setup will continue and your progress will be saved here.
+          {/* Not after a refusal: the box below says what stopped. */}
+          {refused
+            ? null
+            : choices
+              ? "Once you have picked, you can close this page. Setup carries on, and your progress is saved here."
+              : topicPick && !planningSettled
+                ? "Stay about a minute and you may get to pick your topic. After that you can close this page: setup carries on, and your progress is saved here."
+                : "You can close this page. Setup will continue and your progress will be saved here."}
           {!refused && draftEmails !== undefined && (
             <div className="mt-1">
               {draftEmails === null

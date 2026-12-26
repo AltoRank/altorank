@@ -498,13 +498,13 @@ export function renderSubscriptionCancelled(a: SubscriptionCancelledEmail): Rend
   if (a.trial && a.endsAt) {
     return {
       subject: `Your trial is cancelled; nothing will be charged`,
-      preheader: "No new drafts from now. What was written stays readable until the trial ends.",
+      preheader: "No new drafts from now. What was written stays yours to read and export.",
       footerNote: `Sent because you manage billing for this AltoRank account.`,
       html:
         heading("Your trial is cancelled") +
         emailParagraph(`The card on file will not be charged. The ${esc(a.planLabel)} trial ends on ${esc(dateLabel(a.endsAt))}.`) +
         emailParagraph(
-          `Nothing new is drafted from now on. The drafts already written stay readable until ${esc(dateLabel(a.endsAt))}.`,
+          `Nothing new is drafted from now on. The drafts already written stay yours to read and export, after the trial too.`,
         ) +
         emailButton(appLink("/settings/billing"), "Keep the plan instead") +
         emailParagraph(

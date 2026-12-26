@@ -59,10 +59,12 @@ export function cancellationSummary(
     ? new Date(periodEnd).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
     : "the end of the current billing period";
   // A trial cancelled before its first charge stops drafting at once
-  // (lib/billing/trial-hold.ts, trialCancelledReason); only reading carries
-  // on to the date. "You keep access" alone would promise the week's drafts.
+  // (lib/billing/trial-hold.ts, trialCancelledReason); reading and exporting
+  // carry on, past the date too: an account that has had its trial is not
+  // gated (lib/billing/trial.ts). "You keep access" alone would promise the
+  // week's drafts.
   if (opts.trial) {
-    return `Nothing is charged, and nothing new is drafted from now on. The drafts already written stay readable until ${when}.`;
+    return `Nothing is charged, and nothing new is drafted from now on. Your trial ends on ${when}. The drafts already written stay yours to read and export.`;
   }
   return `You keep access until ${when}. Your articles stay readable and exportable afterwards.`;
 }

@@ -110,6 +110,7 @@ export function OnboardingWizard({
   userId,
   userEmail,
   draftEmails,
+  topicPick = false,
   userProfileName,
   domain,
   freeDrafts,
@@ -154,6 +155,8 @@ export function OnboardingWizard({
   userId: string;
   userEmail?: string;
   draftEmails?: boolean | null;
+  /** This run may offer a choice of topic (lib/onboarding/topic-choice.ts). */
+  topicPick?: boolean;
   userProfileName?: string;
   domain: string;
   weeklyLimit: number;
@@ -640,7 +643,7 @@ export function OnboardingWizard({
   if (running) {
     return (
       <RunScreen
-        draftEmails={draftEmails}
+        draftEmails={draftEmails} topicPick={topicPick}
         key={runKey}
         onEdit={preTrialSetup.setupAllowed ? reopen : undefined}
         canBuy={canBuy}
@@ -1504,6 +1507,7 @@ function RunScreen({
   preTrialSetup,
   userEmail,
   draftEmails,
+  topicPick = false,
   otherSites = [],
   offer,
   profile = null,
@@ -1529,6 +1533,8 @@ function RunScreen({
   preTrialSetup: PreTrialSetup;
   userEmail?: string;
   draftEmails?: boolean | null;
+  /** This run may offer a choice of topic (lib/onboarding/topic-choice.ts). */
+  topicPick?: boolean;
   otherSites?: OtherSite[];
 }) {
   const router = useRouter();
@@ -1738,7 +1744,7 @@ function RunScreen({
             onRun={onRun}
             understood={understood}
             opening={opening}
-            draftEmails={draftEmails}
+            draftEmails={draftEmails} topicPick={topicPick}
             articleExists={firstArticle?.state === "written"}
             foldsInto={trialStep ? railNode : null}
           />

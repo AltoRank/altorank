@@ -41,7 +41,7 @@ vi.mock("@/lib/auth/signup-reuse", () => ({ existingSignup: mocks.existingSignup
 
 import SignUpPage from "../page";
 import { AddressTakenError } from "@/lib/auth/address-taken";
-import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_USER_COOKIE, TAKEN_SIGNUP_COOKIE } from "@/lib/auth/pending-signup";
+import { PENDING_SIGNUP_COOKIE, PENDING_SIGNUP_USER_COOKIE, RETRY_SIGNUP_COOKIE, TAKEN_SIGNUP_COOKIE } from "@/lib/auth/pending-signup";
 import { EMAIL_SHAPE_MESSAGE } from "@/lib/auth/email-shape";
 import { emailTypoMessage } from "@/lib/auth/email-typo";
 
@@ -260,7 +260,10 @@ describe("every error redirect back to /signup keeps the source", () => {
     mocks.sendSignupConfirmation.mockRejectedValue(new Error("smtp down"));
     const url = await submit({ ...BASE, ...SOURCE });
     expect(url.startsWith("/signup?error=")).toBe(true);
-    expect(url.endsWith(CARRY)).toBe(true);
+    expect(url.endsWith("&domain=acme.com&step=email" + CARRY)).toBe(true);
+    // The address comes back in a cookie, never the URL.
+    expect(url).not.toContain(encodeURIComponent(BASE.email));
+    expect(mocks.cookieSet).toHaveBeenCalledWith(RETRY_SIGNUP_COOKIE, BASE.email, expect.objectContaining({ httpOnly: true, path: "/signup" }));
   });
 
   it("an account row that could not be created, with the source on its event", async () => {

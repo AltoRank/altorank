@@ -11,6 +11,8 @@
 // Derived from state the page already has. Nothing is fetched to decide what
 // to recommend, and nothing is recommended on a guess.
 
+import { TRIAL_DAYS } from "@/lib/stripe";
+
 export interface DashboardState {
   cmsConnected: boolean;
   gscConnected: boolean;
@@ -63,10 +65,21 @@ export interface DashboardState {
    * entered a card and been emailed that their week was being written.
    */
   trialPlanning?: boolean;
+  /**
+   * The free preview: what a trial would write next (lib/onboarding/
+   * ready-topics.ts). Null outside it, where the plan can be filled for real.
+   */
+  ready?: { count: number; names: string[] } | null;
+}
+
+/** "“a”, “b” and “c”". */
+function quoted(names: string[]): string {
+  const q = names.map((n) => `“${n}”`);
+  return q.length < 2 ? q.join("") : `${q.slice(0, -1).join(", ")} and ${q[q.length - 1]}`;
 }
 
 export interface RecommendedAction {
-  id: "finish-setup" | "connect-cms" | "connect-gsc" | "review-drafts" | "plan-month" | "research-keywords" | "trial-planning";
+  id: "finish-setup" | "connect-cms" | "connect-gsc" | "review-drafts" | "plan-month" | "research-keywords" | "trial-planning" | "ready-topics";
   title: string;
   /** What happens if this is left undone, in one sentence. */
   consequence: string;
@@ -74,7 +87,7 @@ export interface RecommendedAction {
   /** Where the action lives, when it is a page. */
   href?: string;
   /** In-place action, when it is not. Handled by the strip's client component. */
-  run?: "plan";
+  run?: "plan" | "trial";
   /** A second, quieter link beside the action, for the one card that has two places to go. */
   aside?: { label: string; href: string };
 }
@@ -147,6 +160,18 @@ export function recommendedActions(state: DashboardState): RecommendedAction[] {
         "The rest of this week is being planned and written now. It takes a few minutes; the calendar fills as topics are chosen, and we email you when the drafts are ready.",
       cta: "Open the calendar",
       href: "/content",
+    });
+  } else if (state.ready && state.ready.names.length > 0) {
+    // One free article is written and the rest wait for the trial. "No more
+    // articles queued" said there was nothing next, over topics already
+    // chosen and checked.
+    const { count, names } = state.ready;
+    out.push({
+      id: "ready-topics",
+      title: `${count} ${count === 1 ? "topic is" : "topics are"} ready to write`,
+      consequence: `${count > names.length ? "First" : "Next"}: ${quoted(names)}. A ${TRIAL_DAYS}-day trial writes ${count === 1 ? "it" : "them"} for you to review.`,
+      cta: "See the trial",
+      run: "trial",
     });
   } else if (state.scheduledCount === 0) {
     // An empty plan has two causes and they need different actions. Offering

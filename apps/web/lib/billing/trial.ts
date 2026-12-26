@@ -73,6 +73,12 @@ export function trialEndsLabel(info: TrialInfo): string {
   return `Trial ends in ${info.daysLeft} days`;
 }
 
+/** The same for a phone's top bar, where the whole line does not fit: "Trial: 3 days left". */
+export function trialShortLabel(info: TrialInfo): string {
+  if (info.daysLeft <= 0) return "Trial: last day";
+  return `Trial: ${info.daysLeft} ${info.daysLeft === 1 ? "day" : "days"} left`;
+}
+
 /**
  * The trial and what follows it, as one line: "Trial ends in 6 days, then
  * €199 /mo". The sidebar said "then the plan price" and Billing said

@@ -42,7 +42,8 @@ export function reconnecting(failures: number): boolean {
  * Retrying it every 30 seconds behind "Reconnecting…" spun a signed-out tab
  * forever (review, 2026-10-12). Null for anything worth trying again.
  */
-export type PollRefusal = "signed-out" | "no-access";
+/** `not-started`: signed out before the run was asked for, so there is no run carrying on. */
+export type PollRefusal = "signed-out" | "no-access" | "not-started";
 export function pollRefusal(status: number): PollRefusal | null {
   if (status === 401) return "signed-out";
   if (status === 403 || status === 404) return "no-access";

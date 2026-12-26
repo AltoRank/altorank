@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -42,6 +42,8 @@ export type MenuItem = {
   icon?: React.ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  /** A heading over this item and the ones after it. */
+  section?: string;
 };
 
 /** A button that opens a list. No dependency: the repo has no shadcn. */
@@ -83,8 +85,13 @@ export function DropMenu({
           )}
         >
           {items.map((item) => (
+            <Fragment key={item.id}>
+            {item.section && (
+              <div role="presentation" className="mt-1 border-t border-line-soft px-2.5 pb-0.5 pt-2 text-[11px] text-ink-3">
+                {item.section}
+              </div>
+            )}
             <button
-              key={item.id}
               type="button"
               role="menuitem"
               disabled={item.disabled}
@@ -97,6 +104,7 @@ export function DropMenu({
               {item.icon}
               {item.label}
             </button>
+            </Fragment>
           ))}
         </div>
       )}

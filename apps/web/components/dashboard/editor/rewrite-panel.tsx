@@ -269,6 +269,14 @@ export function RewritePanel({
       <div ref={listRef} className="flex-1 overflow-y-auto scroll px-4 py-3">
         {phase === "idle" && (
           <div className="flex flex-col gap-1.5">
+            {askTrial && (
+              <p className="m-0 mb-1 flex items-start gap-1.5 text-[12px] leading-snug text-ink-2">
+                <span className="mt-[2px] shrink-0" aria-hidden>
+                  <Icons.lock size={12} />
+                </span>
+                AI rewrites are part of the trial. Editing the article yourself is free.
+              </p>
+            )}
             {REWRITE_CHIPS.map((chip) => (
               <Chip key={chip} onClick={() => send(chip)}>
                 {chip}

@@ -21,6 +21,12 @@ describe("authErrorMessage", () => {
     expect(authErrorMessage(raw)).toContain("Cannot reach the authentication service");
   });
 
+  it("tells a hosted visitor to try again, not to check a database, timeouts included", () => {
+    for (const raw of ["fetch failed", "Processing this request timed out, please retry after a moment."]) {
+      expect(authErrorMessage(raw, true)).toBe("We could not reach our sign-in service just now. Please try again in a minute.");
+    }
+  });
+
   it("passes through Supabase's own user-facing messages unchanged", () => {
     expect(authErrorMessage("User already registered")).toBe("User already registered");
   });

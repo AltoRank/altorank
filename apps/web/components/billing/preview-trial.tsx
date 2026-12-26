@@ -1,12 +1,14 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, Suspense, use, useContext, useEffect, useRef, useState } from "react";
 import posthog from "posthog-js";
 import { Dialog } from "@/components/ui/dialog";
 import { TrialOffer } from "./trial-offer";
 import { trackStep } from "@/lib/onboarding/track-step";
-import { currentViewport } from "@/lib/onboarding/step-props";
+import { currentViewport, type PREVIEW_ACTIONS } from "@/lib/onboarding/step-props";
 import { PLAN_PRICES, TRIAL_DAYS } from "@/lib/stripe";
+import type { ReadyTopics } from "@/lib/onboarding/ready-topics";
+import { NextTopicsList } from "./next-topics";
 
 const prompts = {
   plan: ["Continue with AltoRank", "Keep writing, researching and publishing from this workspace."],
@@ -24,13 +26,36 @@ const prompts = {
   visibility: ["Track your AI visibility", "A trial starts the weekly check of what ChatGPT, Gemini and Google AI Mode say about your site."],
   backlinks: ["Check your backlinks", "A trial unlocks backlink checks, and repeats them every week."],
   voice: ["Train your brand voice", "A trial unlocks voice training from your own writing. A trained voice stays yours to edit by hand."],
+  topics: ["Have these written for you", "A trial writes your next articles. You review each one before it goes anywhere."],
+  copied: ["Article copied", "Paste it into your website’s editor. It is yours to keep, with or without a trial."],
+  downloaded: ["Article downloaded", "Add it to your website. It is yours to keep, with or without a trial."],
 } as const;
 type Action = keyof typeof prompts;
+/** Offers nobody was refused anything for: opened by a click on the trial itself, or after an export that worked. */
+const NOT_BLOCKED: readonly Action[] = ["plan", "topics", "copied", "downloaded"];
+/** The offers about more articles, which name the ones that are ready. */
+const NAMES_TOPICS: readonly Action[] = ["plan", "draft", "automate", "topics", "copied", "downloaded"];
+type Exported = "copied" | "downloaded";
 const PreviewTrial = createContext<((action: Action) => void) | null>(null);
 export const usePreviewTrial = () => useContext(PreviewTrial);
 
+const PreviewExported = createContext<((how: Exported) => void) | null>(null);
+/**
+ * Tell the preview an article was copied or downloaded. The first time on a
+ * site, the owner is shown the trial; the export has already happened, so
+ * nothing waits on it. Null outside the preview.
+ */
+export const usePreviewExported = () => useContext(PreviewExported);
+
+const offeredKey = (site: string | undefined) => `altorank:export-offer:${site ?? ""}`;
+
+function NamedTopics({ topics }: { topics: Promise<ReadyTopics> }) {
+  const read = use(topics);
+  return read.names.length > 0 ? <div className="mb-4"><NextTopicsList topics={read} /></div> : null;
+}
+
 /** The dashboard stays mounted behind checkout. The client never grants access. */
-export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded = false, solo = false, included }: {
+export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded = false, solo = false, endsAt, topics, included }: {
   children: React.ReactNode; enabled: boolean; canBuy: boolean; site?: string;
   /** What the preview holds, from the limits themselves (lib/billing/free-limits.ts). */
   included: string;
@@ -38,8 +63,18 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded
   taxAdded?: boolean;
   /** Solo is on sale here (lib/stripe.ts soloOnSale), read on the server. */
   solo?: boolean;
+  /** When a trial started as the page was served would end, ISO. */
+  endsAt?: string;
+  /** What the trial would write next, still being read when the page is sent (lib/onboarding/ready-topics.ts). */
+  topics?: Promise<ReadyTopics>;
 }) {
-  const [prompt, setPrompt] = useState<{ action: Action; returnTo: string } | null>(null);
+  const [prompt, setPrompt] = useState<{ action: Action; returnTo: string; endsAt?: string } | null>(null);
+  // The end date is the server's, moved on by however long this tab has been
+  // open: a dashboard left open overnight would name yesterday's date.
+  const servedAt = useRef<number | null>(null);
+  useEffect(() => {
+    servedAt.current = Date.now();
+  }, [endsAt]);
   useEffect(() => {
     if (!enabled || !site) return;
     trackStep("preview_opened", { workspaceId: site });
@@ -51,12 +86,28 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded
     }
   }, [enabled, canBuy, prompt, site]);
   const ask = (action: Action) => {
-    if (action !== "plan") trackStep("preview_action_blocked", { workspaceId: site, props: { action } });
-    posthog.capture(action === "plan" ? "preview_trial_viewed" : "preview_action_blocked", { action, workspace_id: site });
-    setPrompt({ action, returnTo: location.pathname + location.search });
+    if (!NOT_BLOCKED.includes(action)) trackStep("preview_action_blocked", { workspaceId: site, props: { action: action as (typeof PREVIEW_ACTIONS)[number] } });
+    posthog.capture(NOT_BLOCKED.includes(action) ? "preview_trial_viewed" : "preview_action_blocked", { action, workspace_id: site });
+    const open = servedAt.current === null ? 0 : Math.max(0, Date.now() - servedAt.current);
+    setPrompt({ action, returnTo: location.pathname + location.search, ...(endsAt ? { endsAt: new Date(Date.parse(endsAt) + open).toISOString() } : {}) });
+  };
+  // Once per site in this browser; a browser that keeps nothing is asked once
+  // per visit instead.
+  const offered = useRef<string | null>(null);
+  const exported = (how: Exported) => {
+    if (!canBuy || offered.current === offeredKey(site)) return;
+    offered.current = offeredKey(site);
+    try {
+      if (localStorage.getItem(offeredKey(site))) return;
+      localStorage.setItem(offeredKey(site), "1");
+    } catch {
+      // Shown this once; the ref holds it for the visit.
+    }
+    ask(how);
   };
   return (
     <PreviewTrial.Provider value={enabled ? ask : null}>
+    <PreviewExported.Provider value={enabled ? exported : null}>
       {enabled && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2 text-sm text-ink-2">
           <span><strong className="text-ink">Free preview</strong> · {included}.{canBuy && ` Plans from ${PLAN_PRICES[solo ? "solo" : "starter"]} a month.`}</span>
@@ -72,13 +123,19 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded
         <Dialog open onOpenChange={(open) => { if (!open) setPrompt(null); }} title={prompts[prompt.action][0]} description={prompts[prompt.action][1]}
           // The card form opens inside this box: taller than a short window, its title left the screen.
           className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-          {canBuy ? <TrialOffer returnTo={prompt.returnTo} compact surface="preview" taxAdded={taxAdded} solo={solo} /> :
+          {topics && NAMES_TOPICS.includes(prompt.action) && (
+            <Suspense fallback={null}>
+              <NamedTopics topics={topics} />
+            </Suspense>
+          )}
+          {canBuy ? <TrialOffer returnTo={prompt.returnTo} compact surface="preview" taxAdded={taxAdded} solo={solo} endsAt={prompt.endsAt} /> :
             <p className="text-sm">Ask the account owner to start the trial.</p>}
           <button type="button" className="mt-4 text-sm text-ink-2 underline underline-offset-2" onClick={() => setPrompt(null)}>
-            Keep exploring for free
+            {prompt.action === "copied" || prompt.action === "downloaded" ? "Not now" : "Keep exploring for free"}
           </button>
         </Dialog>
       )}
+    </PreviewExported.Provider>
     </PreviewTrial.Provider>
   );
 }

@@ -30,9 +30,10 @@ export type Viewport = (typeof VIEWPORTS)[number];
 export const OPENED_FROM = ["setup", "dashboard", "articles", "review", "keywords", "article", "app", "external", "direct"] as const;
 export type OpenedFrom = (typeof OPENED_FROM)[number];
 
-export const COPY_FORMATS = ["markdown", "html"] as const;
+/** `rich` is the formatted article, pasted straight into a page editor (lib/editor/copy-rich.ts). */
+export const COPY_FORMATS = ["rich", "markdown", "html"] as const;
 export type CopyFormat = (typeof COPY_FORMATS)[number];
-/** Which copy button: the publish panel's pair, the Export menu, or the Markdown preview it opens. */
+/** Which copy button: the publish panel's own, the Export menu, or the Markdown preview it opens. */
 export const COPY_SURFACES = ["publish_panel", "export_menu", "export_preview"] as const;
 export type CopySurface = (typeof COPY_SURFACES)[number];
 
@@ -185,6 +186,7 @@ export function checkoutSessionOrUndefined(value: unknown): string | undefined {
  *                                         approved_at, the event stays)
  *   run_started         run              (every run, each with its trigger)
  *   topic_chosen        run              (the first pick decides)
+ *   topic_more_time     run              (asked for once)
  *   next_up_clicked     article, target  (the draft Next up named)
  *   trial_clicked       button, plan, interval, checkout (without a
  *                                         button, once per site, as before)
@@ -221,6 +223,7 @@ export function stepKey(step: OnboardingStepName, input: { articleId?: string | 
       return input.articleId ?? "";
     case "run_started":
     case "topic_chosen":
+    case "topic_more_time":
       return input.runId ?? "";
     case "next_up_clicked":
       return [input.articleId ?? "", p.target ?? ""].join(":");

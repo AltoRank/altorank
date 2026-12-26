@@ -54,7 +54,7 @@ import { FIRST_LOOK_QUALIFY_MS, LINK_POOL_MS, PAGES_PHASE_MS } from "./time-limi
 import type { OnboardingArticle, OnboardingEvent, PhaseStatus } from "./events";
 import { countScheduled, heldTopics, fulfilPlannedEntry, readPlannedEntries, type PlannedEntry } from "./plan";
 import { planFirstLook, type FirstLookPlanResult, type FirstLookSummary } from "./first-look-plan";
-import { awaitPick, choiceWait, swapFirstTopic, topicChoiceOn, TOPIC_CHOICES } from "./topic-choice";
+import { awaitPick, choiceWait, longChoiceWait, swapFirstTopic, topicChoiceOn, TOPIC_CHOICES } from "./topic-choice";
 import { recordPlanFunnel } from "./funnel-event";
 import type { FirstLook } from "@/lib/keyword-research/opportunity";
 import { timed, withRunClock, type RunClock } from "./timings";
@@ -638,7 +638,8 @@ async function runPhases(
       }
       // Asked only when the pick will be written: there is time to wait, and
       // the budget has room for the draft.
-      const wait = choosable && result.choices && plan.length === 1 ? choiceWait(Date.now() - began) : 0;
+      const waitFrom = Date.now();
+      const wait = choosable && result.choices && plan.length === 1 ? choiceWait(waitFrom - began) : 0;
       if (wait > 0 && (await draftBudgetShort(currentSpendScope()?.budget ?? null)) === null) {
         const choices = result.choices!;
         emit({
@@ -647,7 +648,7 @@ async function runPhases(
           detail: `${choices.length} topics passed. Pick the one to write first.`,
           choices: choices.map(({ term, angle, why, volume, difficulty }) => ({ term, angle, why, volume, difficulty })),
         });
-        const { index } = await awaitPick(supabase, { runId: runId!, workspaceId: workspace.id, accountId: workspace.account_id }, choices.length, wait);
+        const { index } = await awaitPick(supabase, { runId: runId!, workspaceId: workspace.id, accountId: workspace.account_id }, choices.length, wait, {}, longChoiceWait(waitFrom - began));
         const chosenTopic = choices[index];
         if (index > 0 && (await swapFirstTopic(supabase, workspace.id, plan[0], chosenTopic))) {
           plan = [{ keywordId: chosenTopic.keywordId, term: chosenTopic.term, date: plan[0].date, brief: chosenTopic.brief }];
