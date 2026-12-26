@@ -144,6 +144,11 @@ export function ArticleRowMenu({ articleId, currentStatus, canPublish = false, c
     setPublishing(true);
     try {
       const result = await publishArticle(articleId);
+      if (!result.ok) {
+        toast.error(result.message, { duration: 12_000 });
+        router.refresh();
+        return;
+      }
       toast.success(publishOutcome(result), result?.url ? { description: result.url } : undefined);
       setOpen(false);
       router.refresh();
@@ -158,6 +163,11 @@ export function ArticleRowMenu({ articleId, currentStatus, canPublish = false, c
     setPublishing(true);
     try {
       const result = await retryPublish(articleId);
+      if (!result.ok) {
+        toast.error(result.message, { duration: 12_000 });
+        router.refresh();
+        return;
+      }
       toast.success(publishOutcome(result, true), result?.url ? { description: result.url } : undefined);
       setOpen(false);
       router.refresh();

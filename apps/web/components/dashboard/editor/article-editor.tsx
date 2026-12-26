@@ -527,6 +527,12 @@ export function ArticleEditor({
     setPublishing(true);
     try {
       const result = await publishArticle(article.id, destination?.id);
+      if (!result.ok) {
+        toast.error(result.message, { duration: 12_000 });
+        // Brings up "Last publish failed", which keeps the reason on screen.
+        router.refresh();
+        return;
+      }
       toast.success(
         // The WordPress plugin can hold a post as a draft on its own side
         // (result.status), and the core then leaves the article Approved.
@@ -549,6 +555,11 @@ export function ArticleEditor({
     setPublishing(true);
     try {
       const result = await retryPublish(article.id);
+      if (!result.ok) {
+        toast.error(result.message, { duration: 12_000 });
+        router.refresh();
+        return;
+      }
       toast.success(
         result.publishMode === "draft" || result.status === "draft" ? "Saved as a draft this time" : "Published this time",
         result?.url ? { description: result.url } : undefined,

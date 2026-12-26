@@ -36,10 +36,10 @@ describe("connectable", () => {
     for (const id of CONNECTABLE_CMS) expect(dialog).toContain(id);
   });
 
-  it("advertises nothing while no connector has been watched working live", () => {
-    // Deliberate, and the one line to change when that stops being true.
-    // See the note on CONNECTABLE_CMS.
-    expect(CONNECTABLE_CMS.size).toBe(0);
+  it("advertises WordPress and nothing else", () => {
+    // Deliberate: an id gets in with the change that proves its connector end
+    // to end. See the note on CONNECTABLE_CMS.
+    expect([...CONNECTABLE_CMS]).toEqual(["wordpress"]);
   });
 
   it("keeps every adapter reachable, so existing connections still publish", () => {
@@ -66,8 +66,8 @@ describe("connectable", () => {
     }
   });
 
-  it("offers a request for every CMS while the connectable set is empty", () => {
-    for (const id of dialogCmsTypes()) expect(isRequestable(id, false)).toBe(true);
+  it("offers a request for every CMS outside the connectable set", () => {
+    for (const id of dialogCmsTypes()) expect(isRequestable(id, false), id).toBe(!CONNECTABLE_CMS.has(id));
   });
 
   it("never offers a request for something connectable, or with its own flow", () => {
@@ -82,9 +82,8 @@ describe("connectable", () => {
     for (const id of dialogCmsTypes()) expect(cmsTileAction(id, true)).toBe("manage");
   });
 
-  it("asks for a request on an unconnected tile while nothing is connectable", () => {
-    for (const id of dialogCmsTypes()) expect(cmsTileAction(id, false)).toBe("request");
-    for (const id of CONNECTABLE_CMS) expect(cmsTileAction(id, false)).toBe("connect");
+  it("offers Connect on an unconnected tile only for a connectable platform", () => {
+    for (const id of dialogCmsTypes()) expect(cmsTileAction(id, false), id).toBe(CONNECTABLE_CMS.has(id) ? "connect" : "request");
   });
 
   it("defaults an unknown integration to a request rather than a dead button", () => {
@@ -149,7 +148,7 @@ describe("the connect gate", () => {
     const action = read("app/actions/integrations.ts");
     const gate = action.indexOf("canOpenConnectForm(integrationId");
     expect(gate).toBeGreaterThan(-1);
-    const fn = action.indexOf("export async function connectIntegration(");
+    const fn = action.indexOf("async function saveConnection(");
     expect(gate).toBeGreaterThan(fn);
     expect(gate).toBeLessThan(action.indexOf("adapter.testConnection()", fn));
   });

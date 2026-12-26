@@ -92,17 +92,17 @@ export const LIVE_BEHAVIOUR: Record<CMSConfig["type"], string> = {
 /**
  * Whether this connector's test proves the credentials can write.
  *
- * Eleven of the thirteen tests are a GET or a list. The dialog said "Test
+ * Most of the tests are a GET or a list. The dialog said "Test
  * passed. {CMS} answered. Press Connect to save.", which reads as proof that
  * publishing will work - and a Subscriber-role application password or a
  * read_content-only Shopify app passes it, saves, and 403s on the first
- * publish. Only the WordPress plugin (which creates and deletes a real draft)
+ * publish. Only the WordPress connectors (which create and delete a real draft)
  * and the webhook (which delivers a test payload) exercise a write.
  */
 export const TEST_PROVES: Record<CMSConfig["type"], "write" | "read"> = {
-  wordpress: "read",
+  wordpress: "write",
   "wordpress-plugin": "write",
-  woocommerce: "read",
+  woocommerce: "write",
   ghost: "read",
   webflow: "read",
   shopify: "read",

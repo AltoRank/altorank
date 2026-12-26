@@ -205,7 +205,7 @@ export function ImprovementsView({ workspaceId, gscConnected, cms, refresh, cand
             {!cms.connected && (
               <Blocker
                 title="Publishing is not set up yet"
-                body="Rewrites are still produced and reviewed here. Push to site needs your CMS connected, which we set up with you."
+                body="Rewrites are still produced and reviewed here. Push to site needs your CMS connected: WordPress you can connect yourself, other platforms we set up with you."
                 href="/connect"
                 cta="Set up publishing"
               />

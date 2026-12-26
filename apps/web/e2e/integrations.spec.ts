@@ -2,9 +2,10 @@ import { test, expect } from "./fixtures/test";
 import { admin, signIn } from "./fixtures/account";
 
 /**
- * /connect, short and honest: what works today first, publishing platforms as
- * requests, one "Other platform" box - and no door into a credential form for
- * a platform nobody has verified, unless the site is already connected to it.
+ * /connect, short and honest: what works today first (WordPress included),
+ * the other publishing platforms as requests, one "Other platform" box - and
+ * no door into a credential form for a platform nobody has verified, unless
+ * the site is already connected to it.
  *
  * The request route emails FEEDBACK_EMAIL, which the e2e server does not
  * have; it is answered here so the spec sees what the browser sends.
@@ -20,10 +21,10 @@ test("the page lists what works, asks for the rest, and remembers a request", as
 
   await signIn(page, account.email, "/connect");
   await expect(page).toHaveURL(/\/connect$/);
-  await expect(page.getByText("Publishing connectors are set up on request for now")).toBeVisible();
+  await expect(page.getByText("Connect WordPress yourself")).toBeVisible();
 
   const ready = page.getByTestId("integrations-ready");
-  for (const id of ["gsc", "ga4", "bing"]) {
+  for (const id of ["gsc", "ga4", "bing", "wordpress"]) {
     await expect(ready.getByTestId(`integration-tile-${id}`)).toBeVisible();
   }
   await expect(ready.getByText("Auto-publish", { exact: true })).toBeVisible();
@@ -31,8 +32,9 @@ test("the page lists what works, asks for the rest, and remembers a request", as
   for (const name of ["Slack", "Zapier", "Ahrefs"]) {
     await expect(page.getByText(name, { exact: true })).toHaveCount(0);
   }
-  // No form for a new connection while nothing is connectable.
-  await expect(page.getByRole("button", { name: "New connection" })).toHaveCount(0);
+  // WordPress has its own Connect button, so it is not also a request.
+  await expect(ready.getByTestId("integration-tile-wordpress").getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await expect(page.getByTestId("integration-request-wordpress")).toHaveCount(0);
 
   const webflow = page.getByTestId("integration-request-webflow");
   await webflow.getByRole("button", { name: "Request", exact: true }).click();
@@ -48,6 +50,22 @@ test("the page lists what works, asks for the rest, and remembers a request", as
   await other.getByRole("button", { name: "Tell us" }).click();
   await expect(other.getByRole("button", { name: "Sent" })).toBeVisible();
   expect(sent.at(-1)).toMatchObject({ integrationId: "other", note: "Squarespace" });
+});
+
+test("WordPress connects from its own form, which explains a refusal in place", async ({ page, account }) => {
+  await signIn(page, account.email, "/connect");
+  await page.getByTestId("integration-tile-wordpress").getByRole("button", { name: "Connect", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("#cms-connect-form")).toBeVisible();
+
+  await dialog.getByLabel("Site URL").fill("localhost/wp-admin/");
+  await dialog.getByLabel("Username").fill("editor");
+  await dialog.getByLabel("Application password").fill("not a real one");
+  await expect(dialog.getByLabel("Site URL")).toHaveValue("https://localhost");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  // Nothing on this machine may be connected; the reason stays beside the form.
+  await expect(dialog.getByRole("alert")).toContainText("public sites only");
+  await expect(dialog.locator("#cms-connect-form")).toBeVisible();
 });
 
 test("a deep link to an unverified platform shows the request, not the form", async ({ page, account }) => {

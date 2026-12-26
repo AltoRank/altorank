@@ -40,7 +40,7 @@ export function CmsConnectionActions({
     try {
       const result = await testConnection(workspaceIntegrationId);
       if (result.ok) {
-        toast.success(`${name} answered.`);
+        toast.success(`${name} answered.`, result.note ? { description: result.note } : undefined);
       } else {
         toast.error(`${name} refused: ${result.error ?? "no reason given"}`);
       }
@@ -55,7 +55,12 @@ export function CmsConnectionActions({
     startTransition(async () => {
       try {
         await disconnectIntegration(workspaceIntegrationId);
-        toast.success(`${name} disconnected. Its credentials are deleted.`);
+        toast.success(
+          `${name} disconnected. Its credentials are deleted.`,
+          integrationId === "wordpress"
+            ? { description: "Published articles stay on your site. You can also revoke the application password in WordPress, under Users, Profile." }
+            : undefined,
+        );
         setConfirming(false);
         router.refresh();
       } catch (err) {

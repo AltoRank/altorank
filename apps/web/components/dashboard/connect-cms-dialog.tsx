@@ -17,10 +17,12 @@ import {
 import type { Workspace, Integration, CMSConfig } from "@/lib/types";
 import type { BlogUrlDerivation } from "@/lib/cms/blog-url";
 import { pluginInstallUrl, PLUGIN_DOWNLOAD_PATH } from "@/lib/cms/wordpress-plugin-install";
+import { normalizeSiteUrl } from "@/lib/cms/wordpress-site-url";
 import { parseWebflowFieldMap } from "@/lib/cms/webflow-fields";
 import { CONNECTOR_NOTES } from "@/lib/cms/connector-notes";
 import { WebflowPicker } from "./connect-cms-webflow";
 import { WixPicker } from "./connect-cms-wix";
+import { WordPressFields } from "./connect-cms-wordpress";
 import { shopifyCredentialsFromForm } from "./connect-cms-shopify";
 import { RequestIntegrationButton } from "./request-integration-button";
 import { canOpenConnectForm } from "@/lib/cms/connectable";
@@ -69,8 +71,8 @@ export interface ConnectCmsDialogProps {
  * The platforms this dialog can open a credential form for.
  *
  * This is not the same question as "which tile offers Connect" - that is
- * CONNECTABLE_CMS in lib/cms/connectable.ts, which is currently empty because
- * no connector has been watched working on a live site. This list stays full
+ * CONNECTABLE_CMS in lib/cms/connectable.ts, which holds only the connectors
+ * that have been proven end to end. This list stays full
  * so that an existing connection can still be tested and reconnected; for a
  * platform with no connection and no place in CONNECTABLE_CMS the tab shows a
  * Request button instead of a form (see `requestOnly` below).
@@ -218,6 +220,7 @@ export function ConnectCmsDialog({
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setPending(true);
+    setTestResult(null);
     try {
       const fd = new FormData(e.currentTarget);
       const workspaceId = fd.get("workspace_id") as string;
@@ -260,7 +263,13 @@ export function ConnectCmsDialog({
         if (!support.ok) throw new Error(support.reason);
       }
 
-      await connectIntegration(workspaceId, integrationId, config, publishMode);
+      const saved = await connectIntegration(workspaceId, integrationId, config, publishMode);
+      if (!saved.ok) {
+        // Beside the form, not in a toast: it says what to change, and has to
+        // stay readable while the person changes it.
+        setTestResult({ ok: false, message: saved.error });
+        return;
+      }
       posthog.capture("cms_connected", {
         workspace_id: workspaceId,
         cms_type: config.type,
@@ -270,6 +279,8 @@ export function ConnectCmsDialog({
         // The secret is stored encrypted and never read back into a form;
         // this is the one acknowledgement the person gets that it went in.
         toast.success("Shopify connected. Client secret saved; it will not be shown again.");
+      } else {
+        toast.success(`${tabLabel(cmsType)} connected.`, saved.data.note ? { description: saved.data.note, duration: 12_000 } : undefined);
       }
       onOpenChange(false);
       onboarding?.completeStep("connect-cms");
@@ -285,8 +296,7 @@ export function ConnectCmsDialog({
    * The live test, before Save.
    *
    * connectIntegration already refuses to store a connection that fails its
-   * test - but the only way to find out was to press Connect, and the answer
-   * came back as a toast that vanished. This runs the same test on the same
+   * test, but finding out should not take saving one. This runs the same test on the same
    * built config and leaves the vendor's exact words on screen. Nothing is
    * persisted; a passing test still needs Connect.
    */
@@ -317,11 +327,11 @@ export function ConnectCmsDialog({
           ? {
               ok: true,
               // What the test proved, not what one would like it to have
-              // proved: eleven of the thirteen tests are a read, and saying
-              // otherwise is how a Subscriber-role password gets connected.
+              // proved: most tests are a read, and saying otherwise is how a
+              // read-only credential gets connected.
               message:
                 TEST_PROVES[cmsType] === "write"
-                  ? `${tabLabel(cmsType)} accepted a test write. Press Connect to save.`
+                  ? [`${tabLabel(cmsType)} accepted a test write.`, r.data.note, "Press Connect to save."].filter(Boolean).join(" ")
                   : `${tabLabel(cmsType)} answered a read request. That the credentials can also publish is not proven until the first publish. Press Connect to save.`,
             }
           : { ok: false, message: r.error },
@@ -334,8 +344,8 @@ export function ConnectCmsDialog({
   }
 
   const tabs: { value: CMSType; label: string }[] = [
+    { value: "wordpress", label: "WordPress" },
     { value: "wordpress-plugin", label: "WordPress plugin" },
-    { value: "wordpress", label: "WordPress (app password)" },
     { value: "shopify", label: "Shopify" },
     { value: "magento", label: "Magento" },
     { value: "webflow", label: "Webflow" },
@@ -367,6 +377,9 @@ export function ConnectCmsDialog({
       onOpenChange={onOpenChange}
       title="Connect CMS"
       description="Link a content management system to publish directly."
+      // Taller than a phone, and than a small laptop: without a scroll of its
+      // own the Connect button sits below the screen and cannot be reached.
+      className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
     >
         {/* CMS type tabs — scrollable */}
         <div className="flex gap-0 border-b border-line mb-4 -mx-5 px-5 overflow-x-auto scrollbar-none">
@@ -391,7 +404,7 @@ export function ConnectCmsDialog({
             <p className="text-[13px] text-ink-2 leading-[1.5]">
               {cmsType === "shopify"
                 ? "We connect Shopify stores with you: AltoRank installs as an app in your Shopify admin, and approved articles go to your store's blog."
-                : `${tabLabel(cmsType)} connections are set up with you for now, until each connector has been checked on a live site.`}{" "}
+                : `${tabLabel(cmsType)} connections are set up with you for now, until each connector has been checked.`}{" "}
               Send a request and we&apos;ll email you. Meanwhile every draft copies out as Markdown or HTML.
             </p>
             <RequestIntegrationButton integrationId={cmsType} integrationName={tabLabel(cmsType)} />
@@ -517,13 +530,7 @@ export function ConnectCmsDialog({
             </>
           )}
 
-          {cmsType === "wordpress" && (
-            <>
-              <Field name="siteUrl" label="Site URL" placeholder="https://example.com" />
-              <Field name="username" label="Username" />
-              <Field name="applicationPassword" label="Application password" type="password" />
-            </>
-          )}
+          {cmsType === "wordpress" && <WordPressFields />}
 
           {cmsType === "magento" && (
             <>
@@ -759,6 +766,8 @@ export function ConnectCmsDialog({
 
           {testResult && (
             <p
+              // Mounts with each verdict, so the reason is never left below the fold.
+              ref={scrollIntoView}
               role={testResult.ok ? "status" : "alert"}
               className={`text-[12px] leading-[1.45] whitespace-pre-wrap break-words rounded-lg border px-3 py-2 ${
                 testResult.ok
@@ -766,7 +775,7 @@ export function ConnectCmsDialog({
                   : "border-[var(--err)] text-[var(--err)]"
               }`}
             >
-              {testResult.ok ? "Test passed. " : "Test failed: "}
+              {testResult.ok ? "Test passed. " : ""}
               {testResult.message}
             </p>
           )}
@@ -779,7 +788,7 @@ export function ConnectCmsDialog({
               type="button"
               disabled={testing || pending || !draftCheck.ok}
               onClick={handleSendTest}
-              title="Ask the CMS to answer with these values. Nothing is saved, and nothing is written on the far side except on the WordPress plugin and webhook connectors."
+              title="Ask the CMS to answer with these values. Nothing is saved here. WordPress gets an empty draft that is deleted again; a webhook gets a test payload."
             >
               {testing ? "Testing…" : "Send test"}
             </Button>
@@ -793,6 +802,11 @@ export function ConnectCmsDialog({
         )}
     </Dialog>
   );
+}
+
+/** A ref callback, defined once so React runs it on mount and not on every render. */
+function scrollIntoView(el: HTMLElement | null): void {
+  el?.scrollIntoView?.({ block: "nearest" });
 }
 
 /**
@@ -816,7 +830,7 @@ function buildConfig(type: CMSType, fd: FormData): CMSConfig {
     case "wordpress":
       return {
         type: "wordpress",
-        siteUrl: fd.get("siteUrl") as string,
+        siteUrl: normalizeSiteUrl(fd.get("siteUrl") as string),
         username: fd.get("username") as string,
         applicationPassword: fd.get("applicationPassword") as string,
       };
