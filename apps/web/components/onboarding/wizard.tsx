@@ -1316,6 +1316,7 @@ function ChangeBox({ onEdit }: { onEdit: () => void }) {
 
 /** The month behind the first article, as rows: the first ticked and named, the rest locked. */
 function PlanRows({ planned, firstArticle, written }: { planned: OnboardingPlanned[]; firstArticle: FirstArticleCard | null; written: boolean }) {
+  const preview = useContext(FreePreviewContext);
   return (
     <ul className="m-0 list-none divide-y divide-line overflow-hidden rounded-[8px] border border-line bg-bg p-0">
       {planned.slice(0, 8).map((p) => {
@@ -1328,7 +1329,7 @@ function PlanRows({ planned, firstArticle, written }: { planned: OnboardingPlann
                 <span className="block break-words text-ink">{done ? done.title || p.term : p.term}</span>
                 {done && (
                   <span className="block text-[11.5px] text-ink-3">
-                    {written ? `Written${done.wordCount > 0 && done.state === "written" ? ` · ${done.wordCount.toLocaleString("en-US")} words` : ""}` : "Being written"} · opens with the trial
+                    {written ? `Written${done.wordCount > 0 && done.state === "written" ? ` · ${done.wordCount.toLocaleString("en-US")} words` : ""}` : "Being written"}{preview ? "" : " · opens with the trial"}
                   </span>
                 )}
               </span>

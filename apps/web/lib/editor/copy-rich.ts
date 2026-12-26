@@ -11,13 +11,16 @@
 // Browser only, and called inside the click: Safari refuses a clipboard write
 // that starts after an await.
 
-const KEPT_ATTRIBUTES = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "start", "allow", "allowfullscreen", "width", "height"]);
+// `id` is what the contents list links to.
+const KEPT_ATTRIBUTES = new Set(["id", "href", "src", "alt", "title", "colspan", "rowspan", "start", "allow", "allowfullscreen", "width", "height"]);
 const BLOCKS = "p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, figcaption";
 
 /** The two versions. A link or picture address relative to the site becomes a full one, since the paste lands on another page. */
 export function richArticle(html: string, siteUrl: string): { html: string; plain: string } {
   const doc = new DOMParser().parseFromString(html, "text/html");
   for (const el of Array.from(doc.body.querySelectorAll("*"))) {
+    // A chart is its attributes, and lib/content/ already limited them.
+    if (el.closest("svg")) continue;
     for (const name of el.getAttributeNames()) {
       // The editor's own classes and markers mean nothing on the other side.
       if (!KEPT_ATTRIBUTES.has(name)) el.removeAttribute(name);
@@ -32,15 +35,20 @@ export function richArticle(html: string, siteUrl: string): { html: string; plai
       }
     }
   }
+  const rich = doc.body.innerHTML;
+  // The words alone. A line break is a character here, not a tag.
+  for (const br of Array.from(doc.body.querySelectorAll("br"))) br.replaceWith("\n");
+  const words = (el: Element) => (el.textContent ?? "").replace(/[ \n]+/g, " ").trim();
   const lines = Array.from(doc.body.querySelectorAll(BLOCKS))
-    // A paragraph inside a list item is that item's line, not another one.
-    .filter((el) => !el.querySelector(BLOCKS))
+    // A paragraph inside a list item is that item's line, not another one;
+    // one inside a table is its row's.
+    .filter((el) => el.tagName === "TR" || (!el.closest("tr") && !el.querySelector(BLOCKS)))
     .map((el) => {
-      const cells = el.tagName === "TR" ? Array.from(el.children).map((c) => c.textContent ?? "").join("\t") : (el.textContent ?? "");
-      return cells.replace(/[ \n]+/g, " ").trim();
+      if (el.tagName === "PRE") return (el.textContent ?? "").replace(/\s+$/, "");
+      return el.tagName === "TR" ? Array.from(el.children).map(words).join("\t") : words(el);
     })
-    .filter(Boolean);
-  return { html: doc.body.innerHTML, plain: lines.join("\n\n") || (doc.body.textContent ?? "").trim() };
+    .filter((line) => line.trim());
+  return { html: rich, plain: lines.join("\n\n") || (doc.body.textContent ?? "").trim() };
 }
 
 /** Write both versions. Throws when the browser refused, so nothing says "copied" that was not. */

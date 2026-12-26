@@ -108,7 +108,7 @@ describe("the gate's card while the body is written", () => {
 
 describe("the topics to choose from", () => {
   const steps = (status: "active" | "done") => initialOnboardingState().steps.map((s) => (s.phase === "planning"
-    ? { ...s, status, ...(status === "active" ? { choices: [
+    ? { ...s, status, ...(status === "active" ? { choiceWindow: { seconds: 45, longSeconds: 120 }, choices: [
         { term: "acme kits for beginners", angle: "How to pick your first kit", why: "New buyers ask this.", volume: 1_300, difficulty: 11.6 },
         { term: "are acme kits safe", angle: "Are kits safe at home?", why: "Parents ask this.", volume: null, difficulty: null },
       ] } : {}) }
@@ -121,6 +121,7 @@ describe("the topics to choose from", () => {
     expect(html).toContain("No search volume reported yet");
     expect(html).toContain("Pick within about 45 seconds, or we start on our pick.");
     expect(html).toContain("I need more time");
+    expect(html).toContain("Waiting for your pick");
     expect(html).toContain("Once you have picked, you can close this page.");
     expect(html).not.toContain("before choosing your topic");
   });

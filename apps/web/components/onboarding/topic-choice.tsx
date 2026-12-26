@@ -13,7 +13,7 @@
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { chooseFirstTopic, moreTimeToChoose } from "@/app/actions/topic-choice";
-import type { TopicChoice } from "@/lib/onboarding/events";
+import type { ChoiceWindow, TopicChoice } from "@/lib/onboarding/events";
 
 /** The 0 to 100 score in words, with the score. Low is where `isEasyWin` draws it (lib/keyword-research/funnel.ts). Pure. */
 export function difficultyWords(score: number): string {
@@ -29,7 +29,17 @@ export function choiceNumbers(choice: Pick<TopicChoice, "volume" | "difficulty">
   return choice.difficulty === null ? demand : `${demand} · ${difficultyWords(choice.difficulty)}`;
 }
 
-export function TopicChoiceBox({ workspaceId, choices }: { workspaceId: string; choices: TopicChoice[] }) {
+/** "about 45 seconds", "about a minute and a half", "about two minutes". Pure. */
+export function aboutSeconds(seconds: number): string {
+  if (seconds >= 105) return "about two minutes";
+  if (seconds >= 75) return "about a minute and a half";
+  if (seconds >= 50) return "about a minute";
+  return `about ${Math.max(5, Math.round(seconds / 5) * 5)} seconds`;
+}
+
+export function TopicChoiceBox({ workspaceId, choices, window: open = null }: { workspaceId: string; choices: TopicChoice[]; window?: ChoiceWindow | null }) {
+  // Under twenty seconds more is not worth a button; the server refuses it too.
+  const extendable = open !== null && open.longSeconds - open.seconds >= 20;
   const [pending, start] = useTransition();
   const [picked, setPicked] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
@@ -67,7 +77,7 @@ export function TopicChoiceBox({ workspaceId, choices }: { workspaceId: string; 
       <h2 id="topic-choice-heading" className="m-0 text-[16px] font-semibold leading-snug text-ink">Which one should we write first?</h2>
       <p className="m-0 mt-1 text-[13px] leading-[1.55] text-ink-2">We checked who ranks for each one. These fit your site best.</p>
       <p className="m-0 mt-1 text-[13px] leading-[1.55] text-ink-2">
-        {longer ? "Take your time: we wait up to about two minutes in all" : "Pick within about 45 seconds"}, or we start on our pick. The others stay ready for later.
+        {longer && open ? `Take your time: we wait ${aboutSeconds(open.longSeconds)} in all` : open ? `Pick within ${aboutSeconds(open.seconds)}` : "Pick soon"}, or we start on our pick. The others stay ready for later.
       </p>
       <ul className="m-0 mt-4 flex list-none flex-col gap-2.5 p-0">
         {choices.map((choice, i) => (
@@ -94,7 +104,7 @@ export function TopicChoiceBox({ workspaceId, choices }: { workspaceId: string; 
         ))}
       </ul>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-        {!done && !longer && (
+        {extendable && !done && !longer && (
           <button
             type="button"
             disabled={pending}

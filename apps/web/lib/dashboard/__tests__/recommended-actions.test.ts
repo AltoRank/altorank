@@ -48,9 +48,9 @@ describe("recommendedActions", () => {
     const ready = { count: 5, names: ["acme one", "acme two", "acme three"] };
     const [card] = recommendedActions({ ...healthy, scheduledCount: 0, draftsWritten: 1, ready });
     expect(card).toMatchObject({ id: "ready-topics", title: "5 topics are ready to write", run: "trial" });
-    expect(card.consequence).toBe("First: “acme one”, “acme two” and “acme three”. A 7-day trial writes them for you to review.");
+    expect(card.consequence).toBe("First: “acme one”, “acme two” and “acme three”. A 7-day trial starts writing them for you to review.");
     const [one] = recommendedActions({ ...healthy, scheduledCount: 0, ready: { count: 1, names: ["acme one"] } });
-    expect(one).toMatchObject({ title: "1 topic is ready to write", consequence: "Next: “acme one”. A 7-day trial writes it for you to review." });
+    expect(one).toMatchObject({ title: "1 topic is ready to write", consequence: "Next: “acme one”. A 7-day trial starts writing it for you to review." });
     // Nothing to name: the card it always was.
     expect(recommendedActions({ ...healthy, scheduledCount: 0, draftsWritten: 1, ready: { count: 0, names: [] } })[0].title).toBe("No more articles queued");
   });

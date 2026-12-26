@@ -169,7 +169,7 @@ export function recommendedActions(state: DashboardState): RecommendedAction[] {
     out.push({
       id: "ready-topics",
       title: `${count} ${count === 1 ? "topic is" : "topics are"} ready to write`,
-      consequence: `${count > names.length ? "First" : "Next"}: ${quoted(names)}. A ${TRIAL_DAYS}-day trial writes ${count === 1 ? "it" : "them"} for you to review.`,
+      consequence: `${count > names.length ? "First" : "Next"}: ${quoted(names)}. A ${TRIAL_DAYS}-day trial starts writing ${count === 1 ? "it" : "them"} for you to review.`,
       cta: "See the trial",
       run: "trial",
     });

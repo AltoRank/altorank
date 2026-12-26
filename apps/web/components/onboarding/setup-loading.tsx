@@ -251,7 +251,6 @@ export function SetupLoading({
   // One bar and one clock, from the click to the written article: this is
   // the first part of it, and the gate's article card carries on from here.
   const fraction = firstLookFraction(state.steps, elapsed);
-  const long = startedAt !== null && runningLong(elapsed, false);
   const facts = waitingFacts(state, report);
   // The planning ticker steps through the batch's terms every 3.5 seconds:
   // at 1.4 it flipped faster than a term could be read. With less motion
@@ -260,7 +259,10 @@ export function SetupLoading({
   const tick = reduced ? null : now ? Math.floor(now / 3500) : 0;
   const [openLog, setOpenLog] = useState(false);
   const search = state.steps.find((s) => s.phase === "planning")?.checking?.terms.find((term) => term.trim());
-  const choices = state.steps.find((s) => s.phase === "planning")?.choices ?? null;
+  const planningStep = state.steps.find((s) => s.phase === "planning");
+  const choices = planningStep?.choices ?? null;
+  // Waiting for the owner is not the run being slow.
+  const long = !choices && startedAt !== null && runningLong(elapsed, false);
   const firstTopic = state.planned[0]?.term ?? null;
   const planningSettled = state.steps.some((s) => s.phase === "planning" && s.status !== "pending" && s.status !== "active");
   const siteRead = state.steps.some((s) => s.phase === "scanning" && s.status !== "pending" && s.status !== "active");
@@ -296,14 +298,14 @@ export function SetupLoading({
       <div className={understood ? "flex flex-col-reverse gap-4 lg:flex-row lg:items-start lg:gap-6" : undefined}>
       {understood && <div className="lg:sticky lg:top-6 lg:w-[var(--gate-rail)] lg:shrink-0">{understood}</div>}
       <div className={understood ? "min-w-0 lg:order-first lg:flex-1" : undefined}>
-      {choices && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} />}
+      {choices && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} window={planningStep?.choiceWindow ?? null} />}
       {opening}
       <div className="rounded-[10px] border border-line bg-panel p-5">
         <div className="mb-4 flex flex-col gap-2">
           <ProgressBar fraction={fraction} label="Setup progress" />
           <div className="flex items-baseline justify-between text-[11.5px] text-ink-3">
             <span className="font-mono tabular-nums">{clock(elapsed)}</span>
-            <span className={long ? "text-ink-2" : undefined}>{estimateLine(elapsed, false)}</span>
+            <span className={long ? "text-ink-2" : undefined}>{choices ? "Waiting for your pick" : estimateLine(elapsed, false)}</span>
           </div>
           {refused ? (
             <PollRefusedLine refused={refused} />

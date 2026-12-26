@@ -39,7 +39,7 @@ describe("the free preview's result screen", () => {
     for (const topic of ["acme refills", "acme storage", "acme gifts", "And 2 more."]) expect(text(html)).toContain(topic);
     // The offer is there to open, with its price, and is not a gate.
     expect(text(html)).toContain("See the 7-day trial");
-    expect(text(html)).toContain("Then €69/month from October 19 unless you cancel.");
+    expect(text(html)).toContain("Then €69/month after 7 days unless you cancel.");
     expect(html).not.toContain('data-testid="trial-bar"');
   });
 
@@ -48,6 +48,12 @@ describe("the free preview's result screen", () => {
     expect(text(html)).toContain("Your first draft is being written");
     expect(text(html)).toContain("Being written");
     expect(html).not.toContain("Edit my first draft");
+  });
+
+  it("does not promise text the owner cannot see yet", () => {
+    const html = text(screen({ firstArticle: { ...WRITTEN, state: "outlined" } as FirstArticleCard, initialHtml: null, fullArticle: false }));
+    expect(html).toContain("Follow its outline below");
+    expect(html).not.toContain("Open the draft to read the full text.");
   });
 
   it("names no topics when there are none, and sells nothing to a teammate", () => {

@@ -419,9 +419,10 @@ async function writtenByRun(
 export function withoutChecking(phases: OnboardingRunRow["phases"] | null | undefined): OnboardingRunRow["phases"] | null {
   if (!phases?.some((p) => (p as { checking?: unknown }).checking !== undefined || p.choices !== undefined)) return null;
   return phases.map((p) => {
-    const { checking: _dropped, choices: _offered, ...rest } = p as typeof p & { checking?: unknown };
+    const { checking: _dropped, choices: _offered, choiceWindow: _window, ...rest } = p as typeof p & { checking?: unknown };
     void _dropped;
     void _offered;
+    void _window;
     return rest as typeof p;
   });
 }

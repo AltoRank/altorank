@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/server";
 import { FREE_TIER_PACE } from "@/lib/content/pace";
 import { heldTopics } from "./plan";
 import { nextArticles } from "./next-articles";
+import { latestRun } from "./run-store";
 
 export interface ReadyTopics {
   /** How many topics are checked and waiting, the unnamed ones included. */
@@ -25,6 +26,9 @@ export interface ReadyTopics {
 }
 
 export const NO_READY_TOPICS: ReadyTopics = { count: 0, names: [] };
+
+/** The site's latest run, read once per request: its `held` topics are the slow part, and the layout has read them already. */
+export const siteRun = cache(async (workspaceId: string) => latestRun(await createClient(), workspaceId));
 
 export const readyTopics = cache(async (workspaceId: string): Promise<ReadyTopics> => {
   try {
@@ -38,6 +42,9 @@ export const readyTopics = cache(async (workspaceId: string): Promise<ReadyTopic
         .in("status", ["queue", "scheduled", "run"]),
       supabase.from("articles").select("keyword").eq("workspace_id", workspaceId),
     ]);
+    // Until the free article has a row, the earliest topic is that article's,
+    // which setup writes without a trial.
+    if (!written?.length) return NO_READY_TOPICS;
     // A draft is linked to its day only once it is saved, so an entry whose
     // article is being written is told by its search.
     const taken = new Set((written ?? []).map((a) => String(a.keyword ?? "").trim().toLowerCase()).filter(Boolean));
@@ -45,7 +52,7 @@ export const readyTopics = cache(async (workspaceId: string): Promise<ReadyTopic
     const planned = dated
       .filter((e) => !e.article_id && !taken.has(String(e.keyword).trim().toLowerCase()))
       .map((e) => ({ term: e.keyword as string, date: e.scheduled_date as string }));
-    const held = await heldTopics(
+    const held = (await siteRun(workspaceId)).held ?? await heldTopics(
       supabase,
       workspaceId,
       (site?.auto_generate_weekly_limit as number | null | undefined) ?? FREE_TIER_PACE,

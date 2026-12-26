@@ -39,7 +39,7 @@ type Exported = "copied" | "downloaded";
 const PreviewTrial = createContext<((action: Action) => void) | null>(null);
 export const usePreviewTrial = () => useContext(PreviewTrial);
 
-const PreviewExported = createContext<((how: Exported) => void) | null>(null);
+const PreviewExported = createContext<((how: Exported) => boolean) | null>(null);
 /**
  * Tell the preview an article was copied or downloaded. The first time on a
  * site, the owner is shown the trial; the export has already happened, so
@@ -94,16 +94,17 @@ export function PreviewTrialProvider({ children, enabled, canBuy, site, taxAdded
   // Once per site in this browser; a browser that keeps nothing is asked once
   // per visit instead.
   const offered = useRef<string | null>(null);
-  const exported = (how: Exported) => {
-    if (!canBuy || offered.current === offeredKey(site)) return;
+  const exported = (how: Exported): boolean => {
+    if (!canBuy || offered.current === offeredKey(site)) return false;
     offered.current = offeredKey(site);
     try {
-      if (localStorage.getItem(offeredKey(site))) return;
+      if (localStorage.getItem(offeredKey(site))) return false;
       localStorage.setItem(offeredKey(site), "1");
     } catch {
       // Shown this once; the ref holds it for the visit.
     }
     ask(how);
+    return true;
   };
   return (
     <PreviewTrial.Provider value={enabled ? ask : null}>

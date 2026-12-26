@@ -23,7 +23,7 @@
 // invocation allows. A limit nobody can extend shuts out whoever reads slowly.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { TopicChoice } from "./events";
+import type { ChoiceWindow, TopicChoice } from "./events";
 import { recordOnboardingStep, stepEventId } from "./step-events";
 import { stepKey, TOPIC_PICKS, type TopicPick } from "./step-props";
 
@@ -154,13 +154,13 @@ export type ChooseAnswer = { ok: true; term: string } | { ok: false; message: st
 
 const TOO_LATE = "Your first article has already started, so its topic is settled. The other topics stay ready.";
 
-type AskedRun = { id: string; account_id: string | null; started_at: string | null; status: string; phases: Array<{ phase: string; status: string; choices?: TopicChoice[] }> | null };
+type AskedRun = { id: string; account_id: string | null; status: string; phases: Array<{ phase: string; status: string; choices?: TopicChoice[]; choiceWindow?: ChoiceWindow }> | null };
 
 /** The site's latest run and the topics it is waiting on, none when it is not waiting. */
-async function waitingRun(db: SupabaseClient, workspaceId: string): Promise<{ run: AskedRun | null; choices: TopicChoice[] } | null> {
+async function waitingRun(db: SupabaseClient, workspaceId: string): Promise<{ run: AskedRun | null; choices: TopicChoice[]; window: ChoiceWindow | null } | null> {
   const { data, error } = await db
     .from("onboarding_runs")
-    .select("id, account_id, started_at, status, phases")
+    .select("id, account_id, status, phases")
     .eq("workspace_id", workspaceId)
     .order("started_at", { ascending: false })
     .limit(1)
@@ -168,7 +168,8 @@ async function waitingRun(db: SupabaseClient, workspaceId: string): Promise<{ ru
   if (error) return null;
   const run = data as AskedRun | null;
   const planning = run?.phases?.find((p) => p.phase === "planning");
-  return { run, choices: run?.status === "running" && planning?.status === "active" ? planning.choices ?? [] : [] };
+  const open = run?.status === "running" && planning?.status === "active";
+  return { run, choices: open ? planning.choices ?? [] : [], window: open ? planning.choiceWindow ?? null : null };
 }
 
 const FAILED = "That did not go through. Try again.";
@@ -188,20 +189,26 @@ export async function chooseTopic(db: SupabaseClient, input: { workspaceId: stri
 
 export type MoreTimeAnswer = { ok: true } | { ok: false; message: string };
 
+/** Whether asking would add enough to be worth asking for. A run that planned late has no more to give. */
+export function canExtend(window: ChoiceWindow | null | undefined): boolean {
+  return Boolean(window) && (window!.longSeconds - window!.seconds) * 1000 >= TOPIC_CHOICE_MIN_MS;
+}
+
 /** "I need more time": once per run, and only while it is still waiting and has time to give. */
-export async function askMoreTime(db: SupabaseClient, input: { workspaceId: string; userId: string }, now: number = Date.now()): Promise<MoreTimeAnswer> {
+export async function askMoreTime(db: SupabaseClient, input: { workspaceId: string; userId: string }): Promise<MoreTimeAnswer> {
   const waiting = await waitingRun(db, input.workspaceId);
   if (!waiting) return { ok: false, message: FAILED };
-  const { run, choices } = waiting;
+  const { run, choices, window } = waiting;
   if (!run || choices.length === 0) return { ok: false, message: TOO_LATE };
   const scope = { runId: run.id, workspaceId: input.workspaceId, accountId: run.account_id };
   if (await readPick(db, scope)) return { ok: false, message: TOO_LATE };
   // The invocation is what cannot be extended: past its share, asking would
   // promise time the run does not have.
-  const started = run.started_at ? Date.parse(run.started_at) : NaN;
-  if (Number.isFinite(started) && now - started > WORKER_MS - WORKER_KEEP_MS - TOPIC_CHOICE_MIN_MS) {
-    return { ok: false, message: "We have to start soon, so please pick one now." };
+  if (!canExtend(window)) return { ok: false, message: "We have to start soon, so please pick one now." };
+  const wrote = await recordOnboardingStep(db, { ...scope, userId: input.userId, step: "topic_more_time" });
+  if (!wrote) {
+    return { ok: false, message: (await moreTimeAsked(db, scope)) ? "You already have the extra time. Please pick one soon." : FAILED };
   }
-  await recordOnboardingStep(db, { ...scope, userId: input.userId, step: "topic_more_time" });
-  return (await moreTimeAsked(db, scope)) ? { ok: true } : { ok: false, message: FAILED };
+  // The run may have settled on its own pick while this was being kept.
+  return (await readPick(db, scope)) ? { ok: false, message: TOO_LATE } : { ok: true };
 }

@@ -58,7 +58,7 @@ const clock = (onSleep: (at: number) => Promise<void> | void = () => undefined) 
   let t = 0;
   return { now: () => t, sleep: async (ms: number) => { t += ms; await onSleep(t); } };
 };
-const run = (over: Record<string, unknown> = {}) => ({ id: RUN, account_id: null, status: "running", phases: [{ phase: "planning", status: "active", choices: CHOICES }], ...over });
+const run = (over: Record<string, unknown> = {}) => ({ id: RUN, account_id: null, status: "running", phases: [{ phase: "planning", status: "active", choices: CHOICES, choiceWindow: { seconds: 45, longSeconds: 120 } }], ...over });
 
 beforeEach(() => vi.spyOn(console, "warn").mockImplementation(() => undefined));
 
@@ -132,14 +132,20 @@ describe("more time", () => {
   });
 
   it("is refused when it could not be given: picked already, moved on, too close to the end, not kept", async () => {
-    const ask = (d: ReturnType<typeof fakeDb>, now?: number) => askMoreTime(d.db, { workspaceId: WS, userId: "u1" }, now);
+    const ask = (d: ReturnType<typeof fakeDb>) => askMoreTime(d.db, { workspaceId: WS, userId: "u1" });
     const picked = fakeDb({ run: run() });
     await settlePick(picked.db, SCOPE, "auto");
     expect(await ask(picked)).toMatchObject({ ok: false });
     expect(await ask(fakeDb({ run: run({ status: "partial" }) }))).toMatchObject({ ok: false });
     expect(await ask(fakeDb({ run: null }))).toMatchObject({ ok: false });
-    const started = "2026-12-26T06:00:00.000Z";
-    expect(await ask(fakeDb({ run: run({ started_at: started }) }), Date.parse(started) + 230_000)).toMatchObject({ ok: false, message: expect.stringContaining("pick one now") });
+    const late = run({ phases: [{ phase: "planning", status: "active", choices: CHOICES, choiceWindow: { seconds: 40, longSeconds: 40 } }] });
+    const none = fakeDb({ run: late });
+    expect(await ask(none)).toMatchObject({ ok: false, message: expect.stringContaining("pick one now") });
+    expect(none.events).toHaveLength(0);
+    // Asked again, after a reload: nothing is added, and it says so.
+    const twice = fakeDb({ run: run() });
+    await ask(twice);
+    expect(await ask(twice)).toMatchObject({ ok: false, message: expect.stringContaining("already have the extra time") });
     expect(await ask(fakeDb({ run: run(), writeFails: true }))).toMatchObject({ ok: false });
   });
 });

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { FirstLookReportView } from "./first-look-report";
 import { PollRefusedLine, SetupLoading } from "./setup-loading";
+import { FreePreviewContext } from "./free-preview";
 import { Fold } from "./fold";
 import { TopicChoiceBox } from "./topic-choice";
 import { readingBlockers, type FirstLookReport } from "@/lib/onboarding/first-look-report";
@@ -343,7 +344,8 @@ export function OnboardingProgress({
   }, [refreshKey, workspaceId]);
 
   const drafting = state.steps.find((s) => s.phase === "drafting");
-  const choices = state.steps.find((s) => s.phase === "planning")?.choices;
+  const planningStep = state.steps.find((s) => s.phase === "planning");
+  const choices = planningStep?.choices;
   const shopifyWall = state.steps.some((s) => s.cause === "shopify_wall");
   // The closing sentence is derived, not chosen: `ready` is emitted whatever
   // happened, so "Done. Your first month is on the calendar" used to print
@@ -411,7 +413,7 @@ export function OnboardingProgress({
         ) : null}
       </div>
 
-      {choices && !finished && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} />}
+      {choices && !finished && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} window={planningStep?.choiceWindow ?? null} />}
 
       <RunLog steps={state.steps} />
 
@@ -637,6 +639,7 @@ function CalendarStrip({
   skippedReason?: string;
   preTrial?: boolean;
 }) {
+  const preview = useContext(FreePreviewContext);
   const { days, beyond, lastDate, draftDate } = calendarStripDays(planned);
   const heldOn = new Map<string, number>();
   for (const d of heldDates ?? []) heldOn.set(d, (heldOn.get(d) ?? 0) + 1);
@@ -720,7 +723,9 @@ function CalendarStrip({
             // trial whatever the switch says.
             article.outlined
               ? "First article is outlined and being written. Approving and publishing it open with the trial."
-              : "First article is written. Approving and publishing it open with the trial."
+              : preview
+                ? "First article is written. It is yours to edit and copy free."
+                : "First article is written. Approving and publishing it open with the trial."
           ) : (
             <>
               First draft is in your review queue

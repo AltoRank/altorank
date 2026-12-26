@@ -24,7 +24,7 @@ export function NextTopicsCard({ topics }: { topics: ReadyTopics }) {
     <section aria-label="Ready to write" className="mb-4 flex flex-col gap-4 rounded-[10px] border border-line bg-panel px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <NextTopicsList topics={topics} />
-        <p className="m-0 mt-2 text-[12.5px] leading-[1.5] text-ink-2">These topics are ready. A {TRIAL_DAYS}-day trial writes them and puts them on this calendar.</p>
+        <p className="m-0 mt-2 text-[12.5px] leading-[1.5] text-ink-2">These topics are ready. A {TRIAL_DAYS}-day trial starts writing them, at the pace your plan sets.</p>
       </div>
       <div className="shrink-0">
         <SeeTrialButton />

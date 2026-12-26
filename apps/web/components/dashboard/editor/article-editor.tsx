@@ -575,10 +575,10 @@ export function ArticleEditor({
   const copyToClipboard = useCallback(async (text: string, done: string, format: "markdown" | "html") => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(done);
       rememberCopyFormat(workspace.id, format);
       trackArticleCopied(article.id, format, "publish_panel");
-      exported?.("copied");
+      // The free preview's offer says it was copied; otherwise the toast does.
+      if (!exported?.("copied")) toast.success(done);
     } catch {
       // Clipboard access needs a focused, permitted document; when it is
       // refused, say so rather than claiming a copy that did not happen.
@@ -590,9 +590,8 @@ export function ArticleEditor({
   const copyArticle = useCallback(async (surface: CopySurface) => {
     try {
       await copyRich(richArticle(editor?.getHTML() ?? "", `https://${workspace.domain}`));
-      toast.success("Article copied. Paste it into your website’s editor.");
       trackArticleCopied(article.id, "rich", surface);
-      exported?.("copied");
+      if (!exported?.("copied")) toast.success("Article copied. Paste it into your website’s editor.");
     } catch {
       toast.error(CLIPBOARD_REFUSED);
     }

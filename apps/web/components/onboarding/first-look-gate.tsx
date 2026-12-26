@@ -279,7 +279,7 @@ export function GateTop({
               ? "Explore your plan while the account owner reviews the draft."
               : saved
                 ? "It is yours to edit, copy and download free. You can also approve one delivery to a connected CMS. No card required."
-                : "Read it below as it is written. It is saved for you when it is done, and yours to edit and copy free."}
+                : `${fullArticle && !live.refused ? "Read it below as it is written." : "Follow its outline below as each section is written."} It is saved for you when it is done, and yours to edit and copy free.`}
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
             {canBuy && saved && afterCheckout !== "/dashboard" && (
@@ -307,7 +307,7 @@ export function GateTop({
               startedAt={startedAt}
               workspaceId={canBuy ? workspaceId : undefined}
               onRevealing={setRevealing}
-              locked={canBuy ? "Open the draft to read the full text." : "The account owner can open the full text."}
+              locked={!canBuy ? "The account owner can open the full text." : saved ? "Open the draft to read the full text." : "The full text opens here once it is saved."}
             />
           </div>
           <aside aria-label="What comes next" className="flex flex-col gap-4 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:w-[var(--gate-rail)] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain [&>*]:shrink-0">
@@ -315,7 +315,7 @@ export function GateTop({
               <section id="next-articles" className="scroll-mt-6 rounded-[10px] border border-line bg-panel p-5" data-testid="preview-next">
                 <NextTopicsList topics={topics} />
                 <p className="m-0 mt-3 text-[13px] leading-[1.55] text-ink-2">
-                  These topics are ready. A {TRIAL_DAYS}-day trial writes them for you to review.
+                  These topics are ready. A {TRIAL_DAYS}-day trial starts writing them for you to review.
                 </p>
                 {canBuy && (
                   <details className="mt-3" onToggle={(e) => e.currentTarget.open && trackStep("offer_seen", { workspaceId, props: { viewport: currentViewport() } })}>
@@ -323,7 +323,7 @@ export function GateTop({
                       See the {TRIAL_DAYS}-day trial
                     </summary>
                     <div className="mt-2">
-                      <TrialOffer returnTo={afterCheckout} compact surface="preview" taxAdded={offer.taxAdded} solo={offer.solo} endsAt={offer.endsAt} />
+                      <TrialOffer returnTo={afterCheckout} compact surface="preview" taxAdded={offer.taxAdded} solo={offer.solo} />
                     </div>
                   </details>
                 )}

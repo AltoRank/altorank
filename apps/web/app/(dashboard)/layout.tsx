@@ -23,7 +23,7 @@ import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { freePreviewIncludes } from "@/lib/billing/free-limits";
 import { openBeforeTrial, REQUEST_PATH_HEADER } from "@/lib/billing/gate-paths";
 import { trialOfferFacts } from "@/lib/billing/trial-offer";
-import { readyTopics } from "@/lib/onboarding/ready-topics";
+import { readyTopics, siteRun } from "@/lib/onboarding/ready-topics";
 import { usageLine } from "@/lib/billing/usage-line";
 import { siteAllowanceFrom } from "@/lib/workspaces/allowance";
 import { FeedbackWidget } from "@/components/dashboard/feedback-widget";
@@ -34,7 +34,6 @@ import { PLAN_LABELS, soloOnSale, stripeTaxEnabled } from "@/lib/stripe";
 import { PreviewBanner } from "@/components/dashboard/preview-banner";
 import { PaymentFailedBanner } from "@/components/dashboard/payment-failed-banner";
 import { RunFailedBanner } from "@/components/dashboard/run-failed-banner";
-import { latestRun } from "@/lib/onboarding/run-store";
 import { failedRunNotice } from "@/lib/onboarding/events";
 import { canManageBilling } from "@/lib/team/access";
 
@@ -106,7 +105,7 @@ export default async function DashboardLayout({
     getSimulation(),
     getOperatorPreview(),
     inCustomerPreview(),
-    scopeId ? latestRun(supabase, scopeId) : Promise.resolve(null),
+    scopeId ? siteRun(scopeId) : Promise.resolve(null),
     headers(),
   ]);
 

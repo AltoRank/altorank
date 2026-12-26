@@ -6,7 +6,8 @@ import { fakeDb, type FakeDb, type Row } from "@/lib/onboarding/__tests__/fake-r
 
 const sendOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({ sent: 1, skipped: 0, failed: 0 })));
 vi.mock("../send-once", async (orig) => ({ ...(await orig<typeof import("../send-once")>()), sendOnce: (...a: unknown[]) => sendOnce(...a) }));
-vi.mock("../auth-emails", () => ({ signupLinkFor: async () => null }));
+vi.mock("../auth-emails", async () => ({
+  beforeTrialPromise: (await vi.importActual<typeof import("../auth-emails")>("../auth-emails")).beforeTrialPromise, signupLinkFor: async () => null }));
 
 import {
   FIRST_AFTER_MS,

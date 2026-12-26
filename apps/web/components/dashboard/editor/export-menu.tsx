@@ -55,10 +55,11 @@ export function ExportMenu({
   // setup screen can mail a link to.
   const exported = usePreviewExported();
   // The offer opens over the page, so the Markdown preview closes under it.
-  const announce = (how: "copied" | "downloaded") => {
-    if (!exported) return;
-    setPreview(null);
-    exported(how);
+  // It says the article was copied, so the toast is for when it stays shut.
+  const announce = (how: "copied" | "downloaded"): boolean => {
+    const opened = exported?.(how) ?? false;
+    if (opened) setPreview(null);
+    return opened;
   };
 
   const markdown = async () => {
@@ -75,10 +76,9 @@ export function ExportMenu({
   const copy = async (text: string, done: string, format: CopyFormat, surface: CopySurface) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(done);
       rememberCopyFormat(workspaceId, format);
       trackArticleCopied(articleId, format, surface);
-      announce("copied");
+      if (!announce("copied")) toast.success(done);
     } catch {
       toast.error("Could not reach the clipboard. Click into the page and try again.");
     }

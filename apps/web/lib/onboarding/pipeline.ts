@@ -642,13 +642,15 @@ async function runPhases(
       const wait = choosable && result.choices && plan.length === 1 ? choiceWait(waitFrom - began) : 0;
       if (wait > 0 && (await draftBudgetShort(currentSpendScope()?.budget ?? null)) === null) {
         const choices = result.choices!;
+        const longWait = longChoiceWait(waitFrom - began);
         emit({
           phase: "planning",
           status: "active",
           detail: `${choices.length} topics passed. Pick the one to write first.`,
           choices: choices.map(({ term, angle, why, volume, difficulty }) => ({ term, angle, why, volume, difficulty })),
+          choiceWindow: { seconds: Math.round(wait / 1000), longSeconds: Math.round(longWait / 1000) },
         });
-        const { index } = await awaitPick(supabase, { runId: runId!, workspaceId: workspace.id, accountId: workspace.account_id }, choices.length, wait, {}, longChoiceWait(waitFrom - began));
+        const { index } = await awaitPick(supabase, { runId: runId!, workspaceId: workspace.id, accountId: workspace.account_id }, choices.length, wait, {}, longWait);
         const chosenTopic = choices[index];
         if (index > 0 && (await swapFirstTopic(supabase, workspace.id, plan[0], chosenTopic))) {
           plan = [{ keywordId: chosenTopic.keywordId, term: chosenTopic.term, date: plan[0].date, brief: chosenTopic.brief }];

@@ -164,7 +164,7 @@ export interface EmptyPool {
  * one - keywords its count, drafting its article.
  */
 export type OnboardingEvent =
-  | { phase: OnboardingPhase; status: Exclude<PhaseStatus, "pending">; detail?: string; keywordsFound?: number; planned?: OnboardingPlanned[]; article?: OnboardingArticle; emptyPool?: EmptyPool; checking?: PlanningCheck; cause?: StepCause; proposal?: StepProposal; choices?: TopicChoice[] }
+  | { phase: OnboardingPhase; status: Exclude<PhaseStatus, "pending">; detail?: string; keywordsFound?: number; planned?: OnboardingPlanned[]; article?: OnboardingArticle; emptyPool?: EmptyPool; checking?: PlanningCheck; cause?: StepCause; proposal?: StepProposal; choices?: TopicChoice[]; choiceWindow?: ChoiceWindow }
   | { phase: "ready" }
   | { phase: "error"; detail: string };
 
@@ -237,6 +237,18 @@ export function topicChoices(raw: unknown): TopicChoice[] | null {
   return out.length > 1 ? out : null;
 }
 
+/** How long this run waits for the pick, in seconds from when it offers the choices: on its own, and once more time is asked for (./topic-choice.ts). */
+export interface ChoiceWindow {
+  seconds: number;
+  longSeconds: number;
+}
+
+export function choiceWindow(raw: unknown): ChoiceWindow | null {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const seconds = Number(o.seconds), longSeconds = Number(o.longSeconds);
+  return seconds > 0 && longSeconds >= seconds && Number.isFinite(longSeconds) ? { seconds, longSeconds } : null;
+}
+
 const STEP_CAUSES: readonly StepCause[] = ["provider", "shopify_wall", "needs_business", "needs_owner_input"];
 
 export interface OnboardingStep {
@@ -251,6 +263,8 @@ export interface OnboardingStep {
   proposal?: StepProposal;
   /** Planning only, and only while it is active: the topics waiting for the owner's pick. */
   choices?: TopicChoice[];
+  /** With `choices`: how long they stay open. */
+  choiceWindow?: ChoiceWindow;
 }
 
 /**
@@ -345,6 +359,9 @@ export function reduceOnboarding(state: OnboardingState, event: OnboardingEvent)
     const choices = event.status === "active" ? topicChoices(event.choices) : null;
     if (choices) next.choices = choices;
     else delete next.choices;
+    const window = choices ? choiceWindow(event.choiceWindow) : null;
+    if (window) next.choiceWindow = window;
+    else delete next.choiceWindow;
     return next;
   });
 
@@ -546,6 +563,8 @@ export function stateFromRun(
     }
     const choices = run.status === "running" && p.status === "active" ? topicChoices(p.choices) : null;
     if (choices) step.choices = choices;
+    const window = choices ? choiceWindow(p.choiceWindow) : null;
+    if (window) step.choiceWindow = window;
     return step;
   });
   const draft: OnboardingArticle | null =
