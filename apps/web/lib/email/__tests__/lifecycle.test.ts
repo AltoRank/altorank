@@ -243,7 +243,8 @@ describe("subscription cancelled", () => {
     const e = renderSubscriptionCancelled({ accountName: "Acme", planLabel: "Managed", endsAt: "2026-10-06T12:00:00Z", trial: true });
     expect(e.subject).toBe("Your trial is cancelled; nothing will be charged");
     expect(e.html).toContain("Nothing new is drafted from now on");
-    expect(e.html).toContain("stay readable until October 6, 2026");
+    expect(e.html).toContain("trial ends on October 6, 2026");
+    expect(e.html).toContain("stay yours to read and export, after the trial too");
     expect(e.html).toContain("Keep the plan instead");
     expect(e.html).not.toContain("Until then everything works");
   });

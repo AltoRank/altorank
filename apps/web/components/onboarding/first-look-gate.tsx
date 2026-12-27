@@ -47,7 +47,11 @@ import { firstArticleReturn } from "@/lib/billing/checkout-return";
 import { FirstArticleCardView, type PendingFirstArticle } from "./first-article-card";
 import { EmailMeArticle } from "./first-look-exits";
 import { GateQuestion } from "./gate-question";
-import { PriceAnswer } from "@/components/billing/trial-offer";
+import { PriceAnswer, TrialOffer } from "@/components/billing/trial-offer";
+import { NextTopicsList } from "@/components/billing/next-topics";
+import { trackStep } from "@/lib/onboarding/track-step";
+import { currentViewport } from "@/lib/onboarding/step-props";
+import { TRIAL_DAYS } from "@/lib/stripe";
 import { SetupAsk } from "./setup-ask";
 import { TopicBriefs } from "./topic-briefs";
 import { useFirstArticleLive } from "./use-first-article-live";
@@ -261,26 +265,75 @@ export function GateTop({
 
   const preview = useContext(FreePreviewContext);
   if (preview && ending === "article" && hasArticle) {
+    const topics = { names: nextArticles, count: Math.max(held, nextArticles.length) };
     return (
-      <section className="mx-auto flex w-full max-w-2xl flex-col gap-5 py-8">
+      <>
         {notice}
-        <p className="text-sm font-medium text-accent-ink">Free preview</p>
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">
-          {saved ? "Your first draft is ready" : "Your first draft is being written"}
-        </h1>
-        {title && <p className="text-lg text-ink">{title}</p>}
-        <p className="text-sm text-ink-2">
-          {canBuy ? "Edit and export your first draft free. You can also approve one delivery to a connected CMS. No card required." : "Explore your plan while the account owner reviews the draft."}
-        </p>
-        <div className="flex flex-wrap items-center gap-4 text-sm font-medium">
-          {canBuy && saved && afterCheckout !== "/dashboard" && (
-            <Link href={afterCheckout} className="inline-flex items-center rounded-[7px] border border-accent bg-accent px-4 py-2.5 text-sm font-medium text-white transition-[background,border-color] duration-150 hover:border-accent-2 hover:bg-accent-2">Edit my first draft</Link>
-          )}
-          <Link href="/content" className="text-accent-ink underline underline-offset-2">View my calendar</Link>
+        <div className="mb-5 max-w-[640px]">
+          <p className="m-0 mb-1 text-[13px] font-medium text-accent-ink">Free preview</p>
+          <h1 className="m-0 text-[22px] font-semibold leading-tight text-ink [text-wrap:balance]">
+            {saved ? "Your first draft is ready" : "Your first draft is being written"}
+          </h1>
+          <p className="m-0 mt-1.5 text-[13.5px] leading-[1.6] text-ink-2">
+            {!canBuy
+              ? "Explore your plan while the account owner reviews the draft."
+              : saved
+                ? "It is yours to edit, copy and download free. You can also approve one delivery to a connected CMS. No card required."
+                : `${fullArticle && !live.refused ? "Read it below as it is written." : "Follow its outline below as each section is written."} It is saved for you when it is done, and yours to edit and copy free.`}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
+            {canBuy && saved && afterCheckout !== "/dashboard" && (
+              <Link href={afterCheckout} className="inline-flex min-h-11 items-center rounded-[7px] border border-accent bg-accent px-4 text-sm font-medium text-white transition-[background,border-color] duration-150 hover:border-accent-2 hover:bg-accent-2">Edit my first draft</Link>
+            )}
+            <Link href="/content" className="inline-flex min-h-11 items-center text-accent-ink underline underline-offset-2">View my calendar</Link>
+            {topics.names.length > 0 && (
+              // Beside the article from lg; below that the list follows a
+              // whole article, so it gets a way down.
+              <a href="#next-articles" className="inline-flex min-h-11 items-center text-accent-ink underline underline-offset-2 lg:hidden">See your next articles</a>
+            )}
+          </div>
         </div>
-        {railExtra}
-        <div ref={railSlot} className="empty:hidden" />
-      </section>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
+          <div className="min-w-0 lg:flex-1" ref={cardRef}>
+            {/* The text is typed out after it is saved as it is before. The
+                heading and the button above answer to the saved draft, so the
+                card does too: no `settling` here. */}
+            <FirstArticleCardView
+              article={firstArticle}
+              pending={firstArticle ? null : pending}
+              brief={brief}
+              live={live}
+              readable={fullArticle}
+              startedAt={startedAt}
+              workspaceId={canBuy ? workspaceId : undefined}
+              onRevealing={setRevealing}
+              locked={!canBuy ? "The account owner can open the full text." : saved ? "Open the draft to read the full text." : "The full text opens here once it is saved."}
+            />
+          </div>
+          <aside aria-label="What comes next" className="flex flex-col gap-4 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:w-[var(--gate-rail)] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain [&>*]:shrink-0">
+            {topics.names.length > 0 && (
+              <section id="next-articles" className="scroll-mt-6 rounded-[10px] border border-line bg-panel p-5" data-testid="preview-next">
+                <NextTopicsList topics={topics} />
+                <p className="m-0 mt-3 text-[13px] leading-[1.55] text-ink-2">
+                  These topics are ready. A {TRIAL_DAYS}-day trial starts writing them for you to review.
+                </p>
+                {canBuy && (
+                  <details className="mt-3" onToggle={(e) => e.currentTarget.open && trackStep("offer_seen", { workspaceId, props: { viewport: currentViewport() } })}>
+                    <summary className="inline-flex min-h-11 cursor-pointer list-none items-center text-[13px] font-medium text-accent-ink underline underline-offset-[3px] [&::-webkit-details-marker]:hidden">
+                      See the {TRIAL_DAYS}-day trial
+                    </summary>
+                    <div className="mt-2">
+                      <TrialOffer returnTo={afterCheckout} compact surface="preview" taxAdded={offer.taxAdded} solo={offer.solo} />
+                    </div>
+                  </details>
+                )}
+              </section>
+            )}
+            {railExtra}
+            <div ref={railSlot} className="empty:hidden" />
+          </aside>
+        </div>
+      </>
     );
   }
 

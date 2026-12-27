@@ -3,13 +3,20 @@ import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, REQU
 import { isOptional } from "@/lib/email/categories";
 import { FREE_TIER_PACE, monthlyFromPace, paceOnActivation, PLAN_DEFAULT_PACE, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { thinWeek } from "@/lib/plan/resume-week";
-import { trialGuaranteeLine, readyTopicsLine, nextArticlesLine, otherIntervalLine, otherPlanLine, paceInTrial, planDetails, priceAnswerLines, priceLabel, priceLine, reassuranceLine, stickyOfferLine, TRIAL_PLAN, trialOfferFacts, trialWeekLine, yearlySaving } from "../trial-offer";
+import { planPrice, trialGuaranteeLine, readyTopicsLine, nextArticlesLine, otherIntervalLine, otherPlanLine, paceInTrial, planDetails, priceAnswerLines, priceLabel, priceLine, reassuranceLine, stickyOfferLine, TRIAL_PLAN, trialOfferFacts, trialWeekLine, yearlySaving } from "../trial-offer";
 
 // The gate's price box, sentence by sentence, against the code that makes
 // each one true (UX audit 2026-10-12, #6 and #9).
 
 const NOW = new Date("2026-10-12T09:30:00.000Z");
 const facts = trialOfferFacts(NOW, false);
+
+describe("planPrice", () => {
+  it("quotes yearly per month, the way the pricing page does", () => {
+    expect(planPrice("year", "starter")).toBe("€58 a month, billed €690 a year");
+    expect(planPrice("year", "growth")).toBe("€166 a month, billed €1,990 a year");
+  });
+});
 
 describe("the trial offer", () => {
   it("names the plan and dates the first charge TRIAL_DAYS out", () => {

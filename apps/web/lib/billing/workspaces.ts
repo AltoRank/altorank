@@ -12,17 +12,11 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlanTier } from "@/lib/stripe";
+import { PLAN_WORKSPACE_LIMITS } from "./plan-sites";
 import { getQuota } from "./quota";
 import { accountCountingClient } from "./account-client";
 
-/** null = unlimited. */
-export const PLAN_WORKSPACE_LIMITS: Record<PlanTier | "none", number | null> = {
-  none: 1,
-  solo: 1,
-  starter: 3,
-  growth: null,
-  scale: null,
-};
+export { PLAN_WORKSPACE_LIMITS };
 
 export type WorkspaceAllowance = {
   limit: number | null;

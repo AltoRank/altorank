@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { FirstLookReportView } from "./first-look-report";
 import { PollRefusedLine, SetupLoading } from "./setup-loading";
+import { FreePreviewContext } from "./free-preview";
 import { Fold } from "./fold";
 import { TopicChoiceBox } from "./topic-choice";
 import { readingBlockers, type FirstLookReport } from "@/lib/onboarding/first-look-report";
@@ -65,6 +66,7 @@ export function OnboardingProgress({
   understood,
   opening,
   draftEmails,
+  topicPick = false,
   articleExists = false,
   foldsInto = null,
 }: {
@@ -121,6 +123,8 @@ export function OnboardingProgress({
   /** The check the owner came from a free tool for (./tool-result.tsx), while the run is live. */
   opening?: React.ReactNode;
   draftEmails?: boolean | null;
+  /** Passed to the waiting screen: this run may offer a choice of topic. */
+  topicPick?: boolean;
   /** The site has an article, whether or not this run wrote it (`outcomeSince`). */
   articleExists?: boolean;
 }) {
@@ -247,6 +251,17 @@ export function OnboardingProgress({
           setReconnecting(false);
           const body = (await Promise.resolve().then(() => res.json()).catch(() => null)) as { runId?: unknown } | null;
           if (!cancelled && typeof body?.runId === "string") onRunRef.current?.(body.runId);
+        } else if (pollRefusal(res.status) === "signed-out") {
+          // Asked twice, like the poll: a session being renewed answers this
+          // once. The route's word for it is "Unauthorized", which is not a
+          // sentence for this screen.
+          refusals += 1;
+          if (refusals < REFUSALS_TO_STOP) missed();
+          else {
+            cancelled = true;
+            setReconnecting(false);
+            setRefused("not-started");
+          }
         } else if (res.status < 500) {
           // The route's refusal is a sentence written for this screen - the
           // spend gate's, when setup has already run before the trial - and
@@ -329,7 +344,8 @@ export function OnboardingProgress({
   }, [refreshKey, workspaceId]);
 
   const drafting = state.steps.find((s) => s.phase === "drafting");
-  const choices = state.steps.find((s) => s.phase === "planning")?.choices;
+  const planningStep = state.steps.find((s) => s.phase === "planning");
+  const choices = planningStep?.choices;
   const shopifyWall = state.steps.some((s) => s.cause === "shopify_wall");
   // The closing sentence is derived, not chosen: `ready` is emitted whatever
   // happened, so "Done. Your first month is on the calendar" used to print
@@ -350,7 +366,7 @@ export function OnboardingProgress({
 
   if (variant === "first-look") {
     if (!finished) {
-      return <SetupLoading workspaceId={workspaceId} domain={domain} state={state} report={report} startedAt={startedAt} reconnecting={reconnecting} refused={refused} understood={understood} opening={opening} draftEmails={draftEmails} log={<RunLog steps={state.steps} preTrial={preTrial} />} />;
+      return <SetupLoading workspaceId={workspaceId} domain={domain} state={state} report={report} startedAt={startedAt} reconnecting={reconnecting} refused={refused} understood={understood} opening={opening} draftEmails={draftEmails} topicPick={topicPick} log={<RunLog steps={state.steps} preTrial={preTrial} />} />;
     }
     const scheduledCount = state.planned.length;
     const heldCount = lockHeld ? state.held?.count ?? 0 : 0;
@@ -397,7 +413,7 @@ export function OnboardingProgress({
         ) : null}
       </div>
 
-      {choices && !finished && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} />}
+      {choices && !finished && !refused && <TopicChoiceBox workspaceId={workspaceId} choices={choices} window={planningStep?.choiceWindow ?? null} />}
 
       <RunLog steps={state.steps} />
 
@@ -623,6 +639,7 @@ function CalendarStrip({
   skippedReason?: string;
   preTrial?: boolean;
 }) {
+  const preview = useContext(FreePreviewContext);
   const { days, beyond, lastDate, draftDate } = calendarStripDays(planned);
   const heldOn = new Map<string, number>();
   for (const d of heldDates ?? []) heldOn.set(d, (heldOn.get(d) ?? 0) + 1);
@@ -706,7 +723,9 @@ function CalendarStrip({
             // trial whatever the switch says.
             article.outlined
               ? "First article is outlined and being written. Approving and publishing it open with the trial."
-              : "First article is written. Approving and publishing it open with the trial."
+              : preview
+                ? "First article is written. It is yours to edit and copy free."
+                : "First article is written. Approving and publishing it open with the trial."
           ) : (
             <>
               First draft is in your review queue

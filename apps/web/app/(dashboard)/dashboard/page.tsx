@@ -48,6 +48,9 @@ import type { Workspace } from "@/lib/types";
 import { plural } from "@/lib/utils";
 import { getScopedWorkspaceId } from "@/lib/workspace-scope";
 import { getRequestQuota } from "@/lib/queries/quota";
+import { sessionTrialGate } from "@/lib/billing/body-lock";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
+import { readyTopics } from "@/lib/onboarding/ready-topics";
 import { FIRST_SITE_PATH } from "@/lib/workspaces/first-site";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -202,7 +205,12 @@ export default async function DashboardPage() {
     allArticles
       .filter((a) => a.status === "review")
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0] ?? null;
+  // The free preview's next step is the topics that wait for the trial, by
+  // name. The same gate the layout asks, so the two agree on who is in it.
+  const inPreview =
+    freePreviewEnabled() && scopedWorkspace !== undefined && (await sessionTrialGate(scopedWorkspace.account_id, auth.user?.email ?? null)) === "gated";
   const actions = recommendedActions({
+    ready: inPreview ? await readyTopics(scopeId) : null,
     cmsConnected,
     gscConnected,
     pendingReviews,

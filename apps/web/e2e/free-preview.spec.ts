@@ -13,6 +13,8 @@ test("the owner can explore and edit only their first setup draft without checko
   await page.getByRole("button", { name: /^(Write my first (article|draft)|Plan my first articles)$/ }).click();
   const edit = page.getByRole("link", { name: "Edit my first draft" });
   await expect(edit).toBeVisible({ timeout: 60_000 });
+  // The article is on the result screen, not only a link to it.
+  await expect(page.getByRole("region", { name: "Your first article" })).toBeVisible();
   await edit.click();
   await expect(page).toHaveURL(/\/content\/[a-f0-9-]+$/);
   await expect(page.getByText("Free preview", { exact: true })).toBeVisible();
@@ -35,7 +37,7 @@ test("the owner can explore and edit only their first setup draft without checko
   await keep.click();
   await expect(box).toHaveCount(0);
   if (size) await page.setViewportSize(size);
-  await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy or export", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Editor", exact: true }).click();
   const editor = page.locator('[contenteditable="true"]').first();
   await expect(editor).toBeVisible();
@@ -45,10 +47,20 @@ test("the owner can explore and edit only their first setup draft without checko
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
   await page.reload();
   await expect(page.getByText(/Preview change/).first()).toBeVisible();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "Copy or export", exact: true }).click();
   const download = page.waitForEvent("download");
   await page.getByText("Download .md", { exact: true }).click();
   expect((await download).suggestedFilename()).toMatch(/\.md$/);
+  // The first export offers the trial once, after the file is theirs. The next does not.
+  const after = page.getByRole("dialog");
+  await expect(after.getByRole("heading", { name: "Article downloaded" })).toBeVisible();
+  await after.getByRole("button", { name: "Not now" }).click();
+  await expect(after).toHaveCount(0);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy or export", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Copy article", exact: true }).click();
+  await expect(page.getByText("Article copied. Paste it into your website’s editor.")).toBeVisible();
+  await expect(after).toHaveCount(0);
   // An actual local HTTP receiver. The CMS is connected in draft mode and
   // never gets a live post. The first click must not send anything.
   const deliveries: Array<{ publish_mode: string }> = [];
@@ -81,7 +93,7 @@ test("the owner can explore and edit only their first setup draft without checko
     await page.reload();
     await page.getByRole("button", { name: "Delivery status" }).click();
     await page.getByRole("button", { name: "Publish more articles" }).click();
-    await expect(page.getByRole("dialog")).toContainText("7 days free with a card");
+    await expect(page.getByRole("dialog")).toContainText("Card required. €0 today.");
     await page.getByRole("button", { name: "Keep exploring for free" }).click();
     expect(deliveries).toMatchObject([{ publish_mode: "draft" }]);
   } finally {
@@ -95,7 +107,7 @@ test("the owner can explore and edit only their first setup draft without checko
       const button = path === "/keywords" ? "Research keywords" : "New article";
       await page.getByRole("button", { name: button, exact: true }).first().click();
       const dialog = page.getByRole("dialog");
-      await expect(dialog).toContainText("7 days free with a card");
+      await expect(dialog).toContainText("Card required. €0 today.");
       await expect(dialog).toContainText("Cancel in Settings");
       await dialog.getByRole("button", { name: "Keep exploring for free" }).click();
       await expect(page).toHaveURL(current);
@@ -132,7 +144,7 @@ test("the owner can explore and edit only their first setup draft without checko
   if (error || !other) throw new Error(error?.message);
   await page.goto(`/content/${other.id}`);
   await expect(page.getByRole("tab", { name: "Editor", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Export", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy or export", exact: true })).toHaveCount(0);
 });
 
 test("a teammate is told whose draft it is, and opening the workspace records the visit the follow-up emails count from", async ({ page, signedIn }) => {

@@ -110,6 +110,7 @@ export function OnboardingWizard({
   userId,
   userEmail,
   draftEmails,
+  topicPick = false,
   userProfileName,
   domain,
   freeDrafts,
@@ -154,6 +155,8 @@ export function OnboardingWizard({
   userId: string;
   userEmail?: string;
   draftEmails?: boolean | null;
+  /** This run may offer a choice of topic (lib/onboarding/topic-choice.ts). */
+  topicPick?: boolean;
   userProfileName?: string;
   domain: string;
   weeklyLimit: number;
@@ -640,7 +643,7 @@ export function OnboardingWizard({
   if (running) {
     return (
       <RunScreen
-        draftEmails={draftEmails}
+        draftEmails={draftEmails} topicPick={topicPick}
         key={runKey}
         onEdit={preTrialSetup.setupAllowed ? reopen : undefined}
         canBuy={canBuy}
@@ -1313,6 +1316,7 @@ function ChangeBox({ onEdit }: { onEdit: () => void }) {
 
 /** The month behind the first article, as rows: the first ticked and named, the rest locked. */
 function PlanRows({ planned, firstArticle, written }: { planned: OnboardingPlanned[]; firstArticle: FirstArticleCard | null; written: boolean }) {
+  const preview = useContext(FreePreviewContext);
   return (
     <ul className="m-0 list-none divide-y divide-line overflow-hidden rounded-[8px] border border-line bg-bg p-0">
       {planned.slice(0, 8).map((p) => {
@@ -1325,7 +1329,7 @@ function PlanRows({ planned, firstArticle, written }: { planned: OnboardingPlann
                 <span className="block break-words text-ink">{done ? done.title || p.term : p.term}</span>
                 {done && (
                   <span className="block text-[11.5px] text-ink-3">
-                    {written ? `Written${done.wordCount > 0 && done.state === "written" ? ` · ${done.wordCount.toLocaleString("en-US")} words` : ""}` : "Being written"} · opens with the trial
+                    {written ? `Written${done.wordCount > 0 && done.state === "written" ? ` · ${done.wordCount.toLocaleString("en-US")} words` : ""}` : "Being written"}{preview ? "" : " · opens with the trial"}
                   </span>
                 )}
               </span>
@@ -1504,6 +1508,7 @@ function RunScreen({
   preTrialSetup,
   userEmail,
   draftEmails,
+  topicPick = false,
   otherSites = [],
   offer,
   profile = null,
@@ -1529,6 +1534,8 @@ function RunScreen({
   preTrialSetup: PreTrialSetup;
   userEmail?: string;
   draftEmails?: boolean | null;
+  /** This run may offer a choice of topic (lib/onboarding/topic-choice.ts). */
+  topicPick?: boolean;
   otherSites?: OtherSite[];
 }) {
   const router = useRouter();
@@ -1738,7 +1745,7 @@ function RunScreen({
             onRun={onRun}
             understood={understood}
             opening={opening}
-            draftEmails={draftEmails}
+            draftEmails={draftEmails} topicPick={topicPick}
             articleExists={firstArticle?.state === "written"}
             foldsInto={trialStep ? railNode : null}
           />

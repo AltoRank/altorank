@@ -16,6 +16,13 @@ export const PENDING_SIGNUP_MAX_AGE = 30 * 60;
 export const PENDING_SIGNUP_USER_COOKIE = "signup_pending_user";
 
 /**
+ * The address on a signup whose code could not be sent, so the form comes back
+ * with it filled in. A cookie, like the others here, and never the URL.
+ */
+export const RETRY_SIGNUP_COOKIE = "signup_retry";
+export const RETRY_SIGNUP_MAX_AGE = 10 * 60;
+
+/**
  * The address a signup was refused for because it already has an account,
  * held the same way while /signup offers it a sign-in code
  * (lib/auth/address-taken.ts). Fifteen minutes, like the sign-in code's.

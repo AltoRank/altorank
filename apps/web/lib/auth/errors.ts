@@ -11,6 +11,8 @@
 // Reported from a real sign-up attempt while the local Supabase container was
 // stopped.
 
+import { billingEnabled } from "@/lib/stripe";
+
 /** Transport-level failures, which mean the service is unreachable. */
 const UNREACHABLE = [
   "fetch failed",
@@ -21,15 +23,23 @@ const UNREACHABLE = [
   "socket hang up",
   "and_timeout",
   "etimedout",
+  // The auth service's own words when it gave up on a request.
+  "timed out",
+  "timeout",
 ];
 
-export function authErrorMessage(raw: string | undefined | null): string {
+/**
+ * `hosted` is an install with billing on: its visitors cannot start a
+ * database, so they are told to try again rather than what to check.
+ */
+export function authErrorMessage(raw: string | undefined | null, hosted: boolean = billingEnabled): string {
   const message = (raw ?? "").trim();
   if (!message) return "Something went wrong. Please try again.";
 
   const lower = message.toLowerCase();
 
   if (UNREACHABLE.some((needle) => lower.includes(needle))) {
+    if (hosted) return "We could not reach our sign-in service just now. Please try again in a minute.";
     // Deliberately says what to check. Self-hosters hit this constantly when
     // their database container is not running, and the generic phrasing sent
     // them looking at their credentials instead.

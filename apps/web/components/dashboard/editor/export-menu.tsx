@@ -10,10 +10,16 @@ import { renderMarkdownAction } from "@/app/actions/editor-ai";
 import { DropMenu } from "./ai-menu";
 import { trackArticleCopied } from "@/lib/onboarding/article-events";
 import type { CopyFormat, CopySurface } from "@/lib/onboarding/step-props";
+import { usePreviewExported } from "@/components/billing/preview-trial";
+import { emailFirstArticle } from "@/app/actions/first-look-exits";
 
 // ---------------------------------------------------------------------------
-// Export: Markdown, clipboard, file
+// Copy or export: the formatted article first, then the files
 // ---------------------------------------------------------------------------
+//
+// "Copy article" leads because it is what most people came for: it pastes
+// into a page editor with its headings and links (lib/editor/copy-rich.ts).
+// HTML and Markdown sit under "For developers".
 //
 // Clipboard writes use the editor’s synchronous converter so the user
 // gesture is still active. File downloads use renderMarkdownAction, which goes
@@ -27,11 +33,14 @@ export function ExportMenu({
   articleId,
   getHtml,
   getMarkdown,
+  copyArticle,
   title,
   metaDescription,
   featuredImageUrl,
 }: {
   workspaceId: string;
+  /** Copies the formatted article and says how it went. The publish panel's button is the same one. */
+  copyArticle: (surface: CopySurface) => void;
   articleId: string;
   getMarkdown: () => string;
   getHtml: () => string;
@@ -42,6 +51,16 @@ export function ExportMenu({
   const last = useSyncExternalStore(subscribeToCopyFormat, () => lastCopyFormat(workspaceId), () => null);
   const [preview, setPreview] = useState<{ markdown: string; filename: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Non-null only in the free preview, whose one draft is the article the
+  // setup screen can mail a link to.
+  const exported = usePreviewExported();
+  // The offer opens over the page, so the Markdown preview closes under it.
+  // It says the article was copied, so the toast is for when it stays shut.
+  const announce = (how: "copied" | "downloaded"): boolean => {
+    const opened = exported?.(how) ?? false;
+    if (opened) setPreview(null);
+    return opened;
+  };
 
   const markdown = async () => {
     setBusy(true);
@@ -57,9 +76,9 @@ export function ExportMenu({
   const copy = async (text: string, done: string, format: CopyFormat, surface: CopySurface) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(done);
       rememberCopyFormat(workspaceId, format);
       trackArticleCopied(articleId, format, surface);
+      if (!announce("copied")) toast.success(done);
     } catch {
       toast.error("Could not reach the clipboard. Click into the page and try again.");
     }
@@ -72,6 +91,14 @@ export function ExportMenu({
     a.download = filename;
     a.click();
     URL.revokeObjectURL(a.href);
+    announce("downloaded");
+  };
+
+  /** A link back to the draft, to the owner's own address. Never the text (app/actions/first-look-exits.ts). */
+  const emailLink = async () => {
+    const answer = await emailFirstArticle(workspaceId);
+    if (!answer.ok) return void toast.error(answer.message);
+    toast.success(answer.already ? `We already sent the link to ${answer.email}.` : `Sent a link to ${answer.email}.`);
   };
 
   const guard = (fn: () => Promise<void>) => () =>
@@ -91,12 +118,14 @@ export function ExportMenu({
   return (
     <>
       <DropMenu
-        label={busy ? "Exporting…" : "Export"}
+        label={busy ? "Exporting…" : "Copy or export"}
         icon={<Icons.download size={13} />}
         disabled={busy}
         align="right"
         items={[
-          ...(last === "markdown" ? [md, html] : [html, md]),
+          { id: "copy-article", label: "Copy article", onSelect: () => copyArticle("export_menu") },
+          ...(exported ? [{ id: "email-link", label: "Email me a link to it", onSelect: guard(emailLink) }] : []),
+          ...(last === "markdown" ? [md, html] : [html, md]).map((item, i) => (i === 0 ? { ...item, section: "For developers" } : item)),
           {
             id: "md",
             label: "Preview Markdown",

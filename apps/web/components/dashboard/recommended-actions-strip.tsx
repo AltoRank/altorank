@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui";
 import type { RecommendedAction } from "@/lib/dashboard/recommended-actions";
+import { SeeTrialButton } from "@/components/billing/see-trial";
 import { PlanMonthButton } from "./plan-month-button";
 
 /**
@@ -23,6 +24,8 @@ export function RecommendedActionsStrip({ actions }: { actions: RecommendedActio
             <div>
               {a.run === "plan" ? (
                 <PlanMonthButton label={a.cta} size="sm" />
+              ) : a.run === "trial" ? (
+                <SeeTrialButton label={a.cta} />
               ) : (
                 <Link href={a.href ?? "#"}>
                   <Button size="sm">{a.cta}</Button>

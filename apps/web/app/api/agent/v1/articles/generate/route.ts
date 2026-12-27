@@ -210,7 +210,7 @@ export const POST = withAgent(async (request, ctx) => {
     return fail(
       "not_available",
       cancelled,
-      "The human cancelled the trial, so drafting has stopped; existing drafts stay readable until the trial ends. Tell them that Keep my plan on the Billing page undoes the cancellation; do not retry until they have.",
+      "The human cancelled the trial, so drafting has stopped; existing drafts stay readable. Tell them that Keep my plan on the Billing page undoes the cancellation; do not retry until they have.",
     );
   }
 

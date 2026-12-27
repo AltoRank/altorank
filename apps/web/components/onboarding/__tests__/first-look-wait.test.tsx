@@ -108,7 +108,7 @@ describe("the gate's card while the body is written", () => {
 
 describe("the topics to choose from", () => {
   const steps = (status: "active" | "done") => initialOnboardingState().steps.map((s) => (s.phase === "planning"
-    ? { ...s, status, ...(status === "active" ? { choices: [
+    ? { ...s, status, ...(status === "active" ? { choiceWindow: { seconds: 45, longSeconds: 120 }, choices: [
         { term: "acme kits for beginners", angle: "How to pick your first kit", why: "New buyers ask this.", volume: 1_300, difficulty: 11.6 },
         { term: "are acme kits safe", angle: "Are kits safe at home?", why: "Parents ask this.", volume: null, difficulty: null },
       ] } : {}) }
@@ -117,10 +117,19 @@ describe("the topics to choose from", () => {
   it("are shown with their numbers while the run waits, an unmeasured one said to be so", () => {
     const html = text(renderToStaticMarkup(<SetupLoading workspaceId="ws1" domain="acme-shop.example" state={state({ steps: steps("active") })} report={null} startedAt={null} log={null} />));
     expect(html).toContain("Which one should we write first?");
-    expect(html).toContain("1,300 searches a month · Difficulty 12 of 100");
+    expect(html).toContain("1,300 searches a month · Easier to rank for (12 of 100)");
     expect(html).toContain("No search volume reported yet");
-    expect(html).toContain("If you don’t choose soon, we start on our pick.");
+    expect(html).toContain("Pick within about 45 seconds, or we start on our pick.");
+    expect(html).toContain("I need more time");
+    expect(html).toContain("Waiting for your pick");
+    expect(html).toContain("Once you have picked, you can close this page.");
     expect(html).not.toContain("before choosing your topic");
+  });
+
+  it("are announced before they arrive, to a run that may offer them", () => {
+    const waiting = (topicPick: boolean) => text(renderToStaticMarkup(<SetupLoading workspaceId="ws1" domain="acme-shop.example" state={state()} report={null} startedAt={null} log={null} topicPick={topicPick} />));
+    expect(waiting(true)).toContain("Stay about a minute and you may get to pick your topic. After that you can close this page");
+    expect(waiting(false)).toContain("You can close this page. Setup will continue");
   });
 
   it("are gone once the topic is settled", () => {

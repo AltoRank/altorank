@@ -21,6 +21,7 @@ import { emailButton, emailParagraph, EMAIL_INK, EMAIL_INK_3 } from "@/lib/email
 import { appUrl } from "@/lib/app-url";
 import { billingEnabled } from "@/lib/stripe";
 import { trialGateBypassed } from "@/lib/billing/trial";
+import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { AddressTakenError, isAddressTakenRefusal } from "@/lib/auth/address-taken";
 
 
@@ -51,13 +52,23 @@ function fallbackLine(url: string): string {
 }
 
 /**
+ * What the first emails say about a card. In the free preview the draft is
+ * theirs without one; without the preview its text opens with the trial.
+ */
+export function beforeTrialPromise(): string {
+  return freePreviewEnabled()
+    ? "You can read, edit and export your first article without a card."
+    : "No card is asked for until you have seen your first article's title, outline and sources. The full text opens with the trial.";
+}
+
+/**
  * The confirmation email.
  *
  * `beforeTrial` is whether this signup will meet the trial gate
  * (lib/billing/trial.ts). Behind it, onboarding writes one article
  * (PRE_TRIAL_DRAFTS in lib/billing/trial-hold.ts) and shows its title,
  * outline and sources; the text itself is withheld until the trial starts
- * (`draftBodyLocked`). This used to promise "until you have read your first
+ * (`draftBodyLocked`), except in the free preview (`beforeTrialPromise`). This used to promise "until you have read your first
  * drafts", which is two things the gate does not do. On an install with no
  * billing, or with the gate off, nobody is asked for a card, so the line is
  * left out.
@@ -69,7 +80,7 @@ function fallbackLine(url: string): string {
 export function renderConfirmSignup(url: string, email: string, opts: { beforeTrial?: boolean; code?: string | null } = {}) {
   const code = opts.code ?? null;
   const expiry = opts.beforeTrial
-    ? "The link expires in one hour. No card is asked for until you have seen your first article's title, outline and sources. The full text opens with the trial."
+    ? `The link expires in one hour. ${beforeTrialPromise()}`
     : "The link expires in one hour.";
   // The code first when there is one: the signup page is waiting for it, in
   // the tab the person is still on. The link stays for another device.

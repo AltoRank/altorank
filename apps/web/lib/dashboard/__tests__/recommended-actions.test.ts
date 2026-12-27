@@ -44,6 +44,16 @@ describe("recommendedActions", () => {
     // Once entries exist the card goes, whatever the flag says.
     expect(recommendedActions({ ...healthy, trialPlanning: true })).toEqual([]);
   });
+  it("names what is ready to write in the free preview, instead of an empty queue", () => {
+    const ready = { count: 5, names: ["acme one", "acme two", "acme three"] };
+    const [card] = recommendedActions({ ...healthy, scheduledCount: 0, draftsWritten: 1, ready });
+    expect(card).toMatchObject({ id: "ready-topics", title: "5 topics are ready to write", run: "trial" });
+    expect(card.consequence).toBe("First: “acme one”, “acme two” and “acme three”. A 7-day trial starts writing them for you to review.");
+    const [one] = recommendedActions({ ...healthy, scheduledCount: 0, ready: { count: 1, names: ["acme one"] } });
+    expect(one).toMatchObject({ title: "1 topic is ready to write", consequence: "Next: “acme one”. A 7-day trial starts writing it for you to review." });
+    // Nothing to name: the card it always was.
+    expect(recommendedActions({ ...healthy, scheduledCount: 0, draftsWritten: 1, ready: { count: 0, names: [] } })[0].title).toBe("No more articles queued");
+  });
   it("offers to plan only when the calendar is empty", () => {
     expect(recommendedActions({ ...healthy, scheduledCount: 0 }).map((a) => a.id)).toEqual(["plan-month"]);
     expect(recommendedActions({ ...healthy, scheduledCount: 1 })).toEqual([]);

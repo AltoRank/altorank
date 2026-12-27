@@ -133,7 +133,7 @@ export function RetentionCard({
               {trialing ? "Your trial is cancelled and ends on" : "Your plan ends on"}{" "}
               <b>{new Date(cancelsAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</b>.
               {trialing
-                ? " Nothing is charged and nothing new is drafted; the drafts already written stay readable until then."
+                ? " Nothing is charged and nothing new is drafted; the drafts already written stay yours to read and export."
                 : " Until then everything works as usual; afterwards your articles stay readable and exportable."}
             </p>
             <Button onClick={() => run("Your plan renews as before.", keepPlan)} disabled={pending}>

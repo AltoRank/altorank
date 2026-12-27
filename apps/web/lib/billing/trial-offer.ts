@@ -37,6 +37,7 @@
 
 import { PLAN_ARTICLE_LIMITS, PLAN_LABELS, PLAN_PRICES, PLAN_YEARLY_PRICES, TRIAL_DAYS, type BillingInterval, type SelfServePlan } from "@/lib/stripe";
 import { GUARANTEE_EXTENSION_DAYS, monthlyFromPace, paceOnActivation, PLAN_DEFAULT_PACE, TRIAL_GUARANTEE_ARTICLES, TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
+import { PLAN_WORKSPACE_LIMITS } from "./plan-sites";
 import { formatTrialDate } from "./trial";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -194,9 +195,27 @@ export function planDetails(plan: SelfServePlan = "starter"): string[] {
  * surprise this used to leave for Stripe's form (UX clarity audit
  * 2026-10-18; Codex review 2026-10-28: no price in the phone's first screen).
  */
-export function priceLine(interval: BillingInterval, facts: TrialOfferFacts, plan: SelfServePlan = "starter"): string {
+export function priceLine(interval: BillingInterval, facts: { endsAt?: string; taxAdded: boolean }, plan: SelfServePlan = "starter"): string {
   const price = `${priceLabel(interval, plan)}${facts.taxAdded ? " (plus VAT where it applies)" : ""}`;
-  return `Card required. €0 today. Then ${price} from ${formatTrialDate(facts.endsAt)} unless you cancel.`;
+  const when = facts.endsAt ? `from ${formatTrialDate(facts.endsAt)}` : `after ${TRIAL_DAYS} days`;
+  return `Card required. €0 today. Then ${price} ${when} unless you cancel.`;
+}
+
+/** The plans an offer lists, smallest first. Solo only where it is on sale. */
+export function offeredPlans(solo: boolean): SelfServePlan[] {
+  return solo ? ["solo", "starter", "growth"] : ["starter", "growth"];
+}
+
+/** What tells one plan from another at a glance: how many articles, how many sites. */
+export function planSize(plan: SelfServePlan): string {
+  const sites = PLAN_WORKSPACE_LIMITS[plan];
+  const covers = sites === null ? "unlimited sites" : sites === 1 ? "1 site" : `up to ${sites} sites`;
+  return `Up to ${PLAN_ARTICLE_LIMITS[plan]} articles a month · ${covers}`;
+}
+
+/** The price beside a plan's name: per month, and on yearly what the year costs. */
+export function planPrice(interval: BillingInterval, plan: SelfServePlan): string {
+  return interval === "month" ? `${PLAN_PRICES[plan]} a month` : `${yearlyPerMonth(plan)} a month, billed ${PLAN_YEARLY_PRICES[plan]} a year`;
 }
 
 /** The reminder and the way out, both true in code (see the header). */

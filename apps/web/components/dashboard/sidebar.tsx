@@ -54,6 +54,8 @@ type SidebarProps = {
     trialEligible?: boolean;
     /** "Trial ends in 3 days", while the plan is a trial. */
     trialLabel?: string | null;
+    /** "Trial: 3 days left", for the phone's top bar. */
+    trialShort?: string | null;
     limit: number;
   } | null;
   /** How many sites the plan allows, for the switcher's Add row. Null renders a dash. */
@@ -150,6 +152,17 @@ export function Sidebar({ badges, hidden = [], userName = "Account", userInitial
       <div className="flex-1 min-w-0">
         <WorkspaceSwitcher inline allowance={siteAllowance} />
       </div>
+      {/* The trial's days left. The line that says it sits in the drawer,
+          which a phone keeps shut. */}
+      {quota?.trialShort && (
+        <Link
+          href="/settings/billing"
+          aria-label={quota.trialLabel ?? quota.trialShort}
+          className="inline-flex min-h-11 shrink-0 items-center text-[12px] font-medium text-accent-ink"
+        >
+          {quota.trialShort}
+        </Link>
+      )}
     </div>
     {mobileOpen && (
       <div className="md:hidden fixed inset-0 z-[200] bg-black/30" onClick={closeDrawer} />

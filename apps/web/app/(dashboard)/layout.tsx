@@ -17,11 +17,13 @@ import { ImpersonationBanner } from "@/components/dashboard/impersonation-banner
 import { getCompletedOnboardingSteps } from "@/lib/queries/onboarding";
 import { getRequestQuota } from "@/lib/queries/quota";
 import { entitledToScheduledWork } from "@/lib/billing/quota";
-import { trialGateState, trialThenLabel } from "@/lib/billing/trial";
+import { trialGateState, trialShortLabel, trialThenLabel } from "@/lib/billing/trial";
 import { PreviewTrialProvider } from "@/components/billing/preview-trial";
 import { freePreviewEnabled } from "@/lib/billing/free-preview";
 import { freePreviewIncludes } from "@/lib/billing/free-limits";
 import { openBeforeTrial, REQUEST_PATH_HEADER } from "@/lib/billing/gate-paths";
+import { trialOfferFacts } from "@/lib/billing/trial-offer";
+import { readyTopics, siteRun } from "@/lib/onboarding/ready-topics";
 import { usageLine } from "@/lib/billing/usage-line";
 import { siteAllowanceFrom } from "@/lib/workspaces/allowance";
 import { FeedbackWidget } from "@/components/dashboard/feedback-widget";
@@ -32,7 +34,6 @@ import { PLAN_LABELS, soloOnSale, stripeTaxEnabled } from "@/lib/stripe";
 import { PreviewBanner } from "@/components/dashboard/preview-banner";
 import { PaymentFailedBanner } from "@/components/dashboard/payment-failed-banner";
 import { RunFailedBanner } from "@/components/dashboard/run-failed-banner";
-import { latestRun } from "@/lib/onboarding/run-store";
 import { failedRunNotice } from "@/lib/onboarding/events";
 import { canManageBilling } from "@/lib/team/access";
 
@@ -104,7 +105,7 @@ export default async function DashboardLayout({
     getSimulation(),
     getOperatorPreview(),
     inCustomerPreview(),
-    scopeId ? latestRun(supabase, scopeId) : Promise.resolve(null),
+    scopeId ? siteRun(scopeId) : Promise.resolve(null),
     headers(),
   ]);
 
@@ -339,6 +340,7 @@ export default async function DashboardLayout({
                   trialLabel: quota.trial
                     ? trialThenLabel(quota.trial, quota.plan ? `the ${PLAN_LABELS[quota.plan]} plan` : "the plan")
                     : null,
+                  trialShort: quota.trial ? trialShortLabel(quota.trial) : null,
                   limit: quota.limit,
                 }
               : null
@@ -351,7 +353,7 @@ export default async function DashboardLayout({
             lines the page title up with the mark. */}
         <div className="flex flex-col min-h-0 min-w-0 overflow-x-hidden bg-bg">
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} taxAdded={stripeTaxEnabled} solo={soloOnSale()} included={freePreviewIncludes()}>
+            <PreviewTrialProvider enabled={freePreview} canBuy={canManageBilling(role)} site={initialWorkspaceId} {...trialOfferFacts(new Date(), stripeTaxEnabled, undefined, soloOnSale())} topics={freePreview && scopeId ? readyTopics(scopeId) : undefined} included={freePreviewIncludes()}>
               {children}
             </PreviewTrialProvider>
           </main>

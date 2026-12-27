@@ -65,14 +65,26 @@ test("a draft in review cannot be published before it is approved", async ({ pag
   await page.getByRole("button", { name: "Discard edits" }).click();
   await expect(document).not.toContainText("Temporary edit");
   await page.getByRole("tab", { name: "Review" }).click();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const exportButton = page.getByRole("button", { name: "Copy or export", exact: true });
+  await exportButton.click();
   await expect(page.getByRole("menuitem", { name: "Copy HTML" })).toBeInViewport();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  // The formatted article: markup for a page editor, and words beside it.
+  await page.getByRole("menuitem", { name: "Copy article", exact: true }).click();
+  await expect(page.getByText("Article copied. Paste it into your website’s editor.")).toBeVisible();
+  const copied = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    return { html: await (await item.getType("text/html")).text(), plain: await (await item.getType("text/plain")).text() };
+  });
+  expect(copied.html).toMatch(/<p>/);
+  expect(copied.plain).not.toContain("<");
+  await exportButton.click();
   await page.getByRole("menuitem", { name: "Copy Markdown" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(title);
   await page.reload();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
-  await expect(page.getByRole("menuitem").first()).toHaveText("Copy Markdown again");
+  await exportButton.click();
+  await expect(page.getByRole("menuitem").first()).toHaveText("Copy article");
+  await expect(page.getByRole("menuitem").nth(1)).toHaveText("Copy Markdown again");
   await page.keyboard.press("Escape");
   await panels.getByText("Rewrite").click();
   await expect(page.locator(".ProseMirror").first()).toBeHidden();

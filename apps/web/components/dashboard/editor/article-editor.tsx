@@ -3,7 +3,7 @@
 import layout from "./article-layout.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { usePreviewTrial } from "@/components/billing/preview-trial";
+import { usePreviewExported, usePreviewTrial } from "@/components/billing/preview-trial";
 import { PreviewPublish, type PreviewDelivery } from "./preview-publish";
 import posthog from "posthog-js";
 import { trackStep } from "@/lib/onboarding/track-step";
@@ -49,6 +49,8 @@ import { SelectionBar } from "@/components/dashboard/editor/selection-bar";
 import { LinkPopover } from "@/components/dashboard/editor/link-popover";
 import { RewritePanel } from "@/components/dashboard/editor/rewrite-panel";
 import { rememberCopyFormat } from "@/lib/editor/copy-format";
+import { copyRich, richArticle } from "@/lib/editor/copy-rich";
+import type { CopySurface } from "@/lib/onboarding/step-props";
 import { ExportMenu } from "@/components/dashboard/editor/export-menu";
 import { trackArticleCopied, trackArticleOpened } from "@/lib/onboarding/article-events";
 import { FoundOnSiteNotice, FoundOnSiteBlindNote } from "@/components/dashboard/editor/found-on-site-notice";
@@ -68,6 +70,9 @@ import type { ScoringCheck } from "@/lib/seo/scoring";
 import type { LinkTarget } from "@/lib/seo/link-resolver";
 import type { TrafficValue } from "@/lib/queries/value";
 import { describeOrganicValue, formatOrganicValue } from "@/lib/analytics/value";
+
+/** Said when the browser refuses a clipboard write: it needs a focused, permitted page. */
+const CLIPBOARD_REFUSED = "Could not reach the clipboard. Click into the page and try again.";
 
 type Props = {
   article: Article;
@@ -142,6 +147,7 @@ export function ArticleEditor({
 }: Props) {
   const router = useRouter();
   const ask = usePreviewTrial();
+  const exported = usePreviewExported();
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [manualUrl, setManualUrl] = useState("");
@@ -569,15 +575,27 @@ export function ArticleEditor({
   const copyToClipboard = useCallback(async (text: string, done: string, format: "markdown" | "html") => {
     try {
       await navigator.clipboard.writeText(text);
-      setManualError(done);
       rememberCopyFormat(workspace.id, format);
       trackArticleCopied(article.id, format, "publish_panel");
+      // The free preview's offer says it was copied; otherwise the toast does.
+      if (!exported?.("copied")) toast.success(done);
     } catch {
       // Clipboard access needs a focused, permitted document; when it is
       // refused, say so rather than claiming a copy that did not happen.
-      setManualError("Could not reach the clipboard. Click into the page and try again.");
+      toast.error(CLIPBOARD_REFUSED);
     }
-  }, [article.id, workspace.id]);
+  }, [article.id, workspace.id, exported]);
+  // The formatted article, for pasting into a page editor. Like the two
+  // files, it takes what is on screen, unsaved edits included.
+  const copyArticle = useCallback(async (surface: CopySurface) => {
+    try {
+      await copyRich(richArticle(editor?.getHTML() ?? "", `https://${workspace.domain}`));
+      trackArticleCopied(article.id, "rich", surface);
+      if (!exported?.("copied")) toast.success("Article copied. Paste it into your website’s editor.");
+    } catch {
+      toast.error(CLIPBOARD_REFUSED);
+    }
+  }, [article.id, workspace.domain, editor, exported]);
   const copyHtml = useCallback(
     () => copyToClipboard(editor?.getHTML() ?? "", "Copied the article as HTML.", "html"),
     [editor, copyToClipboard],
@@ -606,6 +624,10 @@ export function ArticleEditor({
    */
   const copyPair = (
     <div className="grid grid-cols-2 gap-2">
+      <Button size="sm" className="col-span-2 justify-center" onClick={() => copyArticle("publish_panel")}>
+        <Icons.articles size={13} />
+        Copy article
+      </Button>
       <Button size="sm" variant="ghost" className="justify-center" onClick={copyMarkdown}>
         <Icons.download size={13} />
         Copy as Markdown
@@ -863,6 +885,7 @@ export function ArticleEditor({
             getMarkdown={getMarkdown}
             articleId={article.id}
             getHtml={getHtml}
+            copyArticle={copyArticle}
             title={title}
             metaDescription={meta || null}
             featuredImageUrl={featured}
