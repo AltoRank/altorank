@@ -43,7 +43,8 @@ reported and passes: OpenAI says it has no bearing on ChatGPT search.
 
 A file the server refused, or did not answer for in time, is unknown. The report
 lists it under "Non verificabili", the CSV has `?`, and no score or pass rate
-counts it. Only a 404 or a 410 says that there is no such file.
+counts it. Only a 404, a 410 or a web page in its place says that there is no
+such file.
 
 `--report`, `--summary` and `--csv` read stored runs with today's crawler lists
 and weights. Until 2026-12-28 a blocked training crawler failed the check, and a

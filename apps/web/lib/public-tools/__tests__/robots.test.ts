@@ -525,6 +525,8 @@ describe("loadRobotsTxt: availability per RFC 9309 §2.3.1", () => {
   });
 
   it("an HTML 200 is a soft 404", async () => {
+    const xhtml = await loadRobotsTxt(page, fakeFetch({ "https://x.com/robots.txt": { body: `<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x">\n<html><pre>\nUser-agent: *\nDisallow: /` } }));
+    expect(xhtml.state).toBe("missing");
     const load = await loadRobotsTxt(page, fakeFetch({ "https://x.com/robots.txt": { body: "<!doctype html><p>Not found</p>" } }));
     expect(load.state).toBe("missing");
   });

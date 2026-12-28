@@ -40,6 +40,7 @@ Sitemap: https://acme.example/sitemap.xml
 Content-Signal: search=yes
 </pre></body></html>`;
 
+const BOMS = "\ufeff\ufeff";
 const OPEN = "User-agent: *\nAllow: /\nContent-Signal: search=yes\n";
 const SITEMAP = `<?xml version="1.0"?>\n<urlset xmlns:xhtml="http://www.w3.org/1999/xhtml"></urlset>`;
 const LLMS = "# Acme\n\n> Pumps and valves, page by page.";
@@ -64,11 +65,13 @@ const SITES: Site[] = [
   { name: "a second h1 in a comment", home: page(undefined, "<!-- <h1>Old</h1> --><h1>Acme</h1>") },
   { name: "a description, JSON-LD and h1 that are only in comments", home: page(`<!-- ${DESCRIPTION}${ORGANIZATION} -->`, "<!-- <h1>Old</h1> -->"), failed: ["title_meta", "structured_data", "entity_schema", "single_h1"] },
   { name: "a script that holds an h1 and opens a comment", home: page(`<script>var card = "<h1>" + name + "</h1><!--";</script>${DESCRIPTION}${ORGANIZATION}`, "<h1>Acme</h1><!-- end -->") },
+  { name: "byte order marks before the page and inside its JSON-LD", home: BOMS + page(DESCRIPTION + ORGANIZATION.replace("{", "\ufeff{")), robots: BOMS + OPEN },
   { name: "a stray quote in the tag before the description", home: page(`<meta name="keywords" content="15" pumps">${DESCRIPTION}${ORGANIZATION}`) },
   { name: "a page with nothing on it", home: "<html><body>Soon</body></html>", failed: ["title_meta", "structured_data", "entity_schema", "single_h1"] },
 
   // One homepage for every address is not a robots.txt, a sitemap or an llms.txt.
   { name: "a site that answers every address with its homepage", robots: page(), sitemap: page(), llms: page(), failed: ["robots_reachable", "content_signals", "sitemap", "machine_readable"], score: 65 },
+  { name: "the same with two byte order marks in front, as PHP files leave them", robots: BOMS + page(), sitemap: BOMS + page(), llms: BOMS + page(), failed: ["robots_reachable", "content_signals", "sitemap", "machine_readable"] },
   { name: "the same with XHTML that prints a robots.txt", home: xhtml, robots: xhtml, sitemap: xhtml, llms: xhtml, failed: ["robots_reachable", "content_signals", "sitemap", "machine_readable"] },
 
   // A more specific type names the business too. A project or a web page does not.
@@ -91,21 +94,32 @@ function answers({ home = page(), robots = OPEN, sitemap = SITEMAP, llms = LLMS 
 }
 
 const ORIGIN = "https://acme.example";
-const checkHere = (site: Site) => runAgentReadiness("acme.example", async (url) => answers(site)[url.slice(ORIGIN.length)]);
+const checkHere = (site: Site) =>
+  runAgentReadiness("acme.example", async (url) => {
+    const answer = answers(site)[url.slice(ORIGIN.length)];
+    return { ...answer, body: await new Response(answer.body).text() }; // decoded as fetchResource does
+  });
 const told = (r: ReadinessResult) => ({ score: r.score, findings: r.findings.map((f) => [f.check, f.passed, Boolean(f.inconclusive), f.detail]) });
 
-/** Runs `lines` with the Python checker as `a` and `sites` loaded; `lines` must fill `out`. */
+/** Runs `lines` with the Python checker as `a`, its network replaced by `sites`; `lines` must fill `out`. */
 function python(sites: Site[], lines: string[]): unknown {
   const script = [
-    "import json, sys",
+    "import io, json, sys, urllib.error, urllib.request",
+    "from email.message import Message",
     "sys.path.insert(0, sys.argv[1])",
     "import agent_readiness as a",
-    "a.DB_PATH, a.fetch_accept, out = ':memory:', lambda url, accept: (0, {}, ''), []",
+    "a.DB_PATH, out = ':memory:', []",
     "def check(site):",
-    "    def fetch(url):",
-    "        r = site.get(url[len('https://acme.example'):] or '/', {'status': 404, 'headers': {}, 'body': ''})",
-    "        return r['status'], r['headers'], r['body']",
-    "    a.fetch = fetch",
+    "    def urlopen(req, **_):",
+    "        r = site.get(req.full_url[len('https://acme.example'):] or '/', {'status': 404, 'headers': {}})",
+    "        headers = Message()",
+    "        for name, value in r['headers'].items(): headers[name] = value",
+    "        if r['status'] == 0: raise TimeoutError",
+    "        if r['status'] >= 400: raise urllib.error.HTTPError(req.full_url, r['status'], '', headers, None)",
+    "        res = io.BytesIO(r['body'].encode())",
+    "        res.status, res.headers = r['status'], headers",
+    "        return res",
+    "    urllib.request.urlopen = urlopen",
     "    return a.check_domain('acme.example')",
     "sites = json.load(sys.stdin)",
     ...lines,

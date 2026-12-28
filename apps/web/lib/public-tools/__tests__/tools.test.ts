@@ -407,6 +407,14 @@ describe("sitemap-checker", () => {
     const blocks = await sitemapChecker.run({ url: "https://x.com/" }, ctxWith(fakeFetch({ "https://x.com/robots.txt": { status: 404 } })));
     expect(item(kvOf(blocks, "Sitemap"), "Sitemap")).toMatchObject({ value: "none found", status: "fail" });
   });
+
+  it("says when a web page answers in the sitemap's place, also behind an XML declaration", async () => {
+    for (const start of ["", `<?xml version="1.0"?>\n`]) {
+      const fetch = fakeFetch({ "https://x.com/sitemap.xml": { body: `${start}<!DOCTYPE html><html><body>Home</body></html>` } });
+      const blocks = await sitemapChecker.run({ url: "https://x.com/sitemap.xml" }, ctxWith(fetch));
+      expect(JSON.stringify(blocks)).toContain("an HTML page, not a sitemap");
+    }
+  });
 });
 
 // ── link-extractor ───────────────────────────────────────────────────────────

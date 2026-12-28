@@ -15,6 +15,9 @@ describe("reading tags", () => {
     });
     expect(parseAttributes(` href=/a/b?x=1&amp;y=2 href="/second"`)).toEqual({ href: "/a/b?x=1&y=2" });
     expect(parseAttributes(` constructor="a" __proto__="b"`).constructor).toBe("a");
+    // Without quotes the last slash belongs to the address, not to the tag.
+    expect(findTags(`<a href=/docs/><img src=/a.png /><img src="/b.png"/>`, "a")[0].attrs.href).toBe("/docs/");
+    expect(findTags(`<img src=/a.png /><img src="/b.png"/>`, "img").map((t) => t.attrs.src)).toEqual(["/a.png", "/b.png"]);
   });
 
   it("ends a tag with a stray quote where a browser does, not at the next quote on the page", () => {
