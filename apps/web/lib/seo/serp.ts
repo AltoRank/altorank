@@ -27,6 +27,19 @@ export type RankingResult = {
 };
 
 /**
+ * Ask for the results page Google shows people.
+ *
+ * Google answers many automated searches with a made-up page: it looks normal,
+ * but unrelated sites stand where the results were, so a site that ranks would
+ * be recorded as not ranking. With this option DataForSEO checks the page and
+ * puts the real results back, for the price of one more page.
+ *
+ * It has been their default since 2026-12-21. It is sent all the same, so that
+ * what rank tracking records does not depend on a default they can change.
+ */
+const REAL_RESULTS_PAGE = { resolve_poisoned_results: true } as const;
+
+/**
  * Check where `domain` ranks for each keyword using
  * DataForSEO's SERP organic live/regular endpoint.
  */
@@ -50,6 +63,7 @@ export async function checkRankings(
     keyword,
     location_code: locationCode,
     language_code: languageCode,
+    ...REAL_RESULTS_PAGE,
   }));
 
   const response = await post<SerpTaskResult>(
@@ -146,6 +160,7 @@ export async function postRankingTasks(
       language_code: languageCode,
       // 1 is the standard queue. 2 doubles the price for a minute's speed.
       priority: 1,
+      ...REAL_RESULTS_PAGE,
       tag: encodeRankTag(workspaceId, t.keywordId),
     }));
     const res = await post<unknown>("/serp/google/organic/task_post", batch);
