@@ -50,7 +50,7 @@ export const readinessExplainer: Explainer = {
     },
     {
       title: "The score, and the fixes",
-      lead: "The order of the weights follows a 2026 survey in which search practitioners rated what affects Google's AI answers, so it is expert opinion, not a measurement. The Python checker in tools/agent-readiness uses the same weights.",
+      lead: "The order of the weights follows a 2026 survey in which search practitioners rated what affects Google's AI answers, so it is expert opinion, not a measurement. The survey put letting Google crawl a page first. This check does not test Google's own crawler, so giving the same weight to the AI search crawlers is our judgement. The Python checker in tools/agent-readiness uses the same weights.",
       bullets: [
         `Each check carries points: ${describeCheckWeights()} The score is the points that passed as a percentage of the points checked, so a blocked AI search crawler costs the most and a missing llms.txt the least.`,
         "Failed checks produce artifacts you can copy: JSON-LD blocks, an llms.txt, robots.txt edits, each with a note saying where on the site it goes.",

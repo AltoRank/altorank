@@ -34,7 +34,7 @@ describe("the site report's line", () => {
     expect(line).not.toMatch(/\/100|readability/i);
   });
 
-  it("calls a site blocked only when its robots.txt turns AI crawlers away, never for advice", () => {
+  it("calls a site blocked only when its robots.txt turns AI search crawlers away, never for advice", () => {
     // The recorded run: 96/100, every AI crawler allowed, and only the
     // optional content-signal directive missing. That is not a blocker.
     const advice = report({

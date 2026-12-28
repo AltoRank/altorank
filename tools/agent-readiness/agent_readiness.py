@@ -264,7 +264,8 @@ def parse_robots(body: str) -> list[dict]:
             if not last_was_agent or current is None:
                 current = {"agents": [], "rules": []}
                 groups.append(current)
-            agent = re.split(r"[\s/]", value)[0].lower()
+            m = re.match(r"\*(?=\s|$)|[A-Za-z_-]+", value)  # "GPTBot, CCBot" names GPTBot
+            agent = m.group(0).lower() if m else ""
             if agent:
                 current["agents"].append(agent)
             last_was_agent = True
@@ -378,7 +379,7 @@ def check_domain(domain: str) -> Run:
         else "no JSON-LD on the homepage",
     ))
 
-    # 5. entity schema. Without this an assistant cannot resolve who the site is.
+    # 5. entity schema: the markup that says which business the site belongs to.
     entity = {"Organization", "LocalBusiness", "Corporation", "ProfessionalService"}
     has_entity = bool(entity & set(types))
     add(Finding(
@@ -548,12 +549,12 @@ IT = {
     ("machine_readable", False): "**Nessuna versione leggibile dalle macchine** (`/llms.txt` o markdown).",
     ("machine_readable", True): "Versione leggibile dalle macchine disponibile",
     ("sitemap", False): "**Nessuna sitemap** dichiarata in robots.txt né su `/sitemap.xml`.",
-    ("sitemap", True): "Sitemap dichiarata",
+    ("sitemap", True): "Sitemap dichiarata in robots.txt o raggiungibile su `/sitemap.xml`",
     ("robots_reachable", False): "**robots.txt assente.** I crawler non ricevono nessuna indicazione.",
     ("robots_reachable", True): "robots.txt presente",
     ("title_meta", False): "Manca il title o la meta description in homepage.",
     ("title_meta", True): "Title e meta description presenti",
-    ("single_h1", False): "L’intestazione principale (H1) non è unica.",
+    ("single_h1", False): "La homepage dovrebbe avere una sola intestazione principale (H1): manca, oppure ce n’è più di una.",
     ("single_h1", True): "Una sola intestazione H1",
     ("content_signals", False): "Nessuna direttiva `content-signal` (facoltativa, standard ancora giovane).",
     ("content_signals", True): "Direttiva content-signal presente",
@@ -575,8 +576,8 @@ def crawlers_it(passed: bool, detail: str) -> str:
     search = ", ".join(f"{bot} ({IT_ASSISTANTS[bot]})" for bot in blocked if bot in AI_SEARCH_CRAWLERS)
     other = ", ".join(bot for bot in blocked if bot not in AI_SEARCH_CRAWLERS)
     line = ("I crawler della ricerca AI possono accedere al sito" if passed else
-            f"**Alcuni crawler della ricerca AI sono bloccati:** {search}. "
-            "Il sito può restare fuori dalle risposte di questi assistenti o comparirci meno")
+            f"**Crawler della ricerca AI bloccati:** {search}. "
+            "Il sito può restare fuori dalle risposte che ne dipendono o comparirci meno")
     return line + (f". Bloccati, ma non usati per la ricerca AI: {other}" if other else "")
 
 
@@ -602,7 +603,9 @@ def report(conn: sqlite3.Connection, domain: str) -> str:
     who = row["agency"] or domain
     out = [f"# Agent readiness: {who}", "", f"`{domain}` · {row['ran_at'][:10]}", ""]
     if row["error"]:
-        out += [f"**Non analizzabile:** {row['error']}", ""]
+        why = ("il sito non risponde in https" if row["error"] == "unreachable over https"
+               else row["error"].replace("homepage returned", "la homepage risponde con l’errore"))
+        out += [f"**Non analizzabile:** {why}", ""]
         return "\n".join(out)
 
     out += [f"**Punteggio: {run.score}/100** ({run.passed} di {len(fs)} controlli superati)", ""]
@@ -614,7 +617,7 @@ def report(conn: sqlite3.Connection, domain: str) -> str:
     passed = [f for f in fs if f.passed]
 
     if blocking:
-        out += ["## Cosa blocca gli agenti", ""]
+        out += ["## Da sistemare", ""]
         out += [f"- {render_it(f.check, False, f.detail)}" for f in blocking]
         out.append("")
     if minor:
@@ -630,7 +633,7 @@ def report(conn: sqlite3.Connection, domain: str) -> str:
         "---",
         "",
         "Controlli basati sulle linee guida di agent-readiness pubblicate da Cloudflare.",
-        "Dati raccolti solo da configurazione pubblica del sito (robots.txt, sitemap, homepage).",
+        "Dati raccolti solo dalla configurazione pubblica del sito (robots.txt, sitemap, llms.txt, file in `/.well-known/`, homepage).",
     ]
     return "\n".join(out)
 

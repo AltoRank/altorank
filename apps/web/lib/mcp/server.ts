@@ -139,8 +139,10 @@ server.registerTool(
       "content (llms.txt / markdown), title+meta, single h1, content signals. " +
       "Returns a 0-100 score and a finding per check. The weights follow a 2026 " +
       "survey in which search practitioners rated what affects Google's AI " +
-      "answers (opinion, not measurement), so access for AI search crawlers " +
-      "moves the score far more than structured data or llms.txt do. A blocked " +
+      "answers (opinion, not measurement). It put letting Google crawl a page " +
+      "first. Giving that weight to the AI search crawlers, which this checks " +
+      "instead, is our judgement; they move the score far more than structured " +
+      "data or llms.txt do. A blocked " +
       "training crawler (GPTBot, ClaudeBot) is reported, not failed: ChatGPT " +
       "search follows OAI-SearchBot. Reads " +
       "public site configuration only. Use this first; the other tools generate " +

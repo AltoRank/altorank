@@ -61,8 +61,10 @@ export const AGENT_GUIDANCE =
   "complete or the server's answer was inconclusive; it is not a failure and " +
   "it does not lower the score. The order of the weights follows a 2026 survey " +
   "in which search practitioners rated what affects Google's AI answers, so it " +
-  "is expert opinion, not a measurement: access for AI search crawlers counts " +
-  "for most, structured data and llms.txt for comparatively little. Blocking a " +
+  "is expert opinion, not a measurement. The survey put letting Google crawl a " +
+  "page first. This check does not test Google's own crawler, so giving the " +
+  "same weight to the AI search crawlers is our judgement. Structured data and " +
+  "llms.txt count for comparatively little. Blocking a " +
   "training crawler such as GPTBot is reported as evidence and is not a " +
   "failure: ChatGPT search follows OAI-SearchBot. The score covers the checks " +
   "that completed and is null when none did. Evidence is what AltoRank " +

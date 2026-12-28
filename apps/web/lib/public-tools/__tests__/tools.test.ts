@@ -7,7 +7,7 @@ import { AI_SEARCH_CRAWLERS } from "@/lib/audit/ai-crawlers";
 import { fakeFetch, ctxWith, page } from "./fake-fetch";
 import { aiCrawlerSimulator, jsDependence, looksLikeChallenge, CRAWLERS } from "../tools/ai-crawler-simulator";
 import { websiteMetadataChecker, analyseMetadata, readJsonLd } from "../tools/website-metadata-checker";
-import { robotsTxtTester } from "../tools/robots-txt-tester";
+import { DEFAULT_AGENTS, robotsTxtTester } from "../tools/robots-txt-tester";
 import { canonicalChecker, canonicalsFromLinkHeader, urlDifference } from "../tools/canonical-checker";
 import { sitemapChecker, parseSitemapXml, isValidLastmod, sample, MAX_FILES } from "../tools/sitemap-checker";
 import { linkExtractor, extractLinks } from "../tools/link-extractor";
@@ -169,6 +169,10 @@ describe("website-metadata-checker", () => {
 // ── robots-txt-tester ────────────────────────────────────────────────────────
 
 describe("robots-txt-tester", () => {
+  it("lists every crawler that can fail the site check", () => {
+    expect(DEFAULT_AGENTS).toEqual(expect.arrayContaining(Object.keys(AI_SEARCH_CRAWLERS)));
+  });
+
   const file = "User-agent: *\nDisallow: /admin/\nAllow: /admin/public\n\nUser-agent: GPTBot\nDisallow: /\nSitemap: https://x.com/sitemap.xml\n";
   const fetch = () => fakeFetch({ "https://x.com/robots.txt": { body: file } });
 

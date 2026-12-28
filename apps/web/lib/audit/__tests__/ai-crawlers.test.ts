@@ -62,6 +62,12 @@ describe("the Python checker", () => {
       "User-agent: Google-Extended\nUser-agent: ChatGPT-User\nDisallow: /\n",
       "User-agent: OAI-SearchBot\nCrawl-delay: 5\nUser-agent: GPTBot\nDisallow: /\n",
       "User-agent: *\nDisallow: /\n",
+      // A byte order mark, Windows line ends, comments, an empty Disallow, Allow alone.
+      "\ufeffUser-agent: OAI-SearchBot # search\r\n# and training\r\nUser-agent: GPTBot\r\nDisallow: / # all\r\n",
+      "User-agent: *\nDisallow: /\n\nUser-agent: OAI-SearchBot\nAllow: /\n\nUser-agent: GPTBot\nDisallow:\n",
+      // One line that names two crawlers names the first, as in the robots.txt tester.
+      "User-agent: OAI-SearchBot, GPTBot\nDisallow: /\n",
+      "User-agent: Claude-User*\nDisallow: /\n",
     ];
     const run =
       "import json,sys; sys.path.insert(0, sys.argv[1]); import agent_readiness as a; " +
@@ -69,7 +75,34 @@ describe("the Python checker", () => {
     const out = execFileSync("python3", ["-B", "-c", run, folder, JSON.stringify(files)], { encoding: "utf8" });
     const ours = files.map((f) => crawlerVerdict(blockedCrawlers(f)));
     expect(JSON.parse(out)).toEqual(ours.map((v) => [v.passed, v.detail]));
-    expect(ours.map((v) => v.passed)).toEqual([true, true, false, false, false, false, false]);
+    expect(ours.map((v) => v.passed)).toEqual([true, true, ...Array(9).fill(false)]);
+  });
+
+  // A blocked training crawler failed the check until 2026-12-28, and those rows are still stored.
+  it("reports a stored row under today's rule, in Italian", () => {
+    const rows = [
+      [false, "blocked: GPTBot, CCBot"],
+      [false, "blocked: OAI-SearchBot, GPTBot"],
+      [true, "AI search crawlers allowed. Blocked, but not used for AI search: GPTBot"],
+    ];
+    const run = [
+      "import json, sys",
+      "sys.path.insert(0, sys.argv[1])",
+      "import agent_readiness as a",
+      "a.DB_PATH = ':memory:'",
+      "conn, out = a.db(), []",
+      "for i, (passed, detail) in enumerate(json.loads(sys.argv[2])):",
+      "    a.store(conn, a.Run(f'{i}.test', [a.Finding('ai_crawlers_allowed', passed, a.HIGH, detail)]), {})",
+      "    text = a.report(conn, f'{i}.test')",
+      "    out.append(['Punteggio: 100/100' in text, next(l for l in text.split(chr(10)) if 'ricerca AI' in l)])",
+      "print(json.dumps(out))",
+    ].join("\n");
+    const [training, search, passing] = JSON.parse(execFileSync("python3", ["-B", "-c", run, folder, JSON.stringify(rows)], { encoding: "utf8" }));
+    expect(training).toEqual([true, "- I crawler della ricerca AI possono accedere al sito. Bloccati, ma non usati per la ricerca AI: GPTBot, CCBot"]);
+    expect(search[0]).toBe(false);
+    expect(search[1]).toContain("OAI-SearchBot (ricerca di ChatGPT)");
+    expect(search[1]).toMatch(/Bloccati, ma non usati per la ricerca AI: GPTBot$/);
+    expect(passing).toEqual([true, "- I crawler della ricerca AI possono accedere al sito. Bloccati, ma non usati per la ricerca AI: GPTBot"]);
   });
 
   it("weighs every check the same", () => {

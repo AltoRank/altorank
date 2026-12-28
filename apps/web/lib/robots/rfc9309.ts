@@ -62,8 +62,8 @@ const KNOWN_OTHER_FIELDS = new Set(["host", "clean-param", "request-rate", "visi
  * `onlyRulesEndAgents` is RFC 9309's reading (2.2.4) and Google's: a
  * Crawl-delay or Sitemap line between two User-agent lines leaves them in one
  * group. The site check asks for it, to agree with the robots.txt tester. The
- * default ends the run at any other line, which our own site crawl still
- * relies on.
+ * default ends the run at any other field, such as Crawl-delay or Sitemap,
+ * which our own site crawl still relies on.
  */
 export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}): ParsedRobots {
   const groups: RobotsGroup[] = [];
@@ -90,8 +90,9 @@ export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}
         current = { agents: [], rules: [], line, crawlDelay: null };
         groups.push(current);
       }
-      // "GPTBot/1.0" and "GPTBot" name the same crawler.
-      const agent = value.split(/[\s/]/)[0].toLowerCase();
+      // The name is the leading run of letters, "_" and "-", as in the robots.txt
+      // tester: "GPTBot/1.0", "GPTBot*" and "GPTBot, CCBot" all name GPTBot.
+      const agent = /^\*(\s|$)/.test(value) ? "*" : (value.match(/^[A-Za-z_-]+/)?.[0] ?? "").toLowerCase();
       if (agent) current.agents.push(agent);
       lastWasAgent = true;
       return;

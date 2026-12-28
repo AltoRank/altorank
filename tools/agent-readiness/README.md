@@ -39,7 +39,9 @@ reported and passes: OpenAI says it has no bearing on ChatGPT search.
 
 `--report`, `--summary` and `--csv` read stored runs with today's crawler lists
 and weights. Until 2026-12-28 a blocked training crawler failed the check, and a
-run stored before then is not reported that way any more.
+run stored before then is not reported that way any more. Such a run did not look
+for Claude-SearchBot or Claude-User, so its crawler line says nothing about those
+two. Check the site again before you send its report.
 
 **Advanced tier (probed, never scored).** MCP server card, agent-skills index,
 api-catalog, OAuth protected-resource, markdown negotiation.

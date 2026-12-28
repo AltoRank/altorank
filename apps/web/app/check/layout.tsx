@@ -28,7 +28,7 @@ export default function CheckLayout({ children }: { children: React.ReactNode })
       <main className="mx-auto max-w-3xl px-5 py-10">{children}</main>
       <footer className="mx-auto max-w-3xl px-5 pb-10 text-[12px] text-ink-3">
         The check reads the homepage, /robots.txt, /sitemap.xml and /llms.txt of the site named
-        and nothing else. Results are kept for six hours so a shared link does not re-crawl the site.
+        and nothing else. Results are reused for six hours so a shared link does not re-crawl the site.
       </footer>
     </div>
   );
