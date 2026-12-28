@@ -156,6 +156,7 @@ describe("what a shop has on sale", () => {
     const pages = [{ url: `${S}/product/green-tea-sencha`, title: "Green tea sencha | Diffuser House" }];
     // Nor from a link to it.
     named["/shop/teas"] = named["/shop/teas"].replace(">White tea<", ">White tea | Diffuser House<");
+    named["/product/white-tea"] = page("White tea", [], "<p>€5</p>").replaceAll("Fern & Finch", "Diffuser House");
     expect(await ask(await shop(named, { business, pages }).read(), "how to clean a diffuser", "diffusers")).toEqual({ state: "missing" });
   });
 

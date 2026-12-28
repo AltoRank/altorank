@@ -553,10 +553,11 @@ describe("a shop's topics", () => {
 
   it("does not offer a held-back one as a choice, and checks one for the trial's week only when the others do not fill it", async () => {
     const others = ["green tea or black tea", "how long does rooibos keep", "what is in earl grey", "can you freeze loose leaf tea", "how to make iced tea", "is white tea sweet", "why does green tea taste bitter", "how many cups of matcha a day", "what does oolong taste like"].map((q) => topic(q, { fit: 3, offering: "Teas" }));
-    const week = async (teas: Array<ReturnType<typeof topic>>) => {
+    const week = async (teas: Array<ReturnType<typeof topic>>, results = articles) => {
       let stocked: Promise<number> = Promise.resolve(0);
+      const serp = vi.fn(async (t: string) => results(t));
       const states: Record<string, OnSale> = { [oil.query]: EMPTY, ...Object.fromEntries(teas.map((t) => [t.query, LIVE])) };
-      const { out, serp } = await plan(site().db, [oil, ...teas], states, { choices: 3, stockInBackground: (p: Promise<number>) => { stocked = p; } });
+      const { out } = await plan(site().db, [oil, ...teas], states, { choices: 3, serp, stockInBackground: (p: Promise<number>) => { stocked = p; } });
       const ready = await stocked;
       expect(out.choices?.map((c) => c.term)).not.toContain(oil.query);
       return { read: serp.mock.calls.map(([t]) => t), ready };
@@ -564,11 +565,10 @@ describe("a shop's topics", () => {
     expect((await week([tea, ...others])).read).not.toContain(oil.query);
     // Fewer than the week takes: it is read, last.
     expect((await week([tea, ...others.slice(0, 2)])).read.at(-1)).toBe(oil.query);
-    // And not in one round with the others, when those fill it.
-    for (let n = 3; n < others.length; n++) {
-      const { read, ready } = await week([tea, ...others.slice(0, n)]);
-      if (read.includes(oil.query)) expect(ready, `${n + 1} others`).toBeLessThanOrEqual(TRIAL_WEEK_FLOOR);
-    }
+    // And not in one round with the last of the others, when that one fills it.
+    const uneven = await week([tea, ...others.slice(0, 8)], (t) => (t === others[1].query ? providers(t) : articles(t)));
+    expect(uneven.ready).toBe(TRIAL_WEEK_FLOOR);
+    expect(uneven.read).not.toContain(oil.query);
   });
 
   it("still offers a choice when every topic is held back", async () => {
