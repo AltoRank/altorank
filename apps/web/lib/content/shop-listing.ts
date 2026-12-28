@@ -10,8 +10,8 @@
 
 import { decodeEntities } from "@/lib/audit/html-utils";
 import { classifyHref, WHOLE_LINK } from "@/lib/seo/links";
-import { addressNames, coversWords, identityWords, missingWords, namingWords, pageNames, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
-import { PRICE } from "@/lib/i18n/shop-words";
+import { addressNames, coversWords, fold, identityWords, missingWords, namingWords, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
+import { NO_PRODUCTS, PRICE } from "@/lib/i18n/shop-words";
 
 /** Enough of a shop's listing page to hold the products it shows. */
 export const LISTING_BYTES = 2_000_000;
@@ -26,7 +26,7 @@ export interface ListedProduct {
 /** An own page that was opened, with what it lists when it is a shop page. */
 export interface ReadPage extends OwnPage {
   products?: ListedProduct[];
-  /** What the shop has pages of their own for, as it calls each: by the links to those pages. */
+  /** What the shop calls each group of products it has a page of its own for, by the links to those pages. */
   groups?: string[][];
   /** The words of its text: not its title, its menus or its links. */
   text?: string[];
@@ -45,13 +45,20 @@ const SCRIPTS = /<(script|style|template|noscript)(?![\w-])[\s\S]*?(?:<\/\1\s*>|
 /** A link's address. Not a script's own attribute, `:href` or `data-href`. */
 const HREF = /(?<![\w:.-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 
-/** The links of a page to its own site, with their text: menus and footer aside, unless asked for. */
-export function ownLinks(html: string, pageUrl: string, domain: string, opts: { menus?: boolean } = {}): Array<{ url: string; text: string }> {
-  return [...html.replace(opts.menus ? SCRIPTS : CHROME, " ").matchAll(WHOLE_LINK)].flatMap((m) => {
+/** A page's link to its own site. */
+export interface OwnLink {
+  url: string;
+  text: string;
+  /** Where in the HTML it starts. */
+  at: number;
+}
+
+function ownLinks(html: string, pageUrl: string, domain: string): OwnLink[] {
+  return [...html.matchAll(WHOLE_LINK)].flatMap((m) => {
     const href = decodeEntities(m[1].match(HREF)?.slice(1).find(Boolean) ?? "").trim();
     if (!href || classifyHref(href, domain) !== "internal") return [];
     try {
-      return [{ url: new URL(href, pageUrl).href, text: decodeEntities(m[2].replace(/<[^>]*>/g, " ")) }];
+      return [{ url: new URL(href, pageUrl).href, text: decodeEntities(m[2].replace(/<[^>]*>/g, " ")), at: m.index }];
     } catch {
       return [];
     }
@@ -61,20 +68,21 @@ export function ownLinks(html: string, pageUrl: string, domain: string, opts: { 
 /** A page of the shop that another page links to. */
 export interface ShopLink extends ListedProduct {
   kind: ShopPageKind;
-  /** What it is called (`pageNames`): by its address, and by each link to it. */
+  /** What it is called, without the words for a listing: by its address, and by each link to it. */
   names: string[][];
 }
 
 /** The shop's own pages a page links to, one entry each: menus and footer aside, unless asked for. */
 export function shopLinks(html: string, pageUrl: string, domain: string, opts: { menus?: boolean } = {}): ShopLink[] {
   const byPage = new Map<string, Omit<ShopLink, "words"> & { words: Set<string> }>();
-  for (const { url, text } of ownLinks(html, pageUrl, domain, opts)) {
+  for (const { url, text } of ownLinks(html.replace(opts.menus ? SCRIPTS : CHROME, " "), pageUrl, domain)) {
     const kind = shopPageKind(url);
     if (!kind) continue;
     const key = shopPageKey(url, domain);
     const entry = byPage.get(key) ?? { url: shopPageAddress(url), kind, words: new Set(identityWords({ url })), names: addressNames(url) };
     for (const w of namingWords(text)) entry.words.add(w);
-    entry.names.push(...pageNames(text));
+    const name = productTerms(text);
+    if (name.length) entry.names.push(name);
     byPage.set(key, entry);
   }
   return [...byPage.values()].map((p) => ({ ...p, words: [...p.words] }));
@@ -89,20 +97,58 @@ export function listedProducts(html: string, pageUrl: string, domain: string): L
 }
 
 const plainText = (html: string) => decodeEntities(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const inside = (html: string, tag: "title" | "h1") => plainText(html.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i"))?.[1] ?? "") || null;
 
-/** Whether a page sells: products on it, and prices. A software maker's page of its features has the same addresses and no price. */
-export function sellsProducts(html: string, pageUrl: string, domain: string): boolean {
-  const prices = plainText(html.replace(CHROME, " ")).match(PRICE)?.length ?? 0;
-  return Math.min(prices, listedProducts(html, pageUrl, domain).length) >= MIN_PRODUCTS;
+/** What the check of a shop's shelves (lib/onboarding/shop-stock.ts) reads off a page of it. */
+export interface Shelf {
+  title: string | null;
+  h1: string | null;
+  /** Every link to its own site, and the ones outside its menus and footer. */
+  links: OwnLink[];
+  main: OwnLink[];
+  /**
+   * The products it shows with a price beside the link, by key. A software
+   * maker's page of features has the same addresses, and its prices, when it
+   * has any, are not beside them.
+   */
+  priced: string[];
+  /** It is a product's own page: marked up as one, or with a price under its heading and before any other product. */
+  isProduct: boolean;
+  /** How often it says that it has no products. */
+  none: number;
+  /** The files its scripts are in. */
+  scripts: string[];
+}
+
+export function readShelf(html: string, pageUrl: string, domain: string): Shelf {
+  const own = html.replace(CHROME, " ");
+  const main = ownLinks(own, pageUrl, domain);
+  const here = shopPageKey(pageUrl, domain);
+  const cards: Array<{ key: string; at: number }> = [];
+  for (const { url, at } of main) {
+    const key = shopPageKey(url, domain);
+    if (shopPageKind(url) === "product" && key !== here && key !== cards.at(-1)?.key) cards.push({ key, at });
+  }
+  const priced = (from: number, to?: number) => PRICE.test(plainText(own.slice(from, to)));
+  const heading = Math.max(0, own.search(/<h1\b/i));
+  return {
+    title: inside(html, "title"),
+    h1: inside(html, "h1"),
+    links: ownLinks(html.replace(SCRIPTS, " "), pageUrl, domain),
+    main,
+    priced: [...new Set(cards.filter(({ at }, i) => priced(at, cards[i + 1]?.at)).map(({ key }) => key))],
+    isProduct: /"@type"\s*:\s*\[?\s*"Product"/.test(html) || priced(heading, cards.find(({ at }) => at > heading)?.at),
+    none: fold(plainText(own)).match(NO_PRODUCTS)?.length ?? 0,
+    scripts: [...html.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']([^"'?#]+)/gi)].map((m) => m[1]),
+  };
 }
 
 /** The page an address opened, as its HTML says it is. `cut`: that is not all of it. */
 export function readPage(url: string, html: string, domain: string, cut = false): ReadPage {
-  const text = (re: RegExp) => plainText(html.match(re)?.[1] ?? "") || null;
   return {
     url,
-    title: text(/<title\b[^>]*>([\s\S]*?)<\/title>/i),
-    h1: text(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i),
+    title: inside(html, "title"),
+    h1: inside(html, "h1"),
     ...(cut ? { cut } : {}),
     ...(shopPageKind(url)
       ? {
@@ -141,7 +187,7 @@ function productOf(topic: ListedTopic): Product | null {
   return { words, said, hasOwnPage: (page) => Boolean(page.groups?.some((name) => said(name) && missingWords(name, planned).length === 0)) };
 }
 
-/** Products before a site is read as a shop, and before what is not among a page's says anything. */
+/** Products a page lists before what is not among them says anything, and a site shows before it is read as a shop. */
 export const MIN_PRODUCTS = 3;
 
 /**

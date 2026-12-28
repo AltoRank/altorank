@@ -544,17 +544,25 @@ describe("a shop's topics", () => {
   it("leaves a page the owner chose for another reason", async () => {
     const booking = { ...SHOP, conversionUrl: `${S}/book-a-tasting` };
     expect((await plan(site(booking).db, [tea], { [tea.query]: LIVE })).out.plan[0].brief?.conversionPath).toBe(`${S}/book-a-tasting`);
-    expect((await plan(site({ ...SHOP, conversionUrl: null }).db, [tea], { [tea.query]: LIVE })).out.plan[0].brief?.conversionPath).toBe(`${S}/shop/teas`);
+    // Not one they chose: none, the homepage, or a language's.
+    for (const conversionUrl of [null, S, `${S}/`, `${S}/en/`, `${S}/pt-br`]) {
+      expect((await plan(site({ ...SHOP, conversionUrl }).db, [tea], { [tea.query]: LIVE })).out.plan[0].brief?.conversionPath, String(conversionUrl)).toBe(`${S}/shop/teas`);
+    }
   });
 
-  it("does not offer a held-back one as a choice, nor hold it for the trial", async () => {
-    const more = ["green tea or black tea", "how long does rooibos keep"].map((q) => topic(q, { fit: 3, offering: "Teas" }));
-    const states = { [oil.query]: EMPTY, [tea.query]: LIVE, [more[0].query]: LIVE, [more[1].query]: LIVE };
-    let stocked: Promise<number> = Promise.resolve(0);
-    const { out, serp } = await plan(site().db, [oil, tea, ...more], states, { choices: 3, stockInBackground: (p: Promise<number>) => { stocked = p; } });
-    await stocked;
-    expect(out.choices?.map((c) => c.term)).not.toContain(oil.query);
-    expect(serp.mock.calls.map(([t]) => t)).not.toContain(oil.query);
+  it("does not offer a held-back one as a choice, and checks one for the trial's week only when the others do not fill it", async () => {
+    const others = ["green tea or black tea", "how long does rooibos keep", "what is in earl grey", "can you freeze loose leaf tea", "how to make iced tea", "is white tea sweet", "why does green tea taste bitter", "how many cups of matcha a day", "what does oolong taste like"].map((q) => topic(q, { fit: 3, offering: "Teas" }));
+    const week = async (teas: Array<ReturnType<typeof topic>>) => {
+      let stocked: Promise<number> = Promise.resolve(0);
+      const states: Record<string, OnSale> = { [oil.query]: EMPTY, ...Object.fromEntries(teas.map((t) => [t.query, LIVE])) };
+      const { out, serp } = await plan(site().db, [oil, ...teas], states, { choices: 3, stockInBackground: (p: Promise<number>) => { stocked = p; } });
+      await stocked;
+      expect(out.choices?.map((c) => c.term)).not.toContain(oil.query);
+      return serp.mock.calls.map(([t]) => t);
+    };
+    expect(await week([tea, ...others])).not.toContain(oil.query);
+    // Fewer than the week takes: it is read, last.
+    expect((await week([tea, ...others.slice(0, 2)])).at(-1)).toBe(oil.query);
   });
 
   it("still offers a choice when every topic is held back", async () => {

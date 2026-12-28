@@ -91,23 +91,42 @@ export const FUNCTION_WORDS: ReadonlySet<string> = new Set([
   "het", "een", "van", "voor", "met", "naar", "zonder", "zijn", "welke", "hoe", "wat",
 ]);
 
-/** Words that join two names: "chás e infusões", "Tees und Kerzen". */
-export const NAME_JOINS: ReadonlySet<string> = new Set(["and", "or", "e", "ed", "o", "y", "et", "ou", "und", "oder", "ve", "veya", "en"]);
+/** Words that join two names: "chás e infusões", "Tees und Kerzen". Not "en", Dutch for "and": "chaussettes en laine" are not wool. */
+export const NAME_JOINS: ReadonlySet<string> = new Set(["and", "or", "e", "ed", "o", "y", "et", "ou", "und", "oder", "ve", "veya"]);
 
-/**
- * Words that end the name of one thing on sale and start something else:
- * "chás e infusões", "suplementos para desporto", "teas with free delivery".
- * "De" and its kin do not: "manteiga de cacau" is one product.
- */
-export const NAME_BREAKS: ReadonlySet<string> = new Set([
-  ...NAME_JOINS,
-  "for", "with", "without", "from", "in", "on", "per", "con", "senza", "para", "sin",
-  "pour", "avec", "sans", "fur", "fuer", "mit", "ohne", "icin", "ile", "com", "sem", "em",
-  "voor", "met", "zonder", "of",
+/** Words before what a thing is for, made with or comes with: "suplementos para desporto", "teas with free delivery". */
+export const NAME_ASIDES: ReadonlySet<string> = new Set([
+  "for", "with", "without", "from", "in", "on", "per", "con", "senza", "para", "sin", "en",
+  "pour", "avec", "sans", "fur", "fuer", "mit", "ohne", "com", "sem", "em", "voor", "met", "zonder",
 ]);
 
-/** Currencies written in letters beside an amount; the rest have a sign. */
-const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "TRY", "TL", "BRL", "PLN", "zł", "SEK", "NOK", "DKK", "kr", "CZK", "Kč", "RON", "lei", "INR", "Rs", "AED", "SAR", "ر\\.س", "د\\.إ"].join("|");
+/** The same, after it: "uyku için magnezyum" is magnesium for sleep. */
+export const POSTPOSITIONS: ReadonlySet<string> = new Set(["icin", "ile"]);
 
-/** An amount of money as a shop writes it: "12,90 €", "$8", "249 TL", "CHF 15". */
-export const PRICE = new RegExp(`(?:\\p{Sc}|(?<!\\p{L})(?:${CURRENCIES}))\\s?\\d|\\d\\s?(?:\\p{Sc}|(?:${CURRENCIES})(?!\\p{L}))`, "gu");
+/**
+ * Words that end the name of one thing on sale and start something else.
+ * "De" and its kin do not: "manteiga de cacau" is one product.
+ */
+export const NAME_BREAKS: ReadonlySet<string> = new Set([...NAME_JOINS, ...NAME_ASIDES, ...POSTPOSITIONS, "of"]);
+
+/**
+ * A listing that says it has nothing on it: "No products were found", "Nenhum
+ * produto encontrado", "Es wurden keine Produkte gefunden". Not "aucun produit
+ * chimique". Read on folded text.
+ */
+export const NO_PRODUCTS = new RegExp(
+  `(?<![\\p{L}\\p{N}.,])(?:${[
+    "(?:no|0|nessun|aucun|ningun|nenhum|keine|geen|pas de) (?:products?|items?|prodott[oi]|articol[oi]|produits?|articles?|productos?|articulos?|produtos?|artigos?|produkte|artikel|producten|urun)",
+    "(?:non ci sono|non sono stati trovati|no hay|no se encontraron|no se han encontrado|nao ha|nao existem|nao foram encontrados) (?:prodotti|articoli|productos|articulos|produtos|artigos)",
+    "(?:can['’]?t|cannot|could not) find (?:any )?products",
+    "urun(?:ler)? (?:bulunamadi|yok)",
+  ].join("|")})(?! (?:chimi|quimi|chem|anim|test))(?!\\p{L})`, "gu");
+
+/** Currencies written in letters beside an amount; the rest have a sign. */
+const CURRENCIES = [
+  "EUR", "USD", "GBP", "CHF", "TRY", "TL", "BRL", "PLN", "zł", "SEK", "NOK", "DKK", "kr", "CZK", "Kč", "HUF", "Ft", "RON", "lei",
+  "INR", "Rs", "PKR", "ZAR", "R", "S\\/", "RM", "Rp", "KSh", "MAD", "DH", "AED", "SAR", "ر\\.س", "د\\.إ",
+].join("|");
+
+/** An amount of money as a shop writes it: "12,90 €", "$8", "249 TL", "CHF 15", "Rs. 499". Not "$1.2M saved". */
+export const PRICE = new RegExp(`(?:\\p{Sc}|(?<!\\p{L})(?:${CURRENCIES})\\.?)\\s?\\d(?![\\d.,]*(?:[kKmMbB]|bn|mn)(?!\\p{L}))|\\d\\s?(?:\\p{Sc}|(?:${CURRENCIES})(?!\\p{L}))`, "u");

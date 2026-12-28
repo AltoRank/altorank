@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { refusing, resetHostCircuit } from "@/lib/audit/host-circuit";
 import { readShopStock, type OnSale, type ShopInput } from "../shop-stock";
 import type { SiteUrlCheck } from "../observed-facts";
 
@@ -28,6 +29,14 @@ const SITE: Record<string, string> = {
 };
 /** The same shop without one of its pages. */
 const without = (path: string) => Object.fromEntries(Object.entries(SITE).filter(([p]) => p !== path));
+/** The same shop with more categories in its menu. */
+const plus = (more: Record<string, [title: string, products: string[]]>, site = SITE) => {
+  const menu = MENU.replace("</nav>", `${Object.entries(more).map(([path, [title]]) => link(path, title)).join("")}</nav>`);
+  const pages = { ...site, ...Object.fromEntries(Object.entries(more).map(([path, [title, products]]) => [path, page(title, products)])) };
+  return Object.fromEntries(Object.entries(pages).map(([path, html]) => [path, html.replace(MENU, menu)]));
+};
+/** Eight of a kind. */
+const eight = (name: string) => ["amber", "blue", "cedar", "dawn", "ember", "fern", "grey", "hazel"].map((kind) => `${name} ${kind}`);
 /** What the crawl and the sitemap know: products, and not the empty category. */
 const KNOWN = ["/shop", "/shop/teas", "/product/green-tea-sencha", "/product/soy-candle-fig", "/product/linen-apron", "/blog/how-we-pack"].map((p) => ({ url: S + p, title: null, h1: null }));
 
@@ -40,6 +49,8 @@ function shop(site: Record<string, string>, over: Partial<ShopInput> = {}) {
   return { open, read: () => readShopStock({ domain: "fern-finch.example", business: { name: "Fern & Finch", offerings: ["Teas", "Candles", "Diffusers"], conversionUrl: `${S}/shop` }, pages: KNOWN, open, ...over }) };
 }
 const ask = async (stock: Awaited<ReturnType<typeof readShopStock>>, query: string, offering: string): Promise<OnSale | undefined> => (await stock!.has([{ query, offering }])).get(query);
+
+afterEach(resetHostCircuit);
 
 describe("what a shop has on sale", () => {
   it("finds the page with the products a topic is about, and the one with nothing on it", async () => {
@@ -104,8 +115,11 @@ describe("what a shop has on sale", () => {
 
   it("opens a product known only from the sitemap before calling it live", async () => {
     const apron = { query: "how to iron a linen apron", offering: "linen aprons" };
-    const there = shop({ ...SITE, "/product/linen-apron": page("Linen apron", []) });
+    const there = shop({ ...SITE, "/product/linen-apron": page("Linen apron", [], "<p>€30</p>") });
     expect(await ask(await there.read(), apron.query, apron.offering)).toEqual({ state: "live", url: `${S}/product/linen-apron` });
+    // It answers, and has no price of its own: a group with nothing in it, on a shop that keeps its groups under /product.
+    const group = shop({ ...SITE, "/product/linen-apron": page("Linen apron", []) });
+    expect(await ask(await group.read(), apron.query, apron.offering)).toEqual({ state: "unknown" });
     const gone = shop(SITE);
     expect(await ask(await gone.read(), apron.query, apron.offering)).toEqual({ state: "missing" });
     expect(gone.open).toHaveBeenCalledWith(`${S}/product/linen-apron`, expect.any(Number));
@@ -144,6 +158,153 @@ describe("what a shop has on sale", () => {
     expect(await ask(stock, "how to clean a diffuser", "diffusers")).toEqual({ state: "empty", url: `${S}/shop/diffusers` });
   });
 
+  it("does not take what a product is for as the product", async () => {
+    const site = plus({ "/shop/magnesium": ["Magnesium", eight("Magnesium tablets")] });
+    const stock = await shop(site).read();
+    const magnesium = { state: "live", url: `${S}/shop/magnesium` };
+    expect(await ask(stock, "how to sleep better naturally", "magnesium for sleep")).toEqual(magnesium);
+    expect(await ask(stock, "magnesium for sleep", "sleep supplements: magnesium, melatonin")).toEqual(magnesium);
+    // Whether "Magnesium" is where its supplements are, its name does not say; that nothing is, it does not either.
+    expect(await ask(stock, "how to sleep better naturally", "magnesium supplements for sleep")).toEqual({ state: "unknown" });
+    // A shop may well have a page for what they are for.
+    const sleep = plus({ "/shop/magnesium": ["Magnesium", eight("Magnesium tablets")], "/shop/sleep": ["Sleep", eight("Pillow")] });
+    expect(await ask(await shop(sleep).read(), "how to sleep better naturally", "magnesium for sleep")).toEqual({ state: "live", url: `${S}/shop/sleep` });
+  });
+
+  it("goes to the page called that, not to one called something close", async () => {
+    const at = (path: string) => ({ state: "live", url: S + path });
+    const both = await shop(plus({ "/shop/planters": ["Planters", eight("Clay planter")], "/shop/plants": ["Plants", eight("Potted plant")] })).read();
+    expect(await ask(both, "how to drill holes in planters", "planters")).toEqual(at("/shop/planters"));
+    expect(await ask(both, "how often to water plants", "plants")).toEqual(at("/shop/plants"));
+    // Its own page is empty: the other's products are not it.
+    const empty = await shop(plus({ "/shop/planters": ["Planters", []], "/shop/plants": ["Plants", eight("Potted plant")] })).read();
+    expect(await ask(empty, "how to drill holes in planters", "planters")).toEqual({ state: "empty", url: `${S}/shop/planters` });
+    // A letter or a number is part of the name.
+    const vitamins = await shop(plus({ "/shop/vitamin-c": ["Vitamin C", eight("Vitamin C tablets")], "/shop/omega-3": ["Omega 3", []], "/shop/omega-6": ["Omega 6", eight("Omega 6 oil")] })).read();
+    expect(await ask(vitamins, "is vitamin c safe", "vitamin C")).toEqual(at("/shop/vitamin-c"));
+    expect(await ask(vitamins, "is vitamin d safe", "vitamin D")).toEqual({ state: "unknown" });
+    expect(await ask(vitamins, "is omega 3 good before bed", "omega 3")).toEqual({ state: "empty", url: `${S}/shop/omega-3` });
+    // Two forms of one word are one name.
+    const soaps = await shop(plus({ "/shop/saboes": ["Sabões", eight("Sabão")] })).read();
+    expect(await ask(soaps, "como guardar sabão", "sabão artesanal")).toEqual(at("/shop/saboes"));
+  });
+
+  it("does not take another kind of thing with the product's name in it for the product", async () => {
+    // An oil for a diffuser, and socks made of wool.
+    const site = plus({ "/shop/oils": ["Oils", eight("Diffuser oil")], "/shop/laine": ["Laine", []], "/shop/chaussettes-en-laine": ["Chaussettes en laine", eight("Chaussettes laine")] });
+    const stock = await shop(site).read();
+    expect(await ask(stock, "how to clean a diffuser", "diffusers")).toEqual({ state: "empty", url: `${S}/shop/diffusers` });
+    expect(await ask(stock, "comment laver la laine", "laine")).toEqual({ state: "empty", url: `${S}/shop/laine` });
+    // On a page whose name does not say what they are, they may be it.
+    const kitchen = plus({ "/shop/kitchen": ["Kitchen", ["Diffuser towel", ...eight("Tin pan")]] });
+    expect(await ask(await shop(kitchen).read(), "how to clean a diffuser", "diffusers")).toEqual({ state: "unknown" });
+    // A narrower name is of the same kind.
+    const reeds = plus({ "/shop/reed-diffusers": ["Reed diffusers", eight("Reed diffuser")] }, without("/shop/diffusers"));
+    expect(await ask(await shop(reeds).read(), "how to clean a diffuser", "diffusers")).toEqual({ state: "live", url: `${S}/shop/reed-diffusers` });
+  });
+
+  it("says a product is missing only when every listing was read", async () => {
+    const wool = ["how to wash a wool blanket", "wool blankets"] as const;
+    const site = { ...SITE, "/": page("A shop for slow evenings", []) };
+    const { open } = shop(site);
+    const answers = (path: string, change: (read: Extract<SiteUrlCheck, { state: "verified" }>) => SiteUrlCheck) =>
+      shop(site, { open: async (url, ms) => { const read = await open(url, ms); return url === S + path && read.state === "verified" ? change(read) : read; } }).read();
+    expect(await ask(await answers("/shop/wellness", (read) => read), ...wool)).toEqual({ state: "missing" });
+    // It did not answer in time, it was cut, and it sent a bot check.
+    expect(await ask(await answers("/shop/wellness", ({ url }) => ({ state: "unverified", url, status: null, reason: "timed out" })), ...wool)).toEqual({ state: "unknown" });
+    expect(await ask(await answers("/shop/wellness", (read) => ({ ...read, cut: true })), ...wool)).toEqual({ state: "unknown" });
+    expect(await ask(await answers("/shop/wellness", (read) => ({ ...read, html: "<html><head><title>One moment</title></head><body></body></html>" })), ...wool)).toEqual({ state: "unknown" });
+    // It goes on, on a second page. The products of a sitemap make up for that.
+    const goesOn = await shop({ ...site, "/shop/wellness": page("Everyday wellness", WELLNESS, link("/shop/wellness/page/2", "Next")) }, { pages: [{ url: `${S}/shop` }] }).read();
+    expect(await ask(goesOn, ...wool)).toEqual({ state: "unknown" });
+    expect(await ask(await shop({ ...site, "/shop/wellness": page("Everyday wellness", WELLNESS, link("/shop/wellness/page/2", "Next")) }).read(), ...wool)).toEqual({ state: "missing" });
+  });
+
+  it("looks for a product on the listings it had not opened, before it says anything", async () => {
+    const ranges = (n: number): Record<string, [string, string[]]> => Object.fromEntries(Array.from({ length: n }, (_, i) => [`/shop/range-${String.fromCharCode(97 + i)}`, [`Range ${String.fromCharCode(97 + i)}`, eight(`Tin ${i}`)]]));
+    const creatine = ["is creatine safe", "creatine"] as const;
+    const few = shop(plus({ ...ranges(10), "/shop/sports": ["Sports nutrition", ["Creatine powder", ...WELLNESS]] }));
+    expect(await ask(await few.read(), ...creatine)).toEqual({ state: "live", url: `${S}/shop/sports` });
+    expect(few.open.mock.calls.length).toBeLessThanOrEqual(20);
+    // More of them than it opens.
+    const many = shop(plus({ ...ranges(24), "/shop/sports": ["Sports nutrition", ["Creatine powder", ...WELLNESS]] }));
+    expect(await ask(await many.read(), ...creatine)).toEqual({ state: "unknown" });
+  });
+
+  it("does not call a page empty that was not served", async () => {
+    const diffuser = ["how to clean a diffuser", "diffusers"] as const;
+    for (const html of ["", "<html><head><title>Just a moment</title></head><body>Checking your browser</body></html>", page("Diffusers", [], `<div id="finder"></div><script src="/apps/finder.js"></script>`)]) {
+      expect(await ask(await shop({ ...SITE, "/shop/diffusers": html }).read(), ...diffuser), html).toEqual({ state: "unknown" });
+    }
+    // A listing of smaller ones, which a widget repeats on every listing.
+    const reeds = link("/shop/diffusers/reed", "Reed diffusers");
+    const parent = Object.fromEntries(Object.entries({ ...SITE, "/shop/diffusers/reed": page("Reed", eight("Glass bottle")) }).map(([path, html]) => [path, html.replace("</main>", `${reeds}</main>`)]));
+    expect(await ask(await shop(parent).read(), ...diffuser)).toEqual({ state: "unknown" });
+  });
+
+  it("calls a page empty for all that shops put on one", async () => {
+    const diffuser = ["how to clean a diffuser", "diffusers"] as const;
+    const empty = { state: "empty", url: `${S}/shop/diffusers` };
+    const news = `<html><body>${MENU}<main><h1>News</h1>${link("/blog/how-we-pack", "How we pack")}</main></body></html>`;
+    // A way back; and favourites on every listing but the blog's.
+    expect(await ask(await shop({ ...SITE, "/shop/diffusers": page("Diffusers", [], link("/shop", "Continue shopping") + link("/", "Home")) }).read(), ...diffuser)).toEqual(empty);
+    expect(await ask(await shop({ ...SITE, "/category/news": news }, { pages: [...KNOWN, { url: `${S}/category/news` }] }).read(), ...diffuser)).toEqual(empty);
+    // Suggestions only it has, under the words for nothing.
+    const none = "<p>No products were found matching your selection.</p>";
+    const suggests = { ...SITE, "/shop/diffusers": page("Diffusers", ["Wool throw", "Linen towel", "Bath salts"], none) };
+    expect(await ask(await shop(suggests).read(), ...diffuser)).toEqual(empty);
+    // Words that every page has, for its basket or in a template, say nothing.
+    const everywhere = Object.fromEntries(Object.entries(SITE).map(([path, html]) => [path, html.replace("</main>", "<p>No products in the basket.</p></main>")]));
+    const stock = await shop(everywhere).read();
+    expect(await ask(stock, ...diffuser)).toEqual(empty);
+    expect(await ask(stock, "how to store loose leaf tea", "teas")).toEqual({ state: "live", url: `${S}/shop/teas` });
+  });
+
+  it("knows the groups of a shop that keeps them where others keep a product", async () => {
+    const under = (name: string) => link(`/products/${name.toLowerCase().replace(/ /g, "-")}`, name.split("/").at(-1)!);
+    const goods = (group: string, names: string[]) => names.map((name) => `${under(`${group}/${name}`)}<p>€5</p>`).join("");
+    const menu = nav(link("/products", "Products"), under("Teas"), under("Diffusers"), under("Candles"), under("Diffusers/Reed"), under("Diffusers/Electric"));
+    const html = (title: string, main: string) => `<html><head><title>${title}</title></head><body>${menu}<main><h1>${title}</h1>${main}</main></body></html>`;
+    const site = {
+      "/": html("Teas and candles", goods("teas", TEAS.slice(0, 2)) + goods("candles", CANDLES.slice(0, 2))),
+      "/products": html("Products", goods("teas", TEAS.slice(0, 3)) + goods("candles", CANDLES.slice(0, 3))),
+      "/products/teas": html("Teas", goods("teas", TEAS)),
+      "/products/candles": html("Candles", goods("candles", CANDLES)),
+      "/products/diffusers": html("Diffusers", ""),
+    };
+    const stock = await shop(site, { pages: [] }).read();
+    expect(await ask(stock, "how to store loose leaf tea", "teas")).toEqual({ state: "live", url: `${S}/products/teas` });
+    // Two kinds of them in the menu, neither with a page behind it: gone when asked for, and what is left has nothing on it.
+    expect(await ask(stock, "how to clean a diffuser", "diffusers")).toEqual({ state: "empty", url: `${S}/products/diffusers` });
+  });
+
+  it("does not say what a shop lacks when only its homepage shows products", async () => {
+    // Its listings are drawn in the browser.
+    const drawn = Object.fromEntries(["scarves", "gloves", "hats", "belts", "socks", "aprons", "towels"].map((c) => [`/collections/${c}`, `<html><body>${nav(link("/collections/scarves", "Scarves"))}<main><h1>${c}</h1><div id="grid"></div></main></body></html>`]));
+    const site = { "/": page("A shop for slow evenings", TEAS).replace(MENU, nav(...Object.keys(drawn).map((path) => link(path, path.slice(13))))), ...drawn };
+    const stock = await shop(site, { business: null, pages: [] }).read();
+    expect(await ask(stock, "how to wash a wool blanket", "wool blankets")).toEqual({ state: "unknown" });
+    expect(await ask(stock, "how to wash a scarf", "scarves")).toEqual({ state: "unknown" });
+  });
+
+  it("does not open a page for every subject of its blog, nor wait for them", async () => {
+    const subjects = ["news", "recipes", "stories", "people", "events", "press", "travel", "music", "books"].map((s) => `/category/${s}`);
+    const post = `<html><body>${MENU}<main><h1>News</h1>${link("/blog/how-we-pack", "How we pack")}</main></body></html>`;
+    const blog = shop({ ...SITE, "/": page("A shop for slow evenings", []), ...Object.fromEntries(subjects.map((s) => [s, post])) }, { pages: [...subjects.map((s) => ({ url: S + s })), ...KNOWN] });
+    const stock = await blog.read();
+    expect(await ask(stock, "how to wash a wool blanket", "wool blankets")).toEqual({ state: "missing" });
+    expect(blog.open.mock.calls.filter(([url]) => url.includes("/category/")).length).toBeLessThanOrEqual(4);
+  });
+
+  it("follows a category that moved, and drops one that now leads to everything", async () => {
+    const moved = (to: string) => {
+      const { open } = shop({ ...SITE, "/shop/home-scents": page("Home scents", eight("Reed bottle")) });
+      return shop(SITE, { open: async (url, ms) => { const read = await open(url === `${S}/shop/diffusers` ? S + to : url, ms); return read; } }).read();
+    };
+    expect(await ask(await moved("/shop/home-scents"), "how to clean a diffuser", "diffusers")).toEqual({ state: "live", url: `${S}/shop/home-scents` });
+    expect(await ask(await moved("/shop"), "how to clean a diffuser", "diffusers")).toEqual({ state: "missing" });
+  });
+
   it("is nothing for a site that is not a shop", async () => {
     const html = (main: string) => `<html><body><nav>${link("/about", "About")}</nav><main>${main}</main></body></html>`;
     const office = shop({ "/": html(link("/services/audit", "Audits")) }, { business: null, pages: [{ url: `${S}/services/audit` }] });
@@ -153,6 +314,16 @@ describe("what a shop has on sale", () => {
     const features = ["analytics", "alerts", "reports", "logs"].map((f) => link(`/product/${f}`, f)).join("");
     const software = shop({ "/": html(features), "/product": html(features), "/pricing": html("$9 $29 $99") }, { business: { name: "Pulse", offerings: ["analytics"], conversionUrl: `${S}/product` }, pages: [] });
     expect(await software.read()).toBeNull();
+    // Its prices on the same page as its features.
+    const plans = shop({ "/": html(`${features}<p>$0 $29 $99</p>`) }, { business: null, pages: [] });
+    expect(await plans.read()).toBeNull();
+  });
+
+  it("knows a shop whose first categories have a product each", async () => {
+    const thin = Object.fromEntries(["scarves", "gloves", "hats", "belts"].map((c) => [`/shop/${c}`, page(c, []).replace(FAVOURITES, card(`Red ${c}`))]));
+    const menu = nav(...Object.keys(thin).map((path) => link(path, path.slice(6))));
+    const site = Object.fromEntries(Object.entries({ "/": page("Knitwear", []).replace(FAVOURITES, ""), ...thin }).map(([path, html]) => [path, html.replace(MENU, menu)]));
+    expect(await ask(await shop(site, { business: null, pages: [] }).read(), "how to wash a scarf", "scarves")).toEqual({ state: "live", url: `${S}/shop/scarves` });
   });
 
   it("gives its listings twelve seconds and its topics six, and a page no more than what is left", async () => {
@@ -193,6 +364,41 @@ describe("what a shop has on sale", () => {
     expect(many.open.mock.calls.length).toBeLessThanOrEqual(12);
     await stock!.has(Array.from({ length: 30 }, (_, i) => ({ query: `about range ${String.fromCharCode(97 + (i % 26))}${i}`, offering: `${String.fromCharCode(97 + (i % 26))}${i}` })));
     expect(many.open.mock.calls.length).toBeLessThanOrEqual(20);
+  });
+
+  it("opens twenty pages in all, however often it is asked, and none twice, nor a page's further ones", async () => {
+    const more = ["scarves", "gloves", "hats", "belts", "socks", "aprons", "towels", "throws", "rugs", "vases", "bowls", "plates", "mugs", "jugs", "trays", "spoons", "baskets", "lamps", "clocks", "frames", "mirrors", "stools", "cushions", "curtains", "soaps", "brushes", "combs", "purses", "wallets", "umbrellas"].map((name) => `/shop/${name}`);
+    const views = link("/shop/page/2/", "2") + link("/shop?filter_color=green", "Green") + link("/shop/teas?page=3", "3");
+    const large = shop({ ...SITE, "/shop": page("Shop all", TEAS, views), ...Object.fromEntries(more.map((path) => [path, page(path, TEAS)])) }, { pages: [...KNOWN, ...more.map((path) => ({ url: S + path }))] });
+    const stock = await large.read();
+    // The first are open already: their places go to others.
+    const topics = [...["teas", "candles", "diffusers"], ...more.slice(-3).map((path) => path.slice(6))].map((name) => ({ query: `about ${name}`, offering: name }));
+    await stock!.has(topics);
+    await stock!.has([{ query: "is creatine safe", offering: "creatine" }]);
+    const opened = large.open.mock.calls.map(([url]) => url.slice(S.length));
+    expect(opened).toHaveLength(20);
+    expect(new Set(opened).size).toBe(20);
+    expect(opened).toEqual(expect.arrayContaining(more.slice(-3)));
+    expect(opened.filter((path) => /page|filter/.test(path))).toEqual([]);
+  });
+
+  it("stops at the first refusal, and tells the rest of setup when it is about how often we ask", async () => {
+    const refuses = (status: number) => {
+      const { open } = shop(SITE);
+      let turn = 0;
+      return vi.fn(async (url: string, ms: number): Promise<SiteUrlCheck> => (++turn < 3 ? open(url, ms) : { state: "unverified", url, status, reason: `HTTP ${status}` }));
+    };
+    const limited = refuses(429);
+    const stock = await shop(SITE, { open: limited }).read();
+    // The three side by side, and no other.
+    expect(limited.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(await ask(stock, "how to iron a linen apron", "linen aprons")).toEqual({ state: "unknown" });
+    expect(limited.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(refusing(`${S}/`)).toBe(true);
+    resetHostCircuit();
+    // May be about one page: we stop, and the others go on.
+    await shop(SITE, { open: refuses(403) }).read();
+    expect(refusing(`${S}/`)).toBe(false);
   });
 
   it("opens the listings of what the shop says it offers before its others", async () => {

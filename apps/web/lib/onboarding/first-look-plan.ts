@@ -557,7 +557,7 @@ export async function planFirstLook(
   // is about, when the profile's own is only the homepage or everything it
   // sells. A page the owner chose for another reason stays.
   const target = business?.conversionUrl ?? null;
-  const general = !target || shopPageKind(target) === "catalogue" || /^(?:https?:\/\/)?[^/]+\/?$/i.test(target);
+  const general = !target || shopPageKind(target) === "catalogue" || /^(?:https?:\/\/)?[^/]+(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/?$/i.test(target);
   const briefContext = (c: Candidate) => {
     const has = onSale.get(c.topic.query);
     return { fingerprint, domain, conversionUrl: general && has?.state === "live" ? has.url : target, now: opts.now, market };
@@ -870,7 +870,8 @@ export async function planFirstLook(
     let at = accepted.length;
     const until = Date.now() + STOCK_MS;
     while (ready < TRIAL_WEEK_FLOOR && !budgetStopped && done() < HARD_MAX_READS && Date.now() < until) {
-      const round = unread().filter((c) => stateOf(c) !== "empty").slice(0, Math.min(RESULTS_ROUND, HARD_MAX_READS - done()));
+      // Those the shop has no products for only once the rest are read.
+      const round = unread().filter((c, _, [next]) => heldBack(c) === heldBack(next)).slice(0, Math.min(RESULTS_ROUND, HARD_MAX_READS - done()));
       if (!round.length) break;
       const failedBefore = summary.resultsFailed;
       await Promise.all(round.map((c) => readOne(c, false)));

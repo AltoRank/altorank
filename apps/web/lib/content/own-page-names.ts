@@ -8,7 +8,7 @@
 
 import { decodeEntities } from "@/lib/audit/html-utils";
 import { foldCase, foldMarks } from "@/lib/i18n/locale";
-import { FUNCTION_WORDS, ITEM_SEGMENTS, LISTING_WORDS, NAME_BREAKS, NAME_JOINS, PRODUCT_SEGMENTS, SHORT_WORDS } from "@/lib/i18n/shop-words";
+import { FUNCTION_WORDS, ITEM_SEGMENTS, LISTING_WORDS, NAME_BREAKS, PRODUCT_SEGMENTS, SHORT_WORDS } from "@/lib/i18n/shop-words";
 import { normaliseDomain, normaliseSiteUrl } from "@/lib/seo/links";
 
 export interface OwnPage {
@@ -18,11 +18,14 @@ export interface OwnPage {
 }
 
 export const fold = (s: string) => foldMarks(foldCase(s));
-const tokens = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+export const tokens = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-/** The words of a text that can name something: folded, three letters or more, no function word, no number. */
+/** Whether a folded word can name something: three letters or more, no function word, no number. */
+export const isNamingWord = (w: string) => w.length > 2 && !/^\d+$/.test(w) && !FUNCTION_WORDS.has(w);
+
+/** The words of a text that can name something, folded. */
 export function namingWords(text: string): string[] {
-  return [...new Set(tokens(text).filter((w) => w.length > 2 && !/^\d+$/.test(w) && !FUNCTION_WORDS.has(w)))];
+  return [...new Set(tokens(text).filter(isNamingWord))];
 }
 
 /** Endings a short word takes in the plural. */
@@ -67,39 +70,9 @@ export function productTerms(text: string): string[] {
   return namingWords(text).filter((w) => !LISTING_WORDS.has(w));
 }
 
-/** A product as a topic asks for it. */
-export interface AskedProduct {
-  /** The words of its name the search itself uses. Empty when the search names no product. */
-  words: string[];
-  /** Its whole name in the offering: "essential oils", for a search that says only "oils". */
-  name: string[];
-}
-
-/** What a phrase names, one by one, without the words for a listing: `breaks` end a name. */
-function itemsOf(phrase: string | null | undefined, breaks: ReadonlySet<string>): string[][] {
-  const items: string[][] = [[]];
-  for (const part of fold(phrase ?? "").split(/[,;:()/|·•&+]|\s[-–—]\s/)) {
-    items.push([]);
-    for (const w of tokens(part)) {
-      if (breaks.has(w)) items.push([]);
-      else items[items.length - 1].push(w);
-    }
-  }
-  return items.map((item) => productTerms(item.join(" "))).filter((item) => item.length);
-}
-
-/** The things an offering names: "teas and candles for the evening" is "teas", "candles", "evening". */
-export const offeredItems = (offering: string | null | undefined): string[][] => itemsOf(offering, NAME_BREAKS);
-
-/** What a page called this has on it: "Teas and candles" is that, "teas" and "candles". "Cups for tea" is one thing, and not tea. */
-export function pageNames(name: string | null | undefined): string[][] {
-  const joined = itemsOf(name, NAME_JOINS);
-  return joined.length > 1 ? [productTerms(name ?? ""), ...joined] : joined;
-}
-
 /**
- * The product a topic is about: the words of the brief's offering that the
- * search itself uses, from one named thing in it.
+ * The words that name the product a topic is about: those of the brief's
+ * offering that the search itself uses, from one named thing in it.
  *
  * The offering is a phrase ("a tea catalogue with personal advice"), and only
  * part of it is the product. The part the reader also typed is; and it is
@@ -107,18 +80,24 @@ export function pageNames(name: string | null | undefined): string[][] {
  * against "tea for sleep" is the tea. Empty when the two share nothing: then
  * the topic is not about a product by name, and nothing is claimed.
  */
-export function productAsked(query: string, offering: string | null | undefined): AskedProduct {
+export function productWords(query: string, offering: string | null | undefined): string[] {
   const asked = productTerms(query);
-  let best: AskedProduct = { words: [], name: [] };
-  for (const name of offeredItems(offering)) {
-    const words = name.filter((w) => asked.some((a) => sameStem(a, w)));
-    if (words.length > best.words.length) best = { words, name };
+  if (!asked.length || !offering?.trim()) return [];
+  const items: string[][] = [[]];
+  for (const part of fold(offering).split(/[,;:()/|·•&+]|\s[-–—]\s/)) {
+    items.push([]);
+    for (const w of tokens(part)) {
+      if (NAME_BREAKS.has(w)) items.push([]);
+      else items[items.length - 1].push(w);
+    }
+  }
+  let best: string[] = [];
+  for (const item of items) {
+    const shared = productTerms(item.join(" ")).filter((w) => asked.some((a) => sameStem(a, w)));
+    if (shared.length > best.length) best = shared;
   }
   return best;
 }
-
-/** `productAsked`, the words alone. */
-export const productWords = (query: string, offering: string | null | undefined): string[] => productAsked(query, offering).words;
 
 /** `/pt`, `/en-gb`: a language, at the start of an address. Further in it is a name: `/category/tv`. */
 const LOCALE_SEGMENT = /^[a-z]{2}(?:-[a-z]{2})?$/;
@@ -185,17 +164,28 @@ export function shopPageAddress(url: string): string {
   return shopPageKind(path) === "catalogue" && shopPageKind(url) === "category" ? url.replace(/#.*$/, "") : path;
 }
 
+/**
+ * A listing's further pages (`/shop/page/2`, `/teas?page=2`), and the listing
+ * filtered or searched (`/shop?filter_color=green`): no pages of their own.
+ */
+const FURTHER_PAGE = /\/(?:page|pagina|seite|sayfa)[/-]?\d+\/?(?:[?#]|$)|[?&](?:page|paged|product-page|pagina|seite|sayfa|p)=\d/i;
+export const isFurtherPage = (url: string) => FURTHER_PAGE.test(url);
+export const isListingView = (url: string) => isFurtherPage(url) || /[?&](?:filter[._]|pa_|pr_|m(?:in|ax)_price|q=|s=|search)/i.test(url);
+
 /** One key for every way a link writes a shop page's address. */
 export function shopPageKey(url: string, domain: string | null | undefined): string {
   const address = shopPageAddress(url);
   return `${normaliseSiteUrl(address, domain)}${address.includes("?") ? `?${addressOf(address).query.join("+")}` : ""}`;
 }
 
-/** What an address calls its page (`pageNames`): by its last part, and by the group its query asks for. */
-export function addressNames(url: string): string[][] {
+/** What an address calls its page: its last part, and the group its query asks for. */
+export function addressTexts(url: string): string[] {
   const { segments, query } = addressOf(url);
-  return [...pageNames(segments.at(-1)), query].filter((name) => name.length);
+  return [segments.at(-1) ?? "", query.join(" ")];
 }
+
+/** The same, without the words for a listing. */
+export const addressNames = (url: string): string[][] => addressTexts(url).map(productTerms).filter((name) => name.length);
 
 /** Every word a page says it is by: its title, its heading and its address. */
 export function identityWords(page: OwnPage): string[] {

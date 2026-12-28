@@ -9,26 +9,30 @@
 //
 // So before a topic is chosen, the shop's own pages are asked. Its homepage
 // and its listings are opened while the model is thinking of topics, a dozen
-// pages at most, and each topic that names a product is then looked for:
+// pages at most, then the few more that the topics turn on, and each topic
+// that names a product is looked for:
 //
 //   live      a page with those products on it, and which one
 //   empty     the shop has a page for them, with nothing on it
-//   missing   none of its pages we know of is about them
+//   missing   none of its pages is about them, and its listings were all read
 //   unknown   not a shop, no product named, or the pages could not say
+//
+// A page is a product's by its name, not by one like it: "Planters" is not
+// "Plants" (@/lib/content/product-names). A name that is only close, or a
+// listing that was not read, leaves the answer unknown.
 //
 // A topic is never refused here. The planner (./first-look-plan.ts) reads the
 // empty and the missing ones last.
 //
-// Read off addresses, titles and links, with no model: what is in stock, and
-// a listing drawn in the browser by a script, are not seen, and a listing that
-// cannot be read is unknown, not empty.
+// Read off addresses, titles and links, with no model: what is in stock is not
+// seen, nor is a listing drawn in the browser by a script, which is unknown
+// and not empty when the page gives that away.
 
 import { checkSiteUrl, absoluteOnSite, type SiteUrlCheck } from "./observed-facts";
-import {
-  addressNames, coversWords, identityWords, missingWords, offeredItems, pageNames, productAsked, productTerms, shopPageAddress, shopPageKey, shopPageKind, withoutSiteName,
-  type AskedProduct, type OwnPage, type ShopPageKind,
-} from "@/lib/content/own-page-names";
-import { LISTING_BYTES, ownLinks, readPage, sellsProducts, shopLinks, type ListedProduct } from "@/lib/content/shop-listing";
+import { noteRefusal, REFUSED_STATUSES } from "@/lib/audit/host-circuit";
+import { addressTexts, identityWords, isFurtherPage, isListingView, shopPageAddress, shopPageKey, shopPageKind, withoutSiteName, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
+import { hints, nameWords, offered, pageNames, productAsked, sameWord, says, type AskedProduct } from "@/lib/content/product-names";
+import { LISTING_BYTES, MIN_PRODUCTS, readShelf } from "@/lib/content/shop-listing";
 
 export type OnSale =
   | { state: "live"; url: string }
@@ -55,147 +59,245 @@ export interface ShopInput {
   open?: (url: string, timeoutMs: number) => Promise<SiteUrlCheck>;
 }
 
-/** Pages opened before the topics are known, and for the topics once they are. */
+/** Pages opened before the topics are known, and in all, however often the check is asked. */
 const LISTINGS = 12;
-const FOR_TOPICS = 8;
+const PAGES = 20;
 /** Beside the rest of setup, on a stranger's server (./site-assessment.ts). */
 const SIDE_BY_SIDE = 3;
 /** How long one page may take, and how long all of them may, before the topics are known and after. */
 const PAGE_MS = 6_000;
 const LISTINGS_MS = 12_000;
 const FOR_TOPICS_MS = 6_000;
+/** What this share of the other listings have too is the site's, not one listing's own: a menu, a strip of favourites. */
+const COMMON = 0.8;
 
+/** A page of the site, by what it says it is and what the links to it say. */
 interface KnownPage {
+  key: string;
   url: string;
-  kind: ShopPageKind;
-  /** The words of its address, its title and the links to it. */
-  words: string[];
+  /** Null for a page that is not the shop's: the homepage, a post. */
+  kind: ShopPageKind | null;
+  words: Set<string>;
   /** What its address and the links to it call it (`pageNames`), and what its title and its heading do. */
   names: string[][];
   titles: string[][];
+  texts: Set<string>;
 }
 
+/** A listing that was opened. */
 interface Listing {
   page: KnownPage;
-  products: ListedProduct[];
-  /** Only the first part of it arrived. */
-  cut?: boolean;
-  /** The pages of the site it links to outside its menus, by address. */
+  /** The pages of the site it links to, by key, and the ones outside its menus. */
   links: Set<string>;
+  own: Set<string>;
+  scripts: Set<string>;
+  /** How often it says that it has no products. */
+  none: number;
+  /** Only the first part of it arrived. */
+  cut: boolean;
+  /** It goes on, on a second page. */
+  more: boolean;
 }
+
+/** What a listing turned out to be. */
+interface Reading {
+  state: "products" | "nothing" | "unclear";
+  /** The products it shows: this listing's, when some are, and not every listing's. */
+  products: KnownPage[];
+  /** All of it was seen, as far as can be told. */
+  whole: boolean;
+}
+
+const middle = (numbers: number[]) => numbers.sort((a, b) => a - b)[numbers.length >> 1] ?? 0;
 
 /** The shop's listings, read. Null for a site that is not a shop. */
 export async function readShopStock(input: ShopInput): Promise<ShopStock | null> {
   const { domain, business } = input;
   const open = input.open ?? ((url: string, timeoutMs: number) => checkSiteUrl(url, domain, { keep: LISTING_BYTES, timeoutMs }));
   const keyOf = (url: string) => shopPageKey(url, domain);
-  // The shop's own name says whose page it is, not what is on it.
-  const nameless = (page: OwnPage) => withoutSiteName(page, { business: business?.name, domain });
 
-  // --- What is known of the shop, and opening its pages -----------------------
+  // --- What is known of the site ------------------------------------------------
   const known = new Map<string, KnownPage>();
   /** The listings each title or heading is on, by its words. */
   const titled = new Map<string, Set<KnownPage>>();
   /** Addresses that answered that there is no such page, whatever still links to them. */
   const gone = new Set<string>();
-  const learn = (url: string, words: readonly string[], names: readonly string[][], titles: readonly string[][] = []): KnownPage | null => {
-    const kind = shopPageKind(url);
+  /** The pages kept under a product's address, by that address: with several, it is a group, on a shop that keeps its groups under `/products`. */
+  const beneath = new Map<string, Set<string>>();
+  const kindOf = (page: KnownPage) => (page.kind === "product" && (beneath.get(page.key)?.size ?? 0) > 1 ? "category" : page.kind);
+  const forget = (key: string) => {
+    gone.add(key);
+    for (const pages of titled.values()) pages.delete(known.get(key)!);
+    known.delete(key);
+  };
+  const learn = (url: string, texts: Iterable<string> = [], page?: Pick<OwnPage, "title" | "h1">): KnownPage | null => {
     const key = keyOf(url);
-    if (!kind || gone.has(key)) return null;
-    const page = known.get(key) ?? { url: shopPageAddress(url), kind, words: [], names: [], titles: [] };
-    known.set(key, page);
-    page.words = [...new Set([...page.words, ...words])];
-    page.names.push(...names);
-    page.titles.push(...titles);
-    if (kind !== "product") for (const t of titles) titled.set(t.join(" "), (titled.get(t.join(" ")) ?? new Set()).add(page));
-    return page;
+    if (gone.has(key) || isListingView(url)) return null;
+    const kind = shopPageKind(url);
+    const it = known.get(key) ?? {
+      key, kind, url: kind ? shopPageAddress(url) : url,
+      words: new Set([...identityWords({ url }), ...addressTexts(url).flatMap(nameWords)]),
+      names: addressTexts(url).flatMap(pageNames), titles: [], texts: new Set<string>(),
+    };
+    known.set(key, it);
+    if (kind === "product") {
+      const folder = url.replace(/[?#].*$|\/+$/g, "").replace(/\/[^/]*$/, "");
+      if (shopPageKind(folder) === "product") beneath.set(keyOf(folder), (beneath.get(keyOf(folder)) ?? new Set()).add(key));
+    }
+    // The shop's own name says whose page it is, not what is on it.
+    const named = (text: string) => withoutSiteName({ url, title: text }, { business: business?.name, domain }).title;
+    for (const text of texts) {
+      if (it.texts.has(text)) continue;
+      it.texts.add(text);
+      const name = named(text) ?? "";
+      for (const w of nameWords(name)) it.words.add(w);
+      it.names.push(...pageNames(name));
+    }
+    const { title, h1 } = withoutSiteName({ url, ...page }, { business: business?.name, domain });
+    for (const text of [title, h1]) {
+      for (const w of nameWords(text ?? "")) it.words.add(w);
+      for (const name of pageNames(text ?? "")) {
+        it.titles.push(name);
+        if (kind && kind !== "product") titled.set(name.join(" "), (titled.get(name.join(" ")) ?? new Set()).add(it));
+      }
+    }
+    return it;
   };
-  const learnPage = (page: OwnPage) => {
-    const { url, title, h1 } = nameless(page);
-    return learn(url, identityWords({ url, title, h1 }), addressNames(url), [...pageNames(title), ...pageNames(h1)]);
-  };
-  for (const page of input.pages) learnPage(page);
-  const ofKind = (kind: ShopPageKind) => [...known.values()].filter((p) => p.kind === kind);
+  for (const page of input.pages) learn(page.url, [], page);
+  const ofKind = (kind: ShopPageKind) => [...known.values()].filter((p) => kindOf(p) === kind);
 
-  const home = `https://${domain}/`;
-  const listings: Listing[] = [];
+  // --- Opening its pages ----------------------------------------------------------
+  const listings = new Map<string, Listing>();
   const opened = new Set<string>();
-  /** Products a listing shows, or whose own page answered. */
-  const live = new Set<string>();
-  let homeWords: string[] = [];
-  /** A page showed products with their prices: a shop, not a site with a page for each thing its product does. */
-  let sells = false;
+  /** Products whose own page is there. */
+  const there = new Set<string>();
+  /** Products shown with their price: a shop, not a site with a page for each thing its product does. */
+  const priced = new Set<string>();
+  /** It turned our reader away. One more knock extends a ban (lib/audit/host-circuit.ts). */
+  let refused = false;
+  /** What each listing turned out to be, until another page says more. */
+  let readings = new Map<Listing, Reading>();
+  const productsOn = (l: Listing) => [...l.own].flatMap((key) => known.get(key) ?? []).filter((p) => kindOf(p) === "product");
 
   const readOne = async (url: string, timeoutMs: number) => {
     const answer = await open(url, timeoutMs).catch(() => null);
-    if (answer?.state === "dead") {
-      gone.add(keyOf(url));
-      known.delete(keyOf(url));
+    const key = keyOf(url);
+    if (answer?.state === "unverified" && REFUSED_STATUSES.has(answer.status ?? 0)) {
+      refused = true;
+      // A 403 may be about this one page. A 429 is about us.
+      if (answer.status === 429) noteRefusal(url, Date.now(), "rate");
     }
+    if (answer?.state === "dead") forget(key);
     if (answer?.state !== "verified" || answer.html === undefined) return;
-    sells ||= sellsProducts(answer.html, answer.url, domain);
-    const read = readPage(answer.url, answer.html, domain, answer.cut);
-    for (const link of shopLinks(answer.html, answer.url, domain, { menus: true })) learn(link.url, link.words, link.names);
-    if (url === home) homeWords = identityWords(nameless(read));
-    const page = learnPage(read);
-    if (!page || listings.some((l) => l.page === page)) return;
-    if (page.kind === "product") {
-      live.add(keyOf(page.url));
-      return;
+    const shelf = readShelf(answer.html, answer.url, domain);
+    for (const product of shelf.priced) priced.add(product);
+    for (const link of shelf.links) learn(link.url, [link.text]);
+    let texts: Iterable<string> = [];
+    if (keyOf(answer.url) !== key) {
+      // Moved: what it was called, the new page is. A category that leads to
+      // the page of everything is one the shop no longer has.
+      if (shopPageKind(answer.url) !== "catalogue") texts = [...addressTexts(url), ...(known.get(key)?.texts ?? [])];
+      forget(key);
     }
-    const products = read.products ?? [];
-    listings.push({ page, products, cut: read.cut, links: new Set(ownLinks(answer.html, answer.url, domain).map((l) => keyOf(l.url))) });
-    for (const p of products) live.add(keyOf(p.url));
+    const page = learn(answer.url, texts, shelf);
+    readings = new Map();
+    if (!page?.kind || listings.has(page.key)) return;
+    if (kindOf(page) === "product") {
+      if (shelf.isProduct) there.add(page.key);
+      if (shelf.isProduct || shelf.priced.length < MIN_PRODUCTS) return;
+      page.kind = "category";
+    }
+    const keys = (links: ReadonlyArray<{ url: string }>) => new Set(links.map((l) => keyOf(l.url)));
+    listings.set(page.key, {
+      page, own: keys(shelf.main), links: keys(shelf.links), scripts: new Set(shelf.scripts), none: shelf.none,
+      cut: Boolean(answer.cut), more: shelf.main.some((l) => isFurtherPage(l.url)),
+    });
   };
-  /** Open these, each once, a few side by side; none past `until`. */
-  const readAll = async (urls: readonly string[], until: number) => {
-    const queue = [...new Map(urls.map((u) => [keyOf(u), u])).entries()].filter(([key]) => !opened.has(key));
+  /** Open these in turn, each once, a few side by side: up to `limit` pages in all, and none past `until`. */
+  const readAll = async (urls: () => readonly string[], until: number, limit: number) => {
     await Promise.all(Array.from({ length: SIDE_BY_SIDE }, async () => {
-      for (let next = queue.shift(); next && Date.now() < until; next = queue.shift()) {
-        opened.add(next[0]);
-        await readOne(next[1], Math.min(PAGE_MS, until - Date.now()));
+      while (!refused && opened.size < limit && Date.now() < until) {
+        const next = urls().find((url) => !opened.has(keyOf(url)));
+        if (!next) return;
+        opened.add(keyOf(next));
+        await readOne(next, Math.min(PAGE_MS, until - Date.now()));
       }
     }));
   };
 
+  // --- What a listing shows ---------------------------------------------------------
+  const readingOf = (l: Listing): Reading => {
+    const done = readings.get(l);
+    if (done) return done;
+    const products = productsOn(l);
+    const others = [...listings.values()].filter((o) => o !== l && productsOn(o).length > 0);
+    /** What most of the others have. */
+    const common = (of: (o: Listing) => Set<string>) => {
+      const count = new Map<string, number>();
+      for (const o of others) for (const key of of(o)) count.set(key, (count.get(key) ?? 0) + 1);
+      return new Set([...count].filter(([, n]) => n > 1 && n >= others.length * COMMON).map(([key]) => key));
+    };
+    const links = common((o) => o.links);
+    const scripts = common((o) => o.scripts);
+    const own = products.filter((p) => !links.has(p.key));
+    const typical = middle(others.map((o) => productsOn(o).length));
+    // The site's own menus are on it, so it is not a bot check or an empty
+    // answer; nor, with no products, a page that a script of its own fills.
+    const whole = !l.cut && links.size > 0 && [...links].filter((key) => l.links.has(key)).length * 2 >= links.size && (own.length > 0 || [...l.scripts].every((src) => scripts.has(src)));
+    /** The page itself, one on the way back up from it, or the page of everything. */
+    const above = (key: string) => l.page.key === key || l.page.key.startsWith(`${key}/`) || l.page.key.startsWith(`${key}?`) || known.get(key)?.kind === "catalogue";
+    const isParent = ofKind("category").some((p) => p.key.startsWith(`${l.page.key}/`));
+    const state =
+      // It says so, and those with products do not: what it shows is a suggestion.
+      others.length && l.none > middle(others.map((o) => o.none)) ? "nothing"
+      : own.length || (typical && products.length >= typical) ? "products"
+      // Nothing of its own, not even a link: not a listing of smaller ones, nor of posts.
+      : typical && whole && !isParent && [...l.own].every((key) => links.has(key) || above(key)) ? "nothing"
+      : "unclear";
+    const reading: Reading = { state, whole, products: own.length ? own : products };
+    readings.set(l, reading);
+    return reading;
+  };
+  const stateOf = (page: KnownPage) => {
+    const listing = listings.get(page.key);
+    return listing ? readingOf(listing).state : null;
+  };
+  const folderOf = (page: KnownPage) => page.key.replace(/\/[^/]*$/, "");
+  /** The listings opened under the same address, and whether any had a product on it. None on two: its posts by subject, or its stores. */
+  const beside = (page: KnownPage) => {
+    const read = [...listings.values()].filter((l) => folderOf(l.page) === folderOf(page));
+    return { read, sells: read.some((l) => productsOn(l).length > 0) };
+  };
+  /** Not where it lists what it sells: two others under the same address were seen whole, and none has a product. */
+  const isElsewhere = (page: KnownPage) => {
+    const { read, sells } = beside(page);
+    return !sells && read.filter((l) => readingOf(l).whole).length > 1;
+  };
+
+  // --- Which of them, in turn -----------------------------------------------------
   // The homepage first. What is known may be a blog's posts and no product,
   // and a listing left out of the sitemap is often left out for being empty.
   const until = Date.now() + LISTINGS_MS;
-  const offered = productTerms((business?.offerings ?? []).join(" "));
-  const isOffered = (page: KnownPage) => page.words.some((w) => coversWords(offered, [w]));
-  const nextListings = (n: number) =>
-    [...ofKind("catalogue").slice(0, 1), ...ofKind("category").sort((a, b) => Number(isOffered(b)) - Number(isOffered(a)))]
-      .filter((p) => !opened.has(keyOf(p.url))).slice(0, n).map((p) => p.url);
+  const offers = nameWords((business?.offerings ?? []).join(", "));
+  /** The listings to open next: beside one with products first, beside two without last, and of those of what it says it offers. */
+  const unread = () => {
+    const rank = (page: KnownPage) => {
+      const { read, sells } = beside(page);
+      return (sells ? 2 : read.length > 1 ? -2 : 0) + Number(hints([...page.words], offers));
+    };
+    const left = ofKind("category").filter((p) => !opened.has(p.key) && !isElsewhere(p)).map((page) => ({ page, rank: rank(page) }));
+    return [...ofKind("catalogue").slice(0, 1), ...left.sort((a, b) => b.rank - a.rank).map(({ page }) => page)].map((p) => p.url);
+  };
   const target = business?.conversionUrl ? absoluteOnSite(business.conversionUrl, domain) : null;
-  await readAll([home, ...(target && shopPageKind(target) ? [target] : [])], until);
+  await readAll(() => [`https://${domain}/`, ...(target && shopPageKind(target) ? [target] : [])], until, LISTINGS);
   // A blog has categories too, and software has product pages: the first few
   // say whether anything is on sale.
-  await readAll(nextListings(3), until);
-  if (!sells) return null;
-  await readAll(nextListings(LISTINGS - opened.size), until);
+  await readAll(unread, until, opened.size + 3);
+  if (!priced.size) return null;
+  await readAll(unread, until, LISTINGS);
+  if (priced.size < MIN_PRODUCTS) return null;
 
-  // --- What a listing shows ----------------------------------------------------
-  /** On every other listing too: a menu, or a strip of favourites, not what one page lists. */
-  const repeated = (key: string) => {
-    const others = listings.filter((l) => keyOf(l.page.url) !== key);
-    return listings.length > 2 && others.every((l) => l.links.has(key));
-  };
-  /** The page itself, or one on the way back up from it. */
-  const above = (key: string, page: string) => page === key || page.startsWith(`${key}/`) || page.startsWith(`${key}?`);
-  /**
-   * Products of its own, or about as many as the other listings show; nothing,
-   * on a shop whose others show plenty; or it cannot be told: cut short, drawn
-   * by a script, or leading to pages of its own, as a listing of smaller
-   * listings does, and a blog's category.
-   */
-  const shown = ({ page, products, cut, links }: Listing): "products" | "nothing" | "unclear" => {
-    const others = listings.filter((l) => l.page !== page).map((l) => l.products.length).sort((a, b) => a - b);
-    const typical = others[others.length >> 1] ?? 0;
-    if (products.some((p) => !repeated(keyOf(p.url))) || products.length * 2 > typical) return "products";
-    return typical > 0 && !cut && [...links].every((key) => repeated(key) || above(key, keyOf(page.url))) ? "nothing" : "unclear";
-  };
-
-  // --- What it has for a topic ---------------------------------------------------
+  // --- What it has for a topic ----------------------------------------------------------
   /** What a listing is called. A title or a heading that another has too says what the shop is, not what the page is. */
   const namesOf = (page: KnownPage): string[][] => [...page.names, ...page.titles.filter((t) => titled.get(t.join(" "))?.size === 1)];
   /**
@@ -205,75 +307,88 @@ export async function readShopStock(input: ShopInput): Promise<ShopStock | null>
    */
   const called = ({ words, name }: AskedProduct, planned: readonly string[]): KnownPage[] => {
     const pages = ofKind("category").flatMap((page) => {
-      const names = namesOf(page).filter((n) => coversWords(n, words) && !missingWords(n, planned).length);
-      return names.length ? [{ page, off: Math.min(...names.map((n) => missingWords(name, n).length)) }] : [];
+      const names = namesOf(page).filter((n) => says(n, words) && n.every((w) => /^\d+$/.test(w) || planned.some((p) => sameWord(p, w))));
+      return names.length ? [{ page, off: Math.min(...names.map((n) => name.filter((w) => !says(n, [w])).length)) }] : [];
     }).sort((a, b) => a.off - b.off || a.page.url.length - b.page.url.length);
     return pages.filter(({ off }) => off === pages[0].off).map(({ page }) => page);
   };
   /**
-   * The categories a topic is about: by the product its search names, or,
-   * when it names none ("is creatine safe", for "our sports nutrition"), by
-   * what the offering says helps its reader.
+   * What a topic is about, and the categories called that: the thing on offer
+   * its search names. When it names none ("how to sleep better", for
+   * "magnesium for sleep"), any of them will do, after the category of what
+   * they are for, if the shop has one: "Sleep".
    */
-  const categoriesFor = ({ query, offering }: AskedTopic): KnownPage[] => {
-    const product = productAsked(query, offering);
-    const planned = productTerms(`${query} ${offering}`);
-    const products = product.words.length ? [product] : offeredItems(offering).map((item) => ({ words: item, name: item }));
-    return [...new Set(products.flatMap((p) => called(p, planned)))];
+  const aboutOf = ({ query, offering }: AskedTopic) => {
+    const planned = [...nameWords(query), ...nameWords(offering)];
+    const { items, asides } = offered(offering);
+    const named = productAsked(query, items);
+    const products = named ? [named] : items.map((name) => ({ words: name, name }));
+    const purpose = named ? null : productAsked(query, asides);
+    return { named, products, planned, categories: [...new Set([...(purpose ? [purpose] : []), ...products].flatMap((p) => called(p, planned)))] };
   };
+  const categoriesRead = () => [...listings.values()].filter((l) => kindOf(l.page) === "category" && readingOf(l).state === "products");
+  /**
+   * A product of another kind with this one's name in it: a "diffuser oil" is
+   * on "Oils", so it is an oil, and what is on "Socks in wool" are socks.
+   */
+  const isOther = (p: KnownPage, { words }: AskedProduct, planned: readonly string[]) =>
+    categoriesRead().some((l) => {
+      if (!readingOf(l).products.includes(p)) return false;
+      const things = [...addressTexts(l.page.url), ...l.page.texts].flatMap((text) => offered(text).items);
+      return !things.some((thing) => says(thing, words)) && things.flat().some((w) => !planned.some((x) => sameWord(x, w)) && p.names.some((n) => says(n, [w])));
+    });
   /** The category that lists most of a product, by the names of what is on it: "creatine", on "Sports nutrition". */
-  const listing = ({ words, name }: AskedProduct): KnownPage | null => {
-    const count = (l: Listing) =>
-      l.products.filter((p) => coversWords(p.words, words) && coversWords([...p.words, ...l.page.words], name) && !repeated(keyOf(p.url))).length;
-    return listings
-      .filter((l) => l.page.kind === "category")
-      .map((l) => ({ page: l.page, n: count(l) }))
+  const listing = (product: AskedProduct, planned: readonly string[]): KnownPage | null =>
+    categoriesRead()
+      .map((l) => ({ page: l.page, n: readingOf(l).products.filter((p) => says([...p.words], product.words) && says([...p.words, ...l.page.words], product.name) && !isOther(p, product, planned)).length }))
       .filter(({ n }) => n > 0)
       .sort((a, b) => b.n - a.n)[0]?.page ?? null;
-  };
   /** The product pages whose words name all of this, the plainest address first. */
-  const productsNamed = (words: readonly string[]) => ofKind("product").filter((p) => coversWords(p.words, words)).sort((a, b) => a.url.length - b.url.length);
-  const isLive = (page: KnownPage) => live.has(keyOf(page.url));
+  const productsNamed = (name: readonly string[]) => ofKind("product").filter((p) => says([...p.words], name)).sort((a, b) => a.url.length - b.url.length);
   /** Where products named this are: the page of the only one, or the page of everything when it shows one of several. */
-  const pageOf = (name: readonly string[]): KnownPage | undefined => {
-    const [first, ...more] = productsNamed(name).filter(isLive);
-    const all = more.length ? listings.find((l) => l.page.kind === "catalogue" && l.products.some((p) => coversWords(p.words, name))) : null;
-    return all?.page ?? first;
-  };
-
-  /** The pages that would settle a topic: opened, unless they are already. */
-  const toOpen = (topic: AskedTopic): string[] => {
-    const categories = categoriesFor(topic).slice(0, 2);
-    if (categories.length) return categories.map((p) => p.url);
-    const product = productAsked(topic.query, topic.offering);
-    if (!product.words.length || listing(product)) return [];
-    const products = productsNamed(product.name);
-    return products.some(isLive) ? [] : products.slice(0, 1).map((p) => p.url);
+  const pageOf = (product: AskedProduct, planned: readonly string[]): KnownPage | null => {
+    const shownOn = (l: Listing, p: KnownPage) => l.own.has(p.key);
+    const [first, ...more] = productsNamed(product.name).filter((p) => (there.has(p.key) || [...listings.values()].some((l) => shownOn(l, p))) && !isOther(p, product, planned));
+    const all = more.length ? [...listings.values()].find((l) => l.page.kind === "catalogue" && [first, ...more].some((p) => shownOn(l, p))) : null;
+    return all?.page ?? first ?? null;
   };
 
   const judge = (topic: AskedTopic): OnSale => {
-    const product = productAsked(topic.query, topic.offering);
-    const named = product.words.length > 0;
-    const own = categoriesFor(topic).map((page) => ({ page, read: listings.find((l) => l.page === page) }));
-    const page =
-      own.find(({ read }) => read && shown(read) === "products")?.page ??
-      (named ? listing(product) ?? pageOf(product.name) : null);
-    if (page) return { state: "live", url: page.url };
-    if (own.length) {
-      return own.every(({ read }) => read && shown(read) === "nothing") ? { state: "empty", url: own[0].page.url } : { state: "unknown" };
-    }
-    if (!named) return { state: "unknown" };
-    // Part of the name on a listing or the homepage ("Running", for running
-    // shoes), or a product with the search's words and not the whole name:
-    // the shop may well have it.
-    const half = [homeWords, ...[...known.values()].filter((p) => p.kind !== "product").map((p) => p.words)];
-    const hinted = half.some((have) => product.words.some((w) => coversWords(have, [w]))) || productsNamed(product.words).length > 0;
-    return { state: hinted ? "unknown" : "missing" };
+    const { named, products, planned, categories } = aboutOf(topic);
+    const full = categories.find((p) => stateOf(p) === "products");
+    if (full) return { state: "live", url: full.url };
+    const nothing = categories.length > 0 && categories.every((p) => stateOf(p) === "nothing");
+    const page = products.map((p) => listing(p, planned) ?? pageOf(p, planned)).find(Boolean);
+    // Its own page is empty and something elsewhere has its name: a "tea
+    // towel" may be all there is of tea.
+    if (page) return nothing ? { state: "unknown" } : { state: "live", url: page.url };
+    const name = products.flatMap((p) => p.name);
+    const near = (p: KnownPage) => hints([...p.words], name);
+    // Unless they are on a listing we have not seen, called something close.
+    if (categories.length) return nothing && ofKind("category").every((p) => stateOf(p) || isElsewhere(p) || !near(p)) ? { state: "empty", url: categories[0].url } : { state: "unknown" };
+    // Part of the name on any page ("Running", for running shoes), a listing
+    // not read, or one that goes on and no list of its products: the shop may
+    // well have it.
+    const allRead = ofKind("category").every((p) => isElsewhere(p) || (listings.has(p.key) && readingOf(listings.get(p.key)!).whole));
+    const listsProducts = input.pages.some((p) => shopPageKind(p.url) === "product") || ![...listings.values()].some((l) => l.more);
+    return { state: named && allRead && listsProducts && ![...known.values()].some(near) ? "missing" : "unknown" };
+  };
+
+  /** The pages that may settle a topic: the category called that, the product called that, the categories called something close. */
+  const toOpen = (topic: AskedTopic): string[] => {
+    if (judge(topic).state !== "unknown") return [];
+    const { products, categories } = aboutOf(topic);
+    return [...categories, ...products.flatMap((p) => productsNamed(p.name).slice(0, 1)), ...ofKind("category").filter((p) => products.some(({ name }) => hints([...p.words], name)))]
+      .filter((p) => !opened.has(p.key)).slice(0, 2).map((p) => p.url);
   };
 
   return {
     has: async (topics) => {
-      await readAll([...new Set(topics.flatMap(toOpen))].slice(0, FOR_TOPICS), Date.now() + FOR_TOPICS_MS);
+      const until = Date.now() + FOR_TOPICS_MS;
+      const first = topics.flatMap(toOpen);
+      await readAll(() => first, until, PAGES);
+      // A product the search names, still not found: it may be on a listing not looked at.
+      if (topics.some((t) => aboutOf(t).named && judge(t).state === "unknown")) await readAll(unread, until, PAGES);
       return new Map(topics.map((t) => [t.query, judge(t)]));
     },
   };

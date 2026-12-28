@@ -93,6 +93,11 @@ export function serpOfRead(read: Pick<FirstLookRead, "results">): SerpData {
   };
 }
 
+/** What a shop had, by search, as the planner's `shop` option hands it back. */
+export const stockOf = (onSale: Record<string, OnSale> | undefined): ShopStock => ({
+  has: async (topics) => new Map(topics.map(({ query }) => [query, onSale?.[query] ?? { state: "unknown" }])),
+});
+
 /**
  * The planner's `ask`, `serp` and `shop` options answered from a stored run:
  * the topics as each ask returned them, the pages by search, and what the
@@ -106,7 +111,7 @@ export function replayOf(stored: Pick<FirstLookReplayRow, "asked" | "pages">): {
 } {
   const pages = new Map(stored.pages.map((p) => [p.query, p]));
   return {
-    shop: async () => ({ has: async (topics) => new Map(topics.map(({ query }) => [query, stored.asked.onSale?.[query] ?? { state: "unknown" }])) }),
+    shop: async () => stockOf(stored.asked.onSale),
     ask: async (operation) => {
       const topics = operation.endsWith("second-ask") ? stored.asked.secondAsk : stored.asked.suggested;
       return topics.length ? JSON.stringify({ topics }) : null;

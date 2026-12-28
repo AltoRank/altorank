@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listedProducts, mayShow, pageIsFor, readPage, sellsProducts, shopLinks } from "../shop-listing";
+import { listedProducts, mayShow, pageIsFor, readPage, readShelf, shopLinks } from "../shop-listing";
 
 const D = "loja-verde.example";
 const S = `https://${D}`;
@@ -20,7 +20,7 @@ describe("listedProducts", () => {
 describe("shopLinks", () => {
   it("is every page of the shop a page links to, with what the link calls it, and the menus' too when asked", () => {
     const html = shell("Início", "Início", `<a href="/catalogo/c-12">Chás e infusões</a><a href="/sobre">Sobre</a>`).replace("<nav>", `<nav><a href="/catalogo">Tudo</a>`);
-    expect(shopLinks(html, `${S}/`, D)).toEqual([{ url: `${S}/catalogo/c-12`, kind: "category", words: expect.arrayContaining(["chas", "infusoes"]), names: [["chas", "infusoes"], ["chas"], ["infusoes"]] }]);
+    expect(shopLinks(html, `${S}/`, D)).toEqual([{ url: `${S}/catalogo/c-12`, kind: "category", words: expect.arrayContaining(["chas", "infusoes"]), names: [["chas", "infusoes"]] }]);
     expect(shopLinks(html, `${S}/`, D, { menus: true }).map((l) => `${l.kind} ${new URL(l.url).pathname}`)).toEqual([
       "catalogue /catalogo", "product /produto/chaleira-de-ferro", "category /catalogo/c-12", "product /produto/caneca-azul",
     ]);
@@ -48,14 +48,39 @@ describe("shopLinks", () => {
   });
 });
 
-describe("sellsProducts", () => {
-  it("is products with prices, in the page and not its menus", () => {
-    const cards = card("cha-verde", "Chá verde") + card("cha-preto", "Chá preto") + card("rooibos", "Rooibos");
-    const sells = (main: string, extra = "") => sellsProducts(shell("Chás", "Chás", main) + extra, `${S}/catalogo/chas`, D);
-    expect(sells(`${cards}<p>12,90 €</p><p>€8</p><p><b>249</b> <i>TL</i></p>`)).toBe(true);
-    expect(sells(cards)).toBe(false);
-    expect(sells(`${cards}<p>12,90 €</p>`, "<footer>€10 €20 €30</footer>")).toBe(false);
-    expect(sells("<p>€10 €20 €30</p>")).toBe(false);
+describe("readShelf", () => {
+  const shelf = (main: string, path = "/catalogo/chas", h1 = "Chás") => readShelf(shell(h1, h1, main), `${S}${path}`, D);
+  const priced = (main: string) => shelf(main).priced.map((key) => key.split("/").at(-1));
+
+  it("is priced for each product with an amount beside it", () => {
+    const amounts = ["12,90 €", "€8", "<b>249</b> <i>TL</i>", "Rs. 499", "R 129.00", "S/ 45", "kr. 129"];
+    expect(priced(amounts.map((a, i) => `${card(`cha-${"abcdefg"[i]}`, "Chá")}<p>${a}</p>`).join(""))).toHaveLength(amounts.length);
+    expect(priced(card("cha-verde", "Chá verde") + card("cha-preto", "Chá preto"))).toEqual([]);
+  });
+
+  it("does not take a software maker's prices, or its figures, for its features'", () => {
+    const features = ["analytics", "alerts", "reports", "logs"];
+    expect(priced(`${features.map((f) => card(f, f)).join("")}<p>$0 $29 $99</p>`)).toEqual(["logs"]);
+    expect(priced(features.map((f) => `${card(f, f)}<p>$1.2M saved, $300k recovered</p>`).join(""))).toEqual([]);
+  });
+
+  it("knows a product's own page by its price, or by how it is marked up", () => {
+    const more = `${card("cha-preto", "Chá preto")}<p>€8</p>`;
+    expect(shelf(`<p>€12</p>${more}`, "/produto/cha-verde").isProduct).toBe(true);
+    // The price is another product's, and the one above the heading is of the delivery.
+    expect(shelf(more, "/produto/cha-verde").isProduct).toBe(false);
+    expect(readShelf(`<p>Free delivery over €50</p><h1>Teas</h1>${more}`, `${S}/produto/chas`, D).isProduct).toBe(false);
+    expect(readShelf(`<script type="application/ld+json">{"@type": "Product"}</script><h1>Chá</h1>`, `${S}/produto/cha-verde`, D).isProduct).toBe(true);
+  });
+
+  it("counts how often it says that it has none", () => {
+    for (const none of [
+      "No products were found matching your selection.", "Sorry, there are no products in this collection.", "We can’t find products matching the selection.", "0 products",
+      "Non è stato trovato nessun prodotto che corrisponde alla tua selezione.", "Non ci sono prodotti in questa categoria", "No se han encontrado productos que se correspondan con tu selección.", "No hay productos disponibles todavía",
+      "Aucun produit ne correspond à votre sélection.", "Il n'y a pas de produits dans cette catégorie", "Es wurden keine Produkte gefunden, die deiner Auswahl entsprechen.",
+      "Nenhum produto foi encontrado que coincida com a sua selecção.", "Não existem produtos nesta categoria", "Geen producten gevonden die aan je zoekcriteria voldoen.", "Seçiminizle eşleşen ürün bulunamadı.",
+    ]) expect(shelf(`<p>${none}</p>`).none, none).toBe(1);
+    for (const some of ["10 products", "1.200 products", "Aucun produit chimique", "No products tested on animals", "All our products"]) expect(shelf(`<p>${some}</p>`).none, some).toBe(0);
   });
 });
 

@@ -38,6 +38,8 @@ import { contextKey, readOpportunity } from "@/lib/keyword-research/opportunity"
 import { resolveOwnSite } from "@/lib/domain/own-site";
 import { DOMAIN_PATTERN } from "@/lib/domain/shape";
 import { planFirstLook } from "@/lib/onboarding/first-look-plan";
+import { stockOf } from "@/lib/onboarding/first-look-replay";
+import type { OnSale } from "@/lib/onboarding/shop-stock";
 import type { SerpData } from "@/lib/seo/brief-data";
 import { memoryDb } from "./memory-db";
 import type { Scored } from "./types";
@@ -66,6 +68,8 @@ export interface FirstLookCase {
   answers: { suggest: string | null; secondAsk?: string | null };
   /** The stored results pages, by search. A search not listed is a provider that did not answer. */
   serps: Record<string, SerpData["organic"]>;
+  /** For a shop: what it had of each topic, by search, as the run stored it (`asked.onSale`). */
+  onSale?: Record<string, OnSale>;
   /** The label: the site gave us (or its owner told us) enough to plan from. */
   usableProfile: boolean;
   /** What should happen, for the cases whose point is something other than a plan. */
@@ -159,7 +163,7 @@ export async function runFirstLookCase(c: FirstLookCase): Promise<FirstLookRun> 
     hold: async () => "held",
     decorate: false,
     rivalPages: async () => [],
-    shop: async () => null,
+    shop: async () => (c.onSale ? stockOf(c.onSale) : null),
     metrics: async () => new Map(),
     ask: async (operation) => (operation.endsWith("second-ask") ? c.answers.secondAsk ?? null : c.answers.suggest),
     serp: async (term) => {

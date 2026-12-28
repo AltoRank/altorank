@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressNames, coversWords, identityWords, namingWords, offeredItems, ownPageName, pageNames, productAsked, productWords, sameStem, shopPageAddress, shopPageKey, shopPageKind, withoutSiteName, type OwnPage } from "../own-page-names";
+import { addressNames, coversWords, identityWords, isListingView, namingWords, ownPageName, productWords, sameStem, shopPageAddress, shopPageKey, shopPageKind, withoutSiteName, type OwnPage } from "../own-page-names";
 
 const S = "https://loja-verde.example";
 
@@ -63,11 +63,6 @@ describe("productWords", () => {
     expect(productWords("tea for sleep", "Teas and infusions for sleep")).toEqual(["teas"]);
     expect(productWords("manteiga de cacau para cozinhar", "Manteiga de cacau biológica e farinhas")).toEqual(["manteiga", "cacau"]);
   });
-  it("comes with the product's whole name, for a search that says only part of it", () => {
-    expect(productAsked("melhores óleos para dormir", "catálogo de óleos essenciais, com recomendação")).toEqual({ words: ["oleos"], name: ["oleos", "essenciais"] });
-    expect(productAsked("como dormir melhor", "catálogo de óleos essenciais")).toEqual({ words: [], name: [] });
-  });
-
   it("is empty when the search names nothing the offering does", () => {
     expect(productWords("como dormir melhor", "Chás e infusões")).toEqual([]);
     expect(productWords("shop online", "Online shop")).toEqual([]);
@@ -86,27 +81,15 @@ describe("a shop page's address", () => {
     expect(key("/catalogo?orderby=price")).toBe(key("/catalogo"));
   });
 
+  it("is not a page of its own on a listing's second page, nor for a filter or a search", () => {
+    for (const path of ["/shop/page/2/", "/catalogo/chas/pagina/3", "/shop/teas?page=2", "/shop?paged=2", "/shop?filter_color=green", "/collections/teas?filter.v.price.gte=5", "/shop?s=tea&post_type=product"]) expect(isListingView(S + path), path).toBe(true);
+    for (const path of ["/shop", "/catalogo/chas", "/shop?product_cat=green-tea", "/shop?filter=teas", "/shop/pages", "/produto/pagina-em-branco"]) expect(isListingView(S + path), path).toBe(false);
+  });
+
   it("names the page by its last part, and by the group", () => {
     expect(addressNames(`${S}/catalogo/bem-estar/chas-verdes`)).toEqual([["chas", "verdes"]]);
     expect(addressNames(`${S}/catalogo?categoria=chas-verdes`)).toEqual([["chas", "verdes"]]);
     expect(addressNames(`${S}/catalogo/c-12`)).toEqual([]);
-  });
-});
-
-describe("offeredItems", () => {
-  it("is each thing an offering names, without the words for a listing", () => {
-    expect(offeredItems("catálogo de farinhas biológicas, chás e infusões com aconselhamento")).toEqual([["farinhas", "biologicas"], ["chas"], ["infusoes"], ["aconselhamento"]]);
-    expect(offeredItems("our online shop")).toEqual([]);
-    expect(offeredItems(null)).toEqual([]);
-  });
-});
-
-describe("pageNames", () => {
-  it("is what a page says is on it, whole and each thing it joins, and not what those things are for", () => {
-    expect(pageNames("Teas and candles")).toEqual([["teas", "candles"], ["teas"], ["candles"]]);
-    expect(pageNames("chas-e-infusoes")).toEqual([["chas", "infusoes"], ["chas"], ["infusoes"]]);
-    expect(pageNames("Our cups for tea")).toEqual([["cups", "tea"]]);
-    expect(pageNames("Shop all")).toEqual([]);
   });
 });
 

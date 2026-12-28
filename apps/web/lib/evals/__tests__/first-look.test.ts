@@ -46,6 +46,18 @@ describe("first-look yield on the sample", () => {
     expect(firstLookShortfalls(report)).toEqual([]);
   });
 
+  it("plans from what a shop had on sale, when the run stored it", async () => {
+    const planned = async () => (await runFirstLook(dir, ["thin-site-owner-answer"])).report.runs[0].term;
+    expect(await planned()).toBe("how far in advance to order a wedding cake");
+    edit("thin-site-owner-answer", (c) => {
+      c.onSale = {
+        "how far in advance to order a wedding cake": { state: "empty", url: "https://sugarloft-cakes.example/shop/wedding-cakes" },
+        "how much wedding cake do you need": { state: "live", url: "https://sugarloft-cakes.example/shop/cakes" },
+      };
+    });
+    expect(await planned()).toBe("how much wedding cake do you need");
+  });
+
   it("names no real site: every case is on a reserved example domain", () => {
     for (const c of loadFirstLookCases(SAMPLE)) {
       const hosts = [c.url, ...Object.values(c.serps).flat().map((r) => r.url)].map((u) => new URL(/^https?:/.test(u) ? u : `https://${u}`).hostname);
