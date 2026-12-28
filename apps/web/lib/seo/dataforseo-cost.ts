@@ -11,10 +11,13 @@
 // List prices checked 2026-09-06 against DataForSEO's pricing pages and live
 // calls (private notes, B-api-cost-efficiency): Labs $0.012 a task plus
 // $0.00012 a returned row; Google Ads keyword data on the live queue $0.09 a
-// task; a live organic results page $0.002 per ten results (doubled here: the
-// founder's spec prices a top-10 page at $0.004); the standard queue $0.0006;
-// backlinks $0.02 a call plus rows (the row rate from the 2026-10-01 bills);
-// a rendered instant page $0.0051.
+// task; backlinks $0.02 a call plus rows (the row rate from the 2026-10-01
+// bills); a rendered instant page $0.0051.
+//
+// Google results pages checked 2026-12-27. Since 2026-12-21 the price of the
+// first ten results includes the check for a made-up page: $0.004 live, $0.0012
+// on the standard queue. Each ten after them are $0.002 live, priced here like
+// the first ten.
 
 /** For an endpoint nobody listed here: dear enough that a first look notices. */
 export const UNLISTED_TASK_USD = 0.1;

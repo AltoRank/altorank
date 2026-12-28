@@ -34,11 +34,15 @@ export type RateCard = {
   firstLook: number;
 };
 
-/** Verified 2026-09-02 against live calls and provider_spend. */
+/**
+ * Verified 2026-09-02 against live calls and provider_spend; the two results
+ * pages again on 2026-12-27. DataForSEO doubled the first ten results on
+ * 2026-12-21, when it put the check for a made-up page in the price.
+ */
 export const DEFAULT_RATES: RateCard = {
-  serpQueued: 0.0006,
+  serpQueued: 0.0012,
   backlinksSync: 0.05,
-  dfsPerArticle: 0.002 + 0.09,
+  dfsPerArticle: 0.004 + 0.09,
   modelPerArticle: 0.16,
   geoProbe: 0.0012,
   firstLook: 0.12,
@@ -212,6 +216,8 @@ export interface PricedGroup {
   usd: number;
   /** provider_spend.job (migration 116), when the rows say. */
   job?: string | null;
+  /** Made in the last 30 days, the Operations page's window. Unset when the caller does not split by date. */
+  recent?: boolean;
 }
 
 /**
@@ -239,11 +245,28 @@ export function measuredRates(
   return measuredRatesFromGroups(groups, articles.size, base);
 }
 
+/** What one call costs on average, or null under three priced calls. */
+function averagePrice(groups: readonly PricedGroup[]): number | null {
+  let n = 0;
+  let usd = 0;
+  for (const g of groups) {
+    n += g.priced;
+    usd += g.usd;
+  }
+  return n >= 3 ? usd / n : null;
+}
+
 /**
  * The same from sums (lib/admin/spend-summary.ts), so the card is measured on
  * every recorded call rather than on the rows one read returned.
+ *
+ * A unit price goes by the last 30 days when they hold enough calls, and by
+ * every recorded call otherwise. A provider changes a price overnight, and an
+ * average since the first call takes months to follow.
+ *
  * `modelArticles` is the number of distinct articles priced model calls that
- * write an article (writesArticle) were bought for.
+ * write an article (writesArticle) were bought for. It counts every recorded
+ * call, so the model cost per article is measured on all of them too.
  */
 export function measuredRatesFromGroups(
   groups: readonly PricedGroup[],
@@ -251,14 +274,8 @@ export function measuredRatesFromGroups(
   base: RateCard = DEFAULT_RATES,
 ): { rates: RateCard; measured: Array<keyof RateCard> } {
   const avg = (pred: (g: PricedGroup) => boolean): number | null => {
-    let n = 0;
-    let usd = 0;
-    for (const g of groups) {
-      if (!pred(g)) continue;
-      n += g.priced;
-      usd += g.usd;
-    }
-    return n >= 3 ? usd / n : null;
+    const calls = groups.filter(pred);
+    return averagePrice(calls.filter((g) => g.recent)) ?? averagePrice(calls);
   };
   const rates: RateCard = { ...base };
   const measured: Array<keyof RateCard> = [];

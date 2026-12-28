@@ -90,11 +90,12 @@ export async function checkRankings(
 // The queued path, for the nightly cron
 // ---------------------------------------------------------------------------
 //
-// The same SERP costs $0.002 live (about six seconds), $0.0012 priority
-// (about a minute) and $0.0006 on the standard queue (about five minutes).
-// The cron runs at three in the morning; nothing is waiting on it. It had been
-// paying the live rate for every keyword since it was written - at the
-// 200-keyword cap, $0.40 a night per workspace where $0.12 would do.
+// The same SERP costs $0.004 live (about six seconds), $0.0024 priority
+// (about a minute) and $0.0012 on the standard queue (about five minutes):
+// DataForSEO's prices since 2026-12-21, the check for a made-up page included.
+// The cron runs at three in the morning; nothing is waiting on it. It used to
+// pay the live rate for every keyword - at the 200-keyword cap and today's
+// prices, $0.80 a night per workspace where $0.24 will do.
 //
 // So the cron posts tasks and a second cron collects them. checkRankings()
 // above stays as it is for the interactive path, where a person has pressed

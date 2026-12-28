@@ -379,7 +379,7 @@ export async function getQuota(
  * publish without a plan - and never came back kept costing money every night
  * for articles that could never ship.
  *
- * Cheap per account and unbounded in aggregate: a keyword is under two cents a
+ * Cheap per account and unbounded in aggregate: a keyword is under four cents a
  * month, and nothing ever stops.
  *
  * `no-plan` is the only refusal. `self-host` must always run - that install

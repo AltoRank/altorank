@@ -160,10 +160,10 @@ describe("spend recording", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ status_code: 20000, cost: 0.0006, tasks: [{ id: "t", status_code: 20100, status_message: "Task Created.", result: null }] }),
+      json: async () => ({ status_code: 20000, cost: 0.0012, tasks: [{ id: "t", status_code: 20100, status_message: "Task Created.", result: null }] }),
     })) as unknown as typeof fetch);
     process.env.DATAFORSEO_API_KEY = "x";
-    await expect(post("/serp/google/organic/task_post", [{}])).resolves.toMatchObject({ cost: 0.0006 });
+    await expect(post("/serp/google/organic/task_post", [{}])).resolves.toMatchObject({ cost: 0.0012 });
   });
 
   it("records through the armed reporter when one is set", async () => {

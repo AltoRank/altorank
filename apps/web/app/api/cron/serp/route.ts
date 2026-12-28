@@ -145,9 +145,9 @@ async function run(request: Request) {
 
         /**
          * Post, don't wait. This used to call the live SERP endpoint for every
-         * keyword and process the answers here - $0.002 a keyword for a
+         * keyword and process the answers here - $0.004 a keyword for a
          * six-second turnaround that nothing at three in the morning needs.
-         * The standard queue is $0.0006 for the same SERP; cron/serp-collect
+         * The standard queue is $0.0012 for the same SERP; cron/serp-collect
          * picks the results up twenty minutes later. See lib/seo/serp.ts.
          */
         const { posted, failed } = await postRankingTasks(
