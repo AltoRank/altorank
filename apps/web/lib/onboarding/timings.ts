@@ -56,8 +56,9 @@ export const TIMED_STAGES = [
   "pages",
   "link_pool",
   "plan",
-  // A first look's ranking (./first-look-plan.ts): the rivals' sitemaps, the one suggestion call, the volumes for what it added.
+  // A first look's ranking (./first-look-plan.ts): the rivals' sitemaps, a shop's own listings, the one suggestion call, the volumes for what it added.
   "rival_pages",
+  "shop_pages",
   "suggest",
   "suggest_metrics",
   "results_pages",

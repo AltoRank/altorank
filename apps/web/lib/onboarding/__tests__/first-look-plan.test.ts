@@ -10,6 +10,8 @@ const decorate = vi.fn(async (..._a: unknown[]) => ({ classified: 0, questioned:
 vi.mock("../plan", () => ({ decoratePlannedKeywords: (...a: unknown[]) => decorate(...a) }));
 
 import { HARD_MAX_READS, MAX_RESULTS_READS, planFirstLook } from "../first-look-plan";
+import { replayOf, replayRow } from "../first-look-replay";
+import type { OnSale } from "../shop-stock";
 import { BudgetRefusedError } from "@/lib/billing/spend-scope";
 import { contextKey, readOpportunity } from "@/lib/keyword-research/opportunity";
 import type { SerpData } from "@/lib/seo/brief-data";
@@ -67,7 +69,7 @@ function setup(over: { keywords?: Row[]; calendar?: Row[] } = {}) {
   });
 }
 const NOW = new Date("2026-10-25T12:00:00Z");
-const base = () => ({ firstLook: { serps: new Map<string, SerpData>() }, weeklyLimit: 2, rivalPages: async () => [], metrics: async () => new Map(), now: NOW });
+const base = () => ({ firstLook: { serps: new Map<string, SerpData>() }, weeklyLimit: 2, rivalPages: async () => [], shop: async () => null, metrics: async () => new Map(), now: NOW });
 // The clock is the plan's date: a brief is read back only while it is under
 // thirty days old (`readOpportunity`), so on the real clock every assertion
 // on a stored brief began failing thirty days after NOW (2026-11-24). Only
@@ -477,5 +479,121 @@ describe("planFirstLook", () => {
     expect(out.plan.map((p) => p.term)).toEqual(["housing grant deadline"]);
     const prompt = ask.mock.calls[0][1] as string;
     expect(prompt).not.toContain("housing grant documents (");
+  });
+});
+
+// A shop's first article (2026-12-28) was about products it names on its
+// homepage and does not sell online, chosen over topics about ones it does.
+describe("a shop's topics", () => {
+  const S = "https://fern-finch.example";
+  const SHOP = { name: "Fern & Finch", description: "Teas, candles and diffusers.", offerings: ["Teas", "Candles", "Diffusers"], conversionUrl: `${S}/shop` };
+  const site = (business: Record<string, unknown> = SHOP) => memoryDb({
+    workspaces: [{ ...WS, domain: "fern-finch.example", business_profile: business }],
+    keywords: [], calendar_entries: [], site_pages: [],
+  });
+  const has = (states: Record<string, OnSale>) => async () => ({ has: async (topics: readonly { query: string }[]) => new Map(topics.map((t) => [t.query, states[t.query] ?? { state: "unknown" as const }])) });
+  const EMPTY: OnSale = { state: "empty", url: `${S}/shop/diffusers` };
+  const LIVE: OnSale = { state: "live", url: `${S}/shop/teas` };
+  const oil = topic("how to clean a diffuser", { fit: 5, offering: "Diffusers" });
+  const tea = topic("how to store loose leaf tea", { fit: 4, offering: "Teas" });
+  const wool = topic("how to wash a wool blanket", { fit: 5, offering: "Wool blankets" });
+  const plan = (db: ReturnType<typeof site>["db"], topics: unknown[], states: Record<string, OnSale>, over: Record<string, unknown> = {}) => {
+    const serp = vi.fn(async (t: string) => articles(t));
+    return planFirstLook(db, "ws1", { ...base(), ask: reply(topics), serp, shop: has(states), ...over }).then((out) => ({ out, serp }));
+  };
+
+  it("plans one it has a page with the products for, ahead of a better score for an empty page, and sends the reader there", async () => {
+    const { db } = site();
+    const { out, serp } = await plan(db, [oil, tea], { [oil.query]: EMPTY, [tea.query]: LIVE });
+    expect(out.plan.map((p) => p.term)).toEqual([tea.query]);
+    expect(out.plan[0].brief?.conversionPath).toBe(`${S}/shop/teas`);
+    // Nothing is bought for the other.
+    expect(serp.mock.calls.map(([t]) => t)).toEqual([tea.query]);
+    expect(out.summary.shop).toEqual({ empty: 1, live: 1 });
+    expect(out.summary.rejected).toEqual({});
+  });
+
+  it("puts one it has products for before a better score for an empty page when there is room for both", async () => {
+    hold.mockResolvedValue("open");
+    const { out } = await plan(site().db, [oil, tea], { [oil.query]: EMPTY, [tea.query]: LIVE }, { maxEntries: 2 });
+    expect(out.plan.map((p) => p.term)).toEqual([tea.query, oil.query]);
+  });
+
+  it("asks about the best topics first: only so many of the shop's pages are opened for them", async () => {
+    const asked: string[] = [];
+    const shop = async () => ({ has: async (topics: readonly { query: string }[]) => { asked.push(...topics.map((t) => t.query)); return new Map<string, OnSale>(); } });
+    const weak = topic("what is a caravan of tea", { fit: 2, offering: "Teas" });
+    await plan(site().db, [weak, tea, oil], {}, { shop });
+    expect(asked).toEqual([oil.query, tea.query, weak.query]);
+  });
+
+  it("still plans the held-back one when nothing else can be", async () => {
+    const { out } = await plan(site().db, [oil, topic("rivalaid tea review", { kind: "brand" })], { [oil.query]: EMPTY });
+    expect(out.plan.map((p) => p.term)).toEqual([oil.query]);
+    // To the page of everything: not to the empty one.
+    expect(out.plan[0].brief?.conversionPath).toBe(`${S}/shop`);
+  });
+
+  it("holds back a product with no page only while another has one", async () => {
+    const missing: OnSale = { state: "missing" };
+    expect((await plan(site().db, [wool, tea], { [wool.query]: missing, [tea.query]: LIVE })).out.plan[0].term).toBe(tea.query);
+    // No topic matched a page: the shop's names are not ours to read.
+    expect((await plan(site().db, [wool, tea], { [wool.query]: missing })).out.plan[0].term).toBe(wool.query);
+  });
+
+  it("leaves a page the owner chose for another reason", async () => {
+    const booking = { ...SHOP, conversionUrl: `${S}/book-a-tasting` };
+    expect((await plan(site(booking).db, [tea], { [tea.query]: LIVE })).out.plan[0].brief?.conversionPath).toBe(`${S}/book-a-tasting`);
+    expect((await plan(site({ ...SHOP, conversionUrl: null }).db, [tea], { [tea.query]: LIVE })).out.plan[0].brief?.conversionPath).toBe(`${S}/shop/teas`);
+  });
+
+  it("does not offer a held-back one as a choice, nor hold it for the trial", async () => {
+    const more = ["green tea or black tea", "how long does rooibos keep"].map((q) => topic(q, { fit: 3, offering: "Teas" }));
+    const states = { [oil.query]: EMPTY, [tea.query]: LIVE, [more[0].query]: LIVE, [more[1].query]: LIVE };
+    let stocked: Promise<number> = Promise.resolve(0);
+    const { out, serp } = await plan(site().db, [oil, tea, ...more], states, { choices: 3, stockInBackground: (p: Promise<number>) => { stocked = p; } });
+    await stocked;
+    expect(out.choices?.map((c) => c.term)).not.toContain(oil.query);
+    expect(serp.mock.calls.map(([t]) => t)).not.toContain(oil.query);
+  });
+
+  it("still offers a choice when every topic is held back", async () => {
+    const reed = topic("how long do reed diffusers last", { fit: 4, offering: "Diffusers" });
+    const { out } = await plan(site().db, [oil, reed], { [oil.query]: EMPTY, [reed.query]: EMPTY }, { choices: 3 });
+    expect(out.choices?.map((c) => c.term)).toEqual([oil.query, reed.query]);
+  });
+
+  it("takes, of two as good, the one it has products for", async () => {
+    const first = topic("how to sleep better", { fit: 4, offering: "Teas" });
+    expect((await plan(site().db, [first, tea], { [tea.query]: LIVE })).out.plan[0].term).toBe(tea.query);
+    expect((await plan(site().db, [first, tea], {})).out.plan[0].term).toBe(first.query);
+  });
+
+  it("asks about the second ask's topics too", async () => {
+    const answers = replies([topic("rivalaid tea review", { kind: "brand" })], [oil, tea]);
+    const { out } = await plan(site().db, [], { [oil.query]: EMPTY, [tea.query]: LIVE }, { ask: answers });
+    expect(out.summary.secondAsk?.suggested).toBe(2);
+    expect(out.plan.map((p) => p.term)).toEqual([tea.query]);
+  });
+
+  it("keeps what the shop had with the run, and replays it", async () => {
+    const { out } = await plan(site().db, [oil, tea], { [oil.query]: EMPTY, [tea.query]: LIVE });
+    const row = replayRow({ runId: "r", workspaceId: "ws1", languageCode: "en", locationCode: 2586, result: out });
+    const stored = JSON.parse(JSON.stringify(row)) as typeof row;
+    expect(stored.asked.onSale).toEqual({ [oil.query]: EMPTY, [tea.query]: LIVE });
+    const again = await planFirstLook(site().db, "ws1", { ...base(), ...replayOf(stored) });
+    expect(again.plan.map((p) => p.term)).toEqual([tea.query]);
+    expect(again.summary.shop).toEqual(out.summary.shop);
+    // Only what is asked: a topic of a later ask is counted once.
+    expect([...(await (await replayOf(stored).shop()).has([tea, { query: "never asked", offering: "" }]))]).toEqual([[tea.query, LIVE], ["never asked", { state: "unknown" }]]);
+  });
+
+  it("plans as before when the shop's pages cannot be read", async () => {
+    const fail = async () => { throw new Error("no route"); };
+    for (const shop of [fail, async () => ({ has: fail })]) {
+      const { out } = await plan(site().db, [oil, tea], {}, { shop });
+      expect(out.plan[0].term).toBe(oil.query);
+      expect(out.summary.shop).toBeUndefined();
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listedProducts, mayShow, pageIsFor, readPage, shopLinks } from "../shop-listing";
+import { listedProducts, mayShow, pageIsFor, readPage, sellsProducts, shopLinks } from "../shop-listing";
 
 const D = "loja-verde.example";
 const S = `https://${D}`;
@@ -20,7 +20,7 @@ describe("listedProducts", () => {
 describe("shopLinks", () => {
   it("is every page of the shop a page links to, with what the link calls it, and the menus' too when asked", () => {
     const html = shell("Início", "Início", `<a href="/catalogo/c-12">Chás e infusões</a><a href="/sobre">Sobre</a>`).replace("<nav>", `<nav><a href="/catalogo">Tudo</a>`);
-    expect(shopLinks(html, `${S}/`, D)).toEqual([{ url: `${S}/catalogo/c-12`, kind: "category", words: expect.arrayContaining(["chas", "infusoes"]), names: [["chas", "infusoes"]] }]);
+    expect(shopLinks(html, `${S}/`, D)).toEqual([{ url: `${S}/catalogo/c-12`, kind: "category", words: expect.arrayContaining(["chas", "infusoes"]), names: [["chas", "infusoes"], ["chas"], ["infusoes"]] }]);
     expect(shopLinks(html, `${S}/`, D, { menus: true }).map((l) => `${l.kind} ${new URL(l.url).pathname}`)).toEqual([
       "catalogue /catalogo", "product /produto/chaleira-de-ferro", "category /catalogo/c-12", "product /produto/caneca-azul",
     ]);
@@ -37,9 +37,25 @@ describe("shopLinks", () => {
     expect(listedProducts(broken, `${S}/shop`, D)).toEqual([{ url: `${S}/shop/p/cedar`, words: ["shop", "cedar"] }]);
   });
 
+  it("reads a link's address, not a script's", () => {
+    const html = `<a class="card" :href="'/collections/' + card.id" data-href="/shop/later">Teas</a><a class="card"href="/shop/teas">Teas</a>`;
+    expect(shopLinks(html, `${S}/shop`, D).map((l) => l.url)).toEqual([`${S}/shop/teas`]);
+  });
+
   it("does not take a theme's own element for the page's header", () => {
     const html = `<header-menu><a href="/shop">Shop</a></header-menu><main>${card("cha-verde", "Chá verde")}</main>`;
     expect(listedProducts(html, `${S}/shop`, D)).toHaveLength(1);
+  });
+});
+
+describe("sellsProducts", () => {
+  it("is products with prices, in the page and not its menus", () => {
+    const cards = card("cha-verde", "Chá verde") + card("cha-preto", "Chá preto") + card("rooibos", "Rooibos");
+    const sells = (main: string, extra = "") => sellsProducts(shell("Chás", "Chás", main) + extra, `${S}/catalogo/chas`, D);
+    expect(sells(`${cards}<p>12,90 €</p><p>€8</p><p><b>249</b> <i>TL</i></p>`)).toBe(true);
+    expect(sells(cards)).toBe(false);
+    expect(sells(`${cards}<p>12,90 €</p>`, "<footer>€10 €20 €30</footer>")).toBe(false);
+    expect(sells("<p>€10 €20 €30</p>")).toBe(false);
   });
 });
 

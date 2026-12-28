@@ -159,6 +159,7 @@ export async function runFirstLookCase(c: FirstLookCase): Promise<FirstLookRun> 
     hold: async () => "held",
     decorate: false,
     rivalPages: async () => [],
+    shop: async () => null,
     metrics: async () => new Map(),
     ask: async (operation) => (operation.endsWith("second-ask") ? c.answers.secondAsk ?? null : c.answers.suggest),
     serp: async (term) => {

@@ -48,6 +48,10 @@
 // suggestions still unread are read for the trial's week (`stock`), behind
 // the article and out of its way: only the bar counts here, never a floor.
 //
+// For a shop, topics about products it has no page for wait behind the rest
+// (./shop-stock.ts): the first article of one was about products its homepage
+// names and its page for them does not show. They are read last, not removed.
+//
 // So a first look that read at least one results page a hard rule did not
 // remove for good plans an article. No source is ever invented: the last
 // rung's brief cites nothing (`uncitedBrief`).
@@ -68,6 +72,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readOwnPages } from "./own-pages";
+import { readShopStock, type OnSale, type ShopInput, type ShopStock } from "./shop-stock";
 import { readIntentLeaders, type IntentLeader } from "@/lib/keyword-research/intent-leaders";
 import { PRE_TRIAL_DRAFTS, planHold, type PlanHold } from "@/lib/billing/trial-hold";
 import { isBudgetRefusal, withStage } from "@/lib/billing/spend-scope";
@@ -123,6 +128,7 @@ import { fetchAdvancedSerp, type SerpData } from "@/lib/seo/brief-data";
 import { hasDataForSEOCredentials } from "@/lib/seo/client";
 import { classifyIntent } from "@/lib/seo/intent";
 import { looksLikePost, readSiteUrls } from "@/lib/seo/site-urls";
+import { shopPageKind } from "@/lib/content/own-page-names";
 import { localeLabels, marketName } from "./locale";
 import { decoratePlannedKeywords, type PlannedEntry } from "./plan";
 import { nextOpenDates, PLAN_MAX_ENTRIES } from "./plan-limits";
@@ -174,6 +180,8 @@ export interface FirstLookSummary {
   extendedReads?: number;
   /** The second ask, when it was made: the searches it added and how many of their pages were read. */
   secondAsk?: { suggested: number; read: number };
+  /** For a shop: the topics that name a product, by what it has of them (./shop-stock.ts). */
+  shop?: Partial<Record<Exclude<OnSale["state"], "unknown">, number>>;
   /** No results page could be read: one unread topic was proposed to the owner. */
   proposed?: boolean;
   /** What ended the reading early, when something did. */
@@ -234,8 +242,8 @@ export interface FirstLookPlanResult {
   choices?: PlannedChoice[];
   /** Every results page read, in the order read. */
   reads: FirstLookRead[];
-  /** What each ask returned, as parsed: with `reads`, the run replayed for free. */
-  asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[]; fingerprint?: string };
+  /** What each ask returned, as parsed, and what a shop has of it: with `reads`, the run replayed for free. */
+  asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[]; fingerprint?: string; onSale?: Record<string, OnSale> };
 }
 
 /** A topic the owner can pick for the first article (./topic-choice.ts). */
@@ -274,6 +282,8 @@ export interface FirstLookPlanOptions {
   hold?: () => Promise<PlanHold>;
   /** What the site already answers; tests pass their own. */
   ownPages?: typeof readOwnPages;
+  /** What a shop has on sale; tests and the replay pass their own. */
+  shop?: (input: ShopInput) => Promise<ShopStock | null>;
   /** Everything live, drafted or scheduled on the site; tests pass their own. */
   owners?: () => Promise<IntentLeader[]>;
   /** The planned topics' owner questions; `false` skips them (the replay). */
@@ -420,6 +430,13 @@ export async function planFirstLook(
   const rivals = [...new Set([...(business?.competitors ?? []), ...(business?.searchRivals ?? [])].map((r) => r.trim().toLowerCase()).filter((r) => /\./.test(r)))].slice(0, RIVALS_READ);
   const rivalPages = fixture || saved.length ? [] : await timed("rival_pages", () => (opts.rivalPages ?? readRivalPages)(rivals)).catch(() => []);
 
+  // A shop's listings, opened while the model thinks of topics: read once
+  // here, asked about each topic below. Never in the way of a plan.
+  const shop = fixture ? Promise.resolve(null) : timed("shop_pages", () => (opts.shop ?? readShopStock)({ domain, business, pages: own.pages })).catch((err: unknown) => {
+    console.warn(`[first look] the shop's pages could not be read: ${err instanceof Error ? err.message : err}`);
+    return null;
+  });
+
   // --- 1. Suggest ---------------------------------------------------------------
   let topics: SuggestedTopic[];
   // The first ask came back with no topic: cut off inside its first one, or
@@ -484,6 +501,38 @@ export async function planFirstLook(
   };
   admit(topics, "suggested");
 
+  // For a shop, what it has of each topic that names a product. Without
+  // asking, a shop's first article was about products its homepage names and
+  // its category for them does not show.
+  const onSale = new Map<string, OnSale>();
+  const lookOnShelves = async () => {
+    try {
+      // The best first: only so many pages are opened for them.
+      const toAsk = candidates.filter((c) => !onSale.has(c.topic.query)).sort((a, b) => b.score.total - a.score.total);
+      const found = await (await shop)?.has(toAsk.map((c) => c.topic));
+      for (const [query, has] of found ?? []) {
+        onSale.set(query, has);
+        if (has.state === "unknown") continue;
+        summary.shop = { ...summary.shop, [has.state]: (summary.shop?.[has.state] ?? 0) + 1 };
+        asked.onSale = { ...asked.onSale, [query]: has };
+      }
+    } catch (err) {
+      console.warn(`[first look] what the shop has on sale: ${err instanceof Error ? err.message : err}`);
+    }
+  };
+  const stateOf = (c: Candidate) => onSale.get(c.topic.query)?.state;
+  /**
+   * Read last, and used only when nothing else is left: the shop's page for
+   * the products is empty, or no page we know of is about them while one is
+   * about another topic's. Never removed: a wrong answer here costs a topic
+   * its turn, not the plan.
+   */
+  const heldBack = (c: Candidate) => stateOf(c) === "empty" || (stateOf(c) === "missing" && Boolean(summary.shop?.live));
+  const inOrder = (a: Candidate, b: Candidate) => Number(heldBack(a)) - Number(heldBack(b));
+  /** Between two as good, the one it has products for, then the one suggested first. */
+  const inTurn = (a: Candidate, b: Candidate) => Number(stateOf(b) === "live") - Number(stateOf(a) === "live") || a.order - b.order;
+  const shelves = lookOnShelves();
+
   // Volumes for the searches the model added, in one lookup. Best effort: a
   // search the index does not know keeps its neutral demand.
   const unmeasured = candidates.filter((c) => !c.row && !fixture).map((c) => c.topic.query);
@@ -499,13 +548,23 @@ export async function planFirstLook(
       console.warn(`[first look] volumes for suggested topics: ${err instanceof Error ? err.message : err}`);
     }
   }
+  await shelves;
 
   // --- 3. Read the results pages of the best, while reading can change the pick
   const named = namedBusinesses(business);
   const serpOf = opts.serp ?? ((term: string, at: typeof locale) => fetchAdvancedSerp(term, at, { rich: true }));
+  // Where the article sends its reader: the shop's page with the products it
+  // is about, when the profile's own is only the homepage or everything it
+  // sells. A page the owner chose for another reason stays.
+  const target = business?.conversionUrl ?? null;
+  const general = !target || shopPageKind(target) === "catalogue" || /^(?:https?:\/\/)?[^/]+\/?$/i.test(target);
+  const briefContext = (c: Candidate) => {
+    const has = onSale.get(c.topic.query);
+    return { fingerprint, domain, conversionUrl: general && has?.state === "live" ? has.url : target, now: opts.now, market };
+  };
   const briefFor = (c: Candidate, how: { rung: FirstLookRung; borrowed?: BorrowedEvidence | null }): Opportunity | null => {
     const chosen: ChosenTopic = { topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages };
-    return topicBrief(chosen, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now, market, ...how });
+    return topicBrief(chosen, { ...briefContext(c), ...how });
   };
   const accepted: Candidate[] = [];
   // Removed as providers' pages, read and scored all the same: the floor's choice.
@@ -517,7 +576,7 @@ export async function planFirstLook(
   // The run's budget refused a results page: nothing more is bought.
   let budgetStopped = false;
   const done = () => summary.resultsRead + summary.resultsFailed;
-  const byPromise = (a: Candidate, b: Candidate) => bestCase(b.score) - bestCase(a.score) || b.score.total - a.score.total || a.order - b.order;
+  const byPromise = (a: Candidate, b: Candidate) => inOrder(a, b) || bestCase(b.score) - bestCase(a.score) || b.score.total - a.score.total || inTurn(a, b);
   const unread = () => candidates.filter((c) => !c.page).sort(byPromise);
   // Searches whose results page the provider did not answer for. Out of the
   // reading, and kept: one of them is what is proposed when none was read.
@@ -526,9 +585,12 @@ export async function planFirstLook(
   // the best there is; the others only have to pass.
   const enough = Math.max(room, opts.choices ?? 0);
   const settledEnough = () => {
+    const next = unread()[0];
+    // Only topics the shop has no products for are left to read: an owner
+    // with one topic that passed gets that one, not a choice with those.
+    if (next && heldBack(next) && accepted.filter((c) => !heldBack(c)).length >= room) return true;
     if (accepted.length < enough) return false;
     const floor = [...accepted].sort((a, b) => b.score.total - a.score.total)[room - 1].score.total;
-    const next = unread()[0];
     return !next || bestCase(next.score) <= floor;
   };
   const pastDeadline = () => {
@@ -600,7 +662,8 @@ export async function planFirstLook(
       const pastCap = done() >= cap;
       if (pastCap && accepted.length) break;
       if (pastDeadline()) break;
-      const round = unread().slice(0, pastCap ? RESULTS_ROUND : Math.min(RESULTS_ROUND, cap - done()));
+      const left = unread();
+      const round = left.filter((c) => inOrder(c, left[0]) === 0).slice(0, pastCap ? RESULTS_ROUND : Math.min(RESULTS_ROUND, cap - done()));
       if (!round.length) break;
       opts.onProgress?.({ checking: round.map((c) => c.topic.query), judged: summary.resultsRead, qualified: accepted.length });
       await Promise.all(round.map((c) => readOne(c, pastCap)));
@@ -642,6 +705,7 @@ export async function planFirstLook(
     const before = summary.resultsRead;
     summary.secondAsk = { suggested: more.length, read: 0 };
     admit(more, "second_ask");
+    await lookOnShelves();
     await readPages(done() + SECOND_ASK_TOPICS);
     summary.secondAsk.read = summary.resultsRead - before;
   }
@@ -658,7 +722,7 @@ export async function planFirstLook(
   // of 2026-11-16), or, for a search with none, the articles that rank for
   // a closely related search read in this run (`relatedEvidence`).
   const floorPool = [...crowded, ...uncited].sort((a, b) =>
-    Number(asksQuestion(b.topic.query, languageCode)) - Number(asksQuestion(a.topic.query, languageCode)) || b.score.total - a.score.total || a.order - b.order);
+    inOrder(a, b) || Number(asksQuestion(b.topic.query, languageCode)) - Number(asksQuestion(a.topic.query, languageCode)) || b.score.total - a.score.total || a.order - b.order);
   if (!accepted.length) {
     for (const c of floorPool) {
       if (accepted.length >= room) break;
@@ -682,7 +746,7 @@ export async function planFirstLook(
     // list of them.
     if (!accepted.length && floorPool.length) {
       const c = floorPool[0];
-      c.brief = uncitedBrief({ topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages }, { fingerprint, domain, conversionUrl: business?.conversionUrl ?? null, now: opts.now, market });
+      c.brief = uncitedBrief({ topic: c.topic, score: c.score, volume: c.volume, difficulty: c.difficulty, page: c.page!, organicUrls: c.organicUrls ?? [], organicPages: c.organicPages }, briefContext(c));
       c.rung = "uncited";
       accepted.push(c);
     }
@@ -690,7 +754,7 @@ export async function planFirstLook(
   }
 
   // Each floor sorted its own way; the bar's picks by score.
-  if (!summary.floor) accepted.sort((a, b) => b.score.total - a.score.total || a.order - b.order);
+  if (!summary.floor) accepted.sort((a, b) => inOrder(a, b) || b.score.total - a.score.total || inTurn(a, b));
   if (!accepted.length) {
     // The results provider answered none of the pages, or the deadline came
     // before one was read: ours. Not a reason to show nothing, though. The
@@ -806,7 +870,7 @@ export async function planFirstLook(
     let at = accepted.length;
     const until = Date.now() + STOCK_MS;
     while (ready < TRIAL_WEEK_FLOOR && !budgetStopped && done() < HARD_MAX_READS && Date.now() < until) {
-      const round = unread().slice(0, Math.min(RESULTS_ROUND, HARD_MAX_READS - done()));
+      const round = unread().filter((c) => stateOf(c) !== "empty").slice(0, Math.min(RESULTS_ROUND, HARD_MAX_READS - done()));
       if (!round.length) break;
       const failedBefore = summary.resultsFailed;
       await Promise.all(round.map((c) => readOne(c, false)));

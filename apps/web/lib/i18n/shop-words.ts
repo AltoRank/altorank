@@ -5,8 +5,9 @@
 // A shop's addresses and titles are built from a small vocabulary that names
 // no product: `/catalogo/chas`, `/product-category/teas`, "Shop all". The
 // check that a link's text describes the page it opens
-// (lib/content/link-text.ts) tells those words from the ones that say what is
-// sold.
+// (lib/content/link-text.ts), and the one that a shop has the products a topic
+// is about (lib/onboarding/shop-stock.ts), tell those words from the ones that
+// say what is sold.
 //
 // Folded (lower case, no marks), in the languages the site read recognises
 // pages in (lib/audit/site-extract.ts ROLE_LANGUAGES). A word missing here is
@@ -90,13 +91,23 @@ export const FUNCTION_WORDS: ReadonlySet<string> = new Set([
   "het", "een", "van", "voor", "met", "naar", "zonder", "zijn", "welke", "hoe", "wat",
 ]);
 
+/** Words that join two names: "chás e infusões", "Tees und Kerzen". */
+export const NAME_JOINS: ReadonlySet<string> = new Set(["and", "or", "e", "ed", "o", "y", "et", "ou", "und", "oder", "ve", "veya", "en"]);
+
 /**
  * Words that end the name of one thing on sale and start something else:
  * "chás e infusões", "suplementos para desporto", "teas with free delivery".
  * "De" and its kin do not: "manteiga de cacau" is one product.
  */
 export const NAME_BREAKS: ReadonlySet<string> = new Set([
-  "and", "or", "for", "with", "without", "from", "in", "on", "e", "ed", "o", "per", "con", "senza", "y", "para", "sin", "en",
-  "et", "ou", "pour", "avec", "sans", "und", "oder", "fur", "fuer", "mit", "ohne", "ve", "veya", "icin", "ile", "com", "sem", "em",
-  "en", "voor", "met", "zonder", "of",
+  ...NAME_JOINS,
+  "for", "with", "without", "from", "in", "on", "per", "con", "senza", "para", "sin",
+  "pour", "avec", "sans", "fur", "fuer", "mit", "ohne", "icin", "ile", "com", "sem", "em",
+  "voor", "met", "zonder", "of",
 ]);
+
+/** Currencies written in letters beside an amount; the rest have a sign. */
+const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "TRY", "TL", "BRL", "PLN", "zł", "SEK", "NOK", "DKK", "kr", "CZK", "Kč", "RON", "lei", "INR", "Rs", "AED", "SAR", "ر\\.س", "د\\.إ"].join("|");
+
+/** An amount of money as a shop writes it: "12,90 €", "$8", "249 TL", "CHF 15". */
+export const PRICE = new RegExp(`(?:\\p{Sc}|(?<!\\p{L})(?:${CURRENCIES}))\\s?\\d|\\d\\s?(?:\\p{Sc}|(?:${CURRENCIES})(?!\\p{L}))`, "gu");

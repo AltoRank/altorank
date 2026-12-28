@@ -22,6 +22,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { IntentLeader } from "@/lib/keyword-research/intent-leaders";
+import type { OwnPage } from "@/lib/content/own-page-names";
 
 export interface OwnPages {
   /** Pages with a title, for the prompt's list. */
@@ -32,9 +33,11 @@ export interface OwnPages {
   questions: string[];
   /** The searches those pages own, to compare a proposed search with. */
   owned: IntentLeader[];
+  /** Every page, by address: what a shop is known to have (./shop-stock.ts). */
+  pages: OwnPage[];
 }
 
-export const EMPTY_OWN_PAGES: OwnPages = { titled: [], slugs: [], questions: [], owned: [] };
+export const EMPTY_OWN_PAGES: OwnPages = { titled: [], slugs: [], questions: [], owned: [], pages: [] };
 
 type SitePageRow = { url: string; path?: string | null; title?: string | null; h1?: string | null; keyword?: string | null; extract?: unknown };
 type LinkTargetRow = { url: string; path?: string | null; title?: string | null };
@@ -74,6 +77,7 @@ export function ownPagesFrom(sitePages: readonly SitePageRow[], linkTargets: rea
   const slugs: string[] = [];
   const questions: string[] = [];
   const owned: IntentLeader[] = [];
+  const pages: OwnPage[] = [];
   const seenPath = new Set<string>();
   const seenSlug = new Set<string>();
   const seenQuestion = new Set<string>();
@@ -93,6 +97,7 @@ export function ownPagesFrom(sitePages: readonly SitePageRow[], linkTargets: rea
     const title = (row.title || row.h1 || "").trim();
     const slug = slugWords(row.path || row.url);
     if (first) {
+      pages.push({ url: row.url, title: row.title ?? null, h1: row.h1 ?? null });
       if (title) {
         titled.push({ title, path: row.path ?? row.url });
         own(titleHead(title), row.url);
@@ -118,7 +123,7 @@ export function ownPagesFrom(sitePages: readonly SitePageRow[], linkTargets: rea
       own(k.replace(/[?؟？]+$/, "").trim(), row.url);
     }
   }
-  return { titled, slugs, questions, owned };
+  return { titled, slugs, questions, owned, pages };
 }
 
 /**

@@ -19,7 +19,7 @@ const providers = (term: string): SerpData => ({
   organic: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ rank: n, title: `${term} | Installer ${n} | Book now`, url: `https://installer-${n}.example/`, description: `${term} done for you. Call us`, domain: `installer-${n}.example`, wordCount: 300 })),
   peopleAlsoAsk: [], aiOverview: null,
 });
-const options = { firstLook: { serps: new Map<string, SerpData>() }, weeklyLimit: 2, hold: async () => "held" as const, decorate: false as const, rivalPages: async () => [], metrics: async () => new Map(), now: new Date("2026-11-20T12:00:00Z") };
+const options = { firstLook: { serps: new Map<string, SerpData>() }, weeklyLimit: 2, hold: async () => "held" as const, decorate: false as const, rivalPages: async () => [], shop: async () => null, metrics: async () => new Map(), now: new Date("2026-11-20T12:00:00Z") };
 
 describe("a first look's reads, kept for replay", () => {
   it("stores the topics asked and each page read, compact, and replays to the same plan with nothing bought", async () => {
