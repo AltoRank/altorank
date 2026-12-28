@@ -98,3 +98,30 @@ describe("buildSystemPrompt — the site the article is for", () => {
     expect(buildSystemPrompt({ keyword: "x", output: { faq: true } })).toContain("Do not add a FAQ section");
   });
 });
+
+// A shop's first article matched its products to named illnesses and told the
+// reader how to use them in a bath, with no source.
+describe("buildSystemPrompt — what a health article may say without a source", () => {
+  const rule = "Name an illness, a symptom or a complaint only in a sentence that links to the page saying it";
+  const sensitive = (kind: "health" | "legal") => ({ kind, evidence: "the topic names it" });
+
+  it("is asked of a health topic, and says the sentence is cut otherwise", () => {
+    const p = buildSystemPrompt({ keyword: "essential oils", sensitive: sensitive("health") });
+    expect(p).toContain("THIS IS A HEALTH TOPIC");
+    expect(p).toContain(rule);
+    expect(p).toContain("no dose, number of drops, dilution");
+    expect(p).toContain("is taken out after you write");
+  });
+
+  it("is asked conditionally in a language where no list says what the topic is", () => {
+    const p = buildSystemPrompt({ keyword: "etherische olie", language: "Dutch" });
+    expect(p).toContain("IF THIS SUBJECT TOUCHES HEALTH");
+    expect(p).toContain(rule);
+    expect(buildSystemPrompt({ keyword: "etherische olie", language: "Dutch", refreshOf: { existingHtml: "<p>x</p>", brief: "Add prices." } })).not.toContain(rule);
+  });
+
+  it("is not asked of any other topic", () => {
+    expect(buildSystemPrompt({ keyword: "open source seo tools" })).not.toContain(rule);
+    expect(buildSystemPrompt({ keyword: "divorce lawyer", sensitive: sensitive("legal") })).not.toContain(rule);
+  });
+});

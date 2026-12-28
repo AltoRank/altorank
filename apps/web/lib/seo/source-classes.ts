@@ -98,6 +98,9 @@ export const BLOCKED_CLASSES: ReadonlySet<SourceClass> = new Set<SourceClass>(["
 /** Sites a figure may be quoted from. Everything else is held back. */
 export const FIGURE_CLASSES: ReadonlySet<SourceClass> = new Set<SourceClass>(["information", "own"]);
 
+/** Sites that sell what an article is about, whoever they are: none of them is the source of a claim about its effect on health. */
+export const SELLER_CLASSES: ReadonlySet<SourceClass> = new Set<SourceClass>(["own", "same_service", "named_rival", "supplier_retailer"]);
+
 /** The classes the model may answer with. `own` and `named_rival` are code's alone. */
 export const MODEL_CLASSES = ["same_service", "information", "supplier_retailer", "other"] as const;
 export type ModelClass = (typeof MODEL_CLASSES)[number];

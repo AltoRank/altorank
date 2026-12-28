@@ -445,6 +445,22 @@ export function refreshLengthBudget(existingHtml: string): { current: number; ma
 }
 
 /**
+ * What a health article may say without a source (lib/content/health-claims.ts
+ * takes out what the writer wrote anyway). A shop's first article matched its
+ * products to named illnesses and gave an unsafe instruction for a bath.
+ */
+const HEALTH_SOURCE_RULES = [
+  "- Name an illness, a symptom or a complaint only in a sentence that links to the page saying it: a public health",
+  "  body, a medicines regulator or a published study. That a product, a plant or a habit treats, relieves or",
+  "  prevents one, or is used for it, is a medical claim. With no such page, leave it out, from headings, tables and",
+  "  questions too, and write what the thing is, how it is made, what sets one apart from another and how to choose.",
+  "  The article may name its own subject; what is said to help with it still needs the link.",
+  "- The same for instructions: no dose, number of drops, dilution, way to inhale it, swallow it, put it on the skin",
+  "  or in a bath, and no warning or \"safe for\" (pregnancy, children, medicines), without that link in the",
+  "  sentence. Say once that these are on the product's label, and a question for a pharmacist or a doctor.",
+];
+
+/**
  * The figure rules of WRITTEN TO BE QUOTED, which depend on what research
  * found. With figures: up to three of them, cited in the sentence and about
  * the article's subject - the AEO check (`quotableStatistics`) rewards
@@ -713,8 +729,12 @@ export function buildSystemPrompt(prompt: ArticlePrompt): string {
         "- Do not write a byline, an author or reviewer line, an author bio or a disclaimer, and never name a",
         "  person as having written or checked this. Those are added after you write, from the business's",
         "  own pages, and one you invent is a false credential.",
+        ...(k === "health" ? [...HEALTH_SOURCE_RULES, "- A sentence of either kind without its link is taken out after you write."] : []),
       ].join("\n"),
     );
+  } else if (!locale.supported && !prompt.refreshOf) {
+    // No word list says whether this is a health topic in this language.
+    sections.push(["IF THIS SUBJECT TOUCHES HEALTH (what people take, put on their body or do for it):", ...HEALTH_SOURCE_RULES].join("\n"));
   }
 
   // --- The owner's brief -----------------------------------------------------

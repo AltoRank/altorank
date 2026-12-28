@@ -183,6 +183,9 @@ export const DRAFT_LOOKUP_MS = 20_000;
 /** The outbound link check, every link of it (each GET is bounded at 8s on its own). */
 export const DRAFT_LINK_CHECK_MS = 15_000;
 
+/** Reading the draft for health claims, beside the link check: one short structured call. */
+export const DRAFT_HEALTH_CHECK_MS = 20_000;
+
 /** The video search, before the enrichment (each YouTube request is bounded on its own). */
 export const DRAFT_VIDEO_MS = 15_000;
 

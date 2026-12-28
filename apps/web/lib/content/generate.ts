@@ -46,7 +46,10 @@ import { siteFactUrls } from "@/lib/ai/prompts";
 import { figureReviewNote } from "@/lib/seo/source-figures";
 import { matchingOfferings, topicLinkNote } from "@/lib/content/topic-pages";
 import { faqPlan, faqReviewNote, fitTitle, givenTitleKept, removeTitleHeading, titleReviewNote } from "@/lib/content/on-page";
-import { buildTrust } from "@/lib/content/trust";
+import { asksAboutIllness, buildTrust } from "@/lib/content/trust";
+import { healthClaimsNote, leaveOutHealthClaims, readHealthClaims } from "@/lib/content/health-claims";
+import { touchesHealth } from "@/lib/i18n/health-words";
+import { stripTags } from "@/lib/audit/html-utils";
 import { anthropicModel, openaiImageModel } from "@/lib/ai/models";
 import { GenerationTimedOutError, GenerationTruncatedError } from "@/lib/ai/errors";
 import { generateImage } from "@/lib/ai/image-generator";
@@ -59,8 +62,9 @@ import {
   unwrapUnknownInternalLinks,
 } from "@/lib/seo/link-resolver";
 import { verifyOutboundLinks, type LinkCheck } from "@/lib/seo/link-check";
+import { isCitationLink } from "@/lib/seo/links";
 import { gatherArticleResearch, type ArticleResearch } from "@/lib/seo/research";
-import { rivalsOf, scrubBlockedLinks, sourceReviewNotes } from "@/lib/seo/source-classes";
+import { classOf, rivalsOf, scrubBlockedLinks, SELLER_CLASSES, sourceReviewNotes } from "@/lib/seo/source-classes";
 import type { SourceOwner } from "@/lib/seo/source-classify";
 import { fetchRelatedKeywords, type RelatedKeyword, type SerpData } from "@/lib/seo/brief-data";
 import { classifyIntent } from "@/lib/seo/intent";
@@ -83,6 +87,7 @@ import {
   DRAFT_ENRICH_TAIL_MS,
   DRAFT_FACT_CHECK_MS,
   DRAFT_FINISH_MS,
+  DRAFT_HEALTH_CHECK_MS,
   DRAFT_IMAGES_MS,
   DRAFT_INVOCATION_MS,
   DRAFT_LINK_CHECK_MS,
@@ -917,8 +922,10 @@ async function writeArticle(
       : null;
     // The question pick reads only the results page's questions, so it runs
     // beside the rest of the research - the ranking pages' fetches and their
-    // classification - instead of after it.
-    const pickQuestions = (paa: string[]) => timed("draft_research", () => selectArticleQuestions(paa, {
+    // classification - instead of after it. One about an illness is not put
+    // to a shop of remedies: its answer needs a source the article may not have.
+    const questionsAbout = { keyword, title: approvedTitle, profile: workspace.business_profile, language: workspace.language };
+    const pickQuestions = (paa: string[]) => timed("draft_research", () => selectArticleQuestions(paa.filter((q) => refreshOf || !asksAboutIllness(q, questionsAbout)), {
       keyword, title: approvedTitle, language: workspace.language ?? "en",
       business: workspace.business_profile, brief: topicBrief,
       instructions: refreshOf?.brief ?? keywordRow?.instructions,
@@ -1371,12 +1378,41 @@ async function writeArticle(
     // steps above do: a step that returns nothing must not wipe the article.
     let linkChecks: LinkCheck[] | null = null;
     const linkBound = optional(DRAFT_LINK_CHECK_MS);
+
+    // Beside it, a draft that touches on health is read for what it claims
+    // (lib/content/health-claims.ts): the link check changes no word of it.
+    // Not on a rewrite, whose page is the owner's own words.
+    const healthBound = optional(DRAFT_HEALTH_CHECK_MS);
+    const healthDraft = () => ({ html: processedHtml, title: articleResult.title, metaDescription: articleResult.metaDescription ?? "" });
+    const healthReading = !refreshOf && (trust?.sensitive?.kind === "health" || touchesHealth(`${articleResult.title} ${stripTags(processedHtml)}`, workspace.language))
+      ? readHealthClaims(healthDraft(), { keyword, language: workspace.language, business: workspace.business_profile }, { spend: { supabase: spendDb, workspaceId }, signal: healthBound })
+      : null;
+
     await enhance("outbound link check", async (html) => {
       const verified = await verifyOutboundLinks(html, workspace.domain, { signal: linkBound });
       // A check that answered after the step gave up is not this article's.
       if (!linkBound.aborted) linkChecks = verified.checks;
       return verified.html;
     }, linkBound);
+
+    // No illness named and no health instruction given without a source.
+    // After the link check, so a source that did not answer is none; before
+    // the enrichment, so the contents list, the FAQ markup and the pictures
+    // are made from what is left. Not through `enhance`, which keeps the
+    // original when a step takes out half of it: here that half is what must
+    // not be published.
+    let healthNote: string | null = null;
+    if (healthReading) {
+      const reading = await until(healthReading, healthBound, "the health check").catch(() => null);
+      const held = reading && leaveOutHealthClaims(healthDraft(), reading, (href) => isCitationLink(href, workspace.domain) && !SELLER_CLASSES.has(classOf(href, research.sourceReview)));
+      if (held) {
+        processedHtml = held.html;
+        articleResult = { ...articleResult, metaDescription: held.metaDescription };
+      }
+      research.healthReview = { read: Boolean(held), removed: held?.removed ?? [], left: held?.left ?? [] };
+      healthNote = healthClaimsNote(research.healthReview);
+      if (healthNote) console.warn(`[generate] health claims: ${held ? `${held.removed.length} without a source left out, ${held.left.length} kept` : "not read"}`);
+    }
 
     // Everything a finished article has beyond prose: heading ids, a table of
     // contents, section images, a how-to video, charts for quoted numbers, a
@@ -1494,6 +1530,7 @@ async function writeArticle(
     if (figureNote) reviewNotes.push(figureNote);
     const businessNote = businessClaimsNote(research.businessClaims ?? []);
     if (businessNote) reviewNotes.push(businessNote);
+    if (healthNote) reviewNotes.push(healthNote);
     if (unnamedNote) reviewNotes.push(unnamedNote);
     if (linkTextNote) reviewNotes.push(linkTextNote);
     const linkNote = topicLinkNote(topicPages, processedHtml);

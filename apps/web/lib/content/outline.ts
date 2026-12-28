@@ -151,6 +151,7 @@ export function outlinePrompt(input: OutlineInput, plan: { faq: boolean; summary
     "  At least two are phrased as the question a person would actually type. The search phrase, or a close variant, appears in at least one.",
     `  Shape: ${shape}. ${shape === "listicle" ? "One H2 per item." : shape === "howTo" ? "Steps in order." : shape === "comparison" ? "Criteria the options are compared on, then who should pick which." : "Lead with the direct answer, then the detail a reader needs to act on it."}`,
     "  No 'Introduction', 'Conclusion', 'Final thoughts', 'Sources' or 'Learn more' heading: the closing section is added by the site.",
+    "  No heading and no title names an illness or a symptom the search phrase does not name, or says that something treats, relieves or prevents one.",
     plan.faq
       ? `- faqHeading: the heading of the closing FAQ section${plan.faqLabel ? ` (use exactly "${plan.faqLabel}")` : ""}.`
       : '- faqHeading: "" (this article has no FAQ section).',
