@@ -66,6 +66,7 @@ const SITES: Site[] = [
   { name: "a description, JSON-LD and h1 that are only in comments", home: page(`<!-- ${DESCRIPTION}${ORGANIZATION} -->`, "<!-- <h1>Old</h1> -->"), failed: ["title_meta", "structured_data", "entity_schema", "single_h1"] },
   { name: "a script that holds an h1 and opens a comment", home: page(`<script>var card = "<h1>" + name + "</h1><!--";</script>${DESCRIPTION}${ORGANIZATION}`, "<h1>Acme</h1><!-- end -->") },
   { name: "byte order marks before the page and inside its JSON-LD", home: BOMS + page(DESCRIPTION + ORGANIZATION.replace("{", "\ufeff{")), robots: BOMS + OPEN },
+  { name: "charsets that do not exist", home: { body: page(), headers: { "content-type": "text/html; charset=utf8mb4" } }, robots: { body: OPEN, headers: { "content-type": "text/plain; charset=undefined" } }, score: 100 },
   { name: "a stray quote in the tag before the description", home: page(`<meta name="keywords" content="15" pumps">${DESCRIPTION}${ORGANIZATION}`) },
   { name: "a page with nothing on it", home: "<html><body>Soon</body></html>", failed: ["title_meta", "structured_data", "entity_schema", "single_h1"] },
 

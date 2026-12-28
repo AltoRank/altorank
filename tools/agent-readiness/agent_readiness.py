@@ -229,10 +229,15 @@ def fetch(url: str) -> tuple[int, dict, str]:
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ctx) as res:
             raw = res.read(1_500_000)
-            charset = res.headers.get_content_charset() or "utf-8"
+            try:
+                body = raw.decode(res.headers.get_content_charset() or "utf-8", "replace")
+            except (LookupError, ValueError):
+                # Some servers name a charset that does not exist (utf8mb4,
+                # undefined). The page is there all the same.
+                body = raw.decode("utf-8", "replace")
             # A byte order mark is a space in JavaScript and not in Python, and
             # some sites send several in front of a page or inside it.
-            return res.status, dict(res.headers), raw.decode(charset, "replace").replace("\ufeff", " ")
+            return res.status, dict(res.headers), body.replace("\ufeff", " ")
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), ""
     except Exception:
