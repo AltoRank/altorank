@@ -199,6 +199,15 @@ describe("what goes with a line", () => {
     expect(cut(sourced, { illness: ["It relieves"], depends: ["That is why"] }).html).toBe(sourced.html);
     const own = draft(`<p>It relieves coughs. That is what the <a href="${SOURCE}">agency</a> lists it for.</p>`);
     expect(body(cut(own, { illness: ["It relieves"], depends: ["That is what"] }))).toBe(`<p>That is what the <a href="${SOURCE}">agency</a> lists it for.</p>`);
+    // Under the next heading it leans on that.
+    const next = draft("<h2>Its smell</h2><p>It is fresh. It relieves coughs.</p><h2>Why is it popular?</h2><p>That is due to its price.</p>");
+    expect(body(cut(next, { illness: ["It relieves"], depends: ["That is due"] }))).toBe("<h2>Its smell</h2><p>It is fresh.</p><h2>Why is it popular?</h2><p>That is due to its price.</p>");
+  });
+
+  it("is not the heading over a picture or a recipe that stays", () => {
+    for (const kept of ['<figure><img src="flower.png" alt="The flower"></figure>', "<pre>1 part\n2 parts</pre>"]) {
+      expect(body(cut(draft(`<h2>The flower</h2><p>It relieves coughs.</p>${kept}`), { illness: ["It relieves"] }))).toBe(`<h2>The flower</h2>${kept}`);
+    }
   });
 
   it("is the answer to its question", () => {

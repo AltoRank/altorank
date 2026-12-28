@@ -13,6 +13,7 @@ import { HARD_MAX_READS, MAX_RESULTS_READS, planFirstLook } from "../first-look-
 import { replayOf, replayRow } from "../first-look-replay";
 import type { OnSale } from "../shop-stock";
 import { BudgetRefusedError } from "@/lib/billing/spend-scope";
+import { TRIAL_WEEK_FLOOR } from "@/lib/content/pace";
 import { contextKey, readOpportunity } from "@/lib/keyword-research/opportunity";
 import type { SerpData } from "@/lib/seo/brief-data";
 
@@ -556,13 +557,18 @@ describe("a shop's topics", () => {
       let stocked: Promise<number> = Promise.resolve(0);
       const states: Record<string, OnSale> = { [oil.query]: EMPTY, ...Object.fromEntries(teas.map((t) => [t.query, LIVE])) };
       const { out, serp } = await plan(site().db, [oil, ...teas], states, { choices: 3, stockInBackground: (p: Promise<number>) => { stocked = p; } });
-      await stocked;
+      const ready = await stocked;
       expect(out.choices?.map((c) => c.term)).not.toContain(oil.query);
-      return serp.mock.calls.map(([t]) => t);
+      return { read: serp.mock.calls.map(([t]) => t), ready };
     };
-    expect(await week([tea, ...others])).not.toContain(oil.query);
+    expect((await week([tea, ...others])).read).not.toContain(oil.query);
     // Fewer than the week takes: it is read, last.
-    expect((await week([tea, ...others.slice(0, 2)])).at(-1)).toBe(oil.query);
+    expect((await week([tea, ...others.slice(0, 2)])).read.at(-1)).toBe(oil.query);
+    // And not in one round with the others, when those fill it.
+    for (let n = 3; n < others.length; n++) {
+      const { read, ready } = await week([tea, ...others.slice(0, n)]);
+      if (read.includes(oil.query)) expect(ready, `${n + 1} others`).toBeLessThanOrEqual(TRIAL_WEEK_FLOOR);
+    }
   });
 
   it("still offers a choice when every topic is held back", async () => {
