@@ -113,15 +113,11 @@ describe("buildSystemPrompt — what a health article may say without a source",
     expect(p).toContain("is taken out after you write");
   });
 
-  it("is asked conditionally in a language where no list says what the topic is", () => {
-    const p = buildSystemPrompt({ keyword: "etherische olie", language: "Dutch" });
-    expect(p).toContain("IF THIS SUBJECT TOUCHES HEALTH");
-    expect(p).toContain(rule);
-    expect(buildSystemPrompt({ keyword: "etherische olie", language: "Dutch", refreshOf: { existingHtml: "<p>x</p>", brief: "Add prices." } })).not.toContain(rule);
-  });
-
-  it("is not asked of any other topic", () => {
-    expect(buildSystemPrompt({ keyword: "open source seo tools" })).not.toContain(rule);
-    expect(buildSystemPrompt({ keyword: "divorce lawyer", sensitive: sensitive("legal") })).not.toContain(rule);
+  it("is asked of every other topic in case it is one, and not of a rewrite", () => {
+    for (const p of [buildSystemPrompt({ keyword: "fennel tea for a colicky baby" }), buildSystemPrompt({ keyword: "injury lawyer", sensitive: sensitive("legal") })]) {
+      expect(p).toContain("IF THIS SUBJECT TOUCHES HEALTH");
+      expect(p).toContain(rule);
+    }
+    expect(buildSystemPrompt({ keyword: "fennel tea", refreshOf: { existingHtml: "<p>x</p>", brief: "Add prices." } })).not.toContain(rule);
   });
 });

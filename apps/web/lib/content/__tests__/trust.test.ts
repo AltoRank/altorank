@@ -99,6 +99,9 @@ describe("the reviewer comes only from people the site's own pages name", () => 
     const facts = buildSiteFacts([row(`${O}/team`, TEAM_PAGE)], DOMAIN);
     expect(chooseReviewer(facts.people, "health")?.name).toBe("Sam Lee");
     expect(chooseReviewer(facts.people, "legal")).toBeNull();
+    // What someone buys or sells for the shop is no training in it.
+    const team = ["Essential Oils Buyer", "Vitamins Category Manager", "Food Supplements Sales Manager"].map((role) => ({ name: role, role, source: `${O}/team` }));
+    expect(chooseReviewer(team, "health")).toBeNull();
   });
 
   it("names the reviewer in the review notes and asks for their sign-off", () => {
@@ -286,6 +289,7 @@ describe("what people take or put on their body is a health topic", () => {
     for (const [language, keyword] of [
       ["en", "chamomile tea for insomnia"], ["en", "supplements for headaches"], ["en", "cbd oil for beginners"], ["it", "tisana contro l'insonnia"],
       ["es", "remedios caseros para la tos"], ["fr", "tisane contre la migraine"], ["de", "Hausmittel gegen Husten"], ["tr", "uykusuzluk için çay"], ["pt", "chá para a enxaqueca"],
+      ["en", "fennel tea for baby colic"], ["en", "nappy rash cream"], ["de", "Hausmittel gegen chronische Verstopfung"], ["fr", "régime contre l'endométriose"],
     ]) expect(sensitiveTopicOf({ keyword, language }).topic?.kind, `${language}: ${keyword}`).toBe("health");
   });
 
@@ -293,7 +297,8 @@ describe("what people take or put on their body is a health topic", () => {
     for (const [language, keyword] of [
       ["en", "a side job that supplements your income"], ["en", "coworking space near the cbd"], ["en", "natural remedies for ants"], ["en", "meeting headaches for remote teams"],
       ["it", "integratori di sistemi: come sceglierli"], ["es", "remedios caseros contra las hormigas"], ["fr", "remèdes naturels contre les fourmis"],
-      ["de", "Abfluss verstopft Hausmittel"], ["pt", "suplementos de jornal"],
+      ["de", "Abfluss verstopft Hausmittel"], ["de", "Abfluss Verstopfung Hausmittel"], ["pt", "suplementos de jornal"],
+      ["tr", "asma tavan fiyatları"], ["tr", "asma kilit"], ["en", "Parkinson's law"], ["it", "legge di Parkinson"],
     ]) expect(sensitiveTopicOf({ keyword, language }).topic, keyword).toBeNull();
   });
 
@@ -303,6 +308,8 @@ describe("what people take or put on their body is a health topic", () => {
     expect(asksAboutIllness("Como se guardam os óleos?", shop)).toBe(false);
     expect(asksAboutIllness("Does green tea help with migraines?", { keyword: "green tea", profile: { description: "Teas and dietary supplements." }, language: "en" })).toBe(true);
     expect(asksAboutIllness("What helps with sciatica?", { keyword: "what does a physio do", profile: CLINIC, language: "en" })).toBe(false);
+    // French for taste is no gout.
+    expect(asksAboutIllness("Quel goût a le thé blanc ?", { keyword: "compléments alimentaires", language: "fr" })).toBe(false);
   });
 
   it("says what was read for Portuguese and what was not", () => {

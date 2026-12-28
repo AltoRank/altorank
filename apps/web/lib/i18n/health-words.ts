@@ -8,16 +8,16 @@
 // they do not cover Portuguese.
 //
 // Read by lib/content/trust.ts (is this a health topic), by
-// lib/content/generate.ts (is this draft to be read for health claims) and by
-// lib/content/health-claims.ts, for a line its model passed over. Which lines
-// make a claim is otherwise the model's to say.
+// lib/content/generate.ts (does a draft nobody could read for health claims
+// need a person) and by lib/content/health-claims.ts, for a line its model
+// passed over. Which lines make a claim is otherwise the model's to say.
 //
 // Regex fragments over folded text (lower case, no marks), like the locale
 // contract's `sensitiveTerms`, matched as whole words. Portuguese is here
 // although the contract does not describe it: a draft in it is still a draft
 // a reader may act on.
 
-import { foldCase, foldMarks, resolveLocale } from "@/lib/i18n/locale";
+import { foldCase, foldMarks, resolveLocale, supportedLocales } from "@/lib/i18n/locale";
 
 export interface HealthWords {
   /** What people take or put on their body for their health. One of these makes the topic a health one. */
@@ -41,7 +41,7 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
       tonsillitis; sore throats?; coughs?; (?:common|head) colds?|colds? (?:and|or) (?:the )?flu; flu|influenza; fevers?;
       (?:nasal|chest|sinus) congestion|(?:blocked|stuffy) nose; hay fever; allerg(?:y|ies);
       (?:minor|superficial|mild|small|light|skin|degree) burns?|burns? (?:and|or) (?:cuts|scalds|scars|wounds|bites)|(?:cuts|wounds|bites|scalds)(?:,| and| or) burns?|sunburns?|scalds?;
-      wounds?; eczema; psoriasis; acne; dermatitis; rosacea; dandruff; rash(?:es)?;
+      wounds?; eczema; psoriasis; acne; dermatitis; rosacea; dandruff; (?:diaper|nappy) rash(?:es)?; rash(?:es)?; colic(?:ky)?; toothaches?; kidney stones?; endometriosis;
       athlete['’]?s foot|fungal (?:infections?|nails?)|nail fungus|ringworm; infections?; inflammations?; (?:osteo)?arthritis; rheumatism;
       tend[io]n(?:itis|opath(?:y|ies)); sciatica; (?:back|neck|joint|muscle|knee|shoulder|hip|menstrual|period|chronic|nerve) pains?; cramps?;
       diabetes; hypertension|high blood pressure; high cholesterol; heart (?:disease|attacks?|failure); ana?emia; cancers?|tumou?rs?; dementia;
@@ -60,8 +60,8 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
       sciatica|sciatalgia; mal di schiena|dolor[ei] (?:muscolar[ei]|articolar[ei]|cervical[ei]|lombar[ei]|mestrual[ei]|cronic[oi]|al(?:la|le)? (?:schiena|collo|ginocchi[oa]|spall[ae]));
       cramp[oi]; diabet\p{L}*; ipertension[ei]|pressione alta; colesterolo alto; malatti[ae] (?:cardi\p{L}*|cronic\p{L}*|respiratori\p{L}*|della pelle); anemi[ae];
       cancro|tumor[ei]; demenza; alzheimer; parkinson; epiless\p{L}*; autismo; obesita; stitichezza|stipsi; diarrea;
-      indigestione|bruciore di stomaco|acidita di stomaco|reflusso; gastrit[ei]; colon irritabile; nausea; cistit[ei]; candida|candidosi; herpes; osteoporosi;
-      fibromialgia; gotta; vene varicose|varici; emorroidi; (?:ipo|iper)tiroidismo; apnee? (?:notturn[ae]|del sonno); caduta dei capelli|alopecia`,
+      indigestione|bruciore di stomaco|acidita di stomaco|reflusso; gastrit[ei]; colon irritabile; nausea; cistit[ei]; candidosi|candida albicans; herpes; osteoporosi;
+      fibromialgia; gotta; colic(?:a|he); mal di denti; calcoli renali; endometriosi; vene varicose|varici; emorroidi; (?:ipo|iper)tiroidismo; apnee? (?:notturn[ae]|del sonno); caduta dei capelli|alopecia`,
   },
   es: {
     remedies: words`aceites? esencial(?:es)?; aromaterap\p{L}*; (?:suplementos?|complementos?) (?:alimenticios?|nutricional(?:es)?|deportivos?); suplementos;
@@ -75,7 +75,7 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
       calambres?; diabet\p{L}*; hipertension|tension alta|presion (?:arterial )?alta; colesterol alto;
       enfermedad(?:es)? (?:cardi\p{L}*|cronic\p{L}*|respiratori\p{L}*|de la piel); anemia; cancer(?:es)?|tumor(?:es)?; demencia; alzheimer; parkinson; epilep\p{L}*; autismo;
       obesidad; estrenimiento; diarreas?; indigestion|acidez (?:de estomago|estomacal)|ardor de estomago|reflujo; gastritis; (?:colon|intestino) irritable; nauseas?;
-      cistitis|infeccion(?:es)? de orina; candid(?:a|iasis); herpes; osteoporosis; fibromialgia; varices; hemorroides|almorranas; (?:hipo|hiper)tiroidismo;
+      cistitis|infeccion(?:es)? de orina; candidiasis|candida albicans; herpes; osteoporosis; fibromialgia; colicos?; dolor(?:es)? de muelas; (?:piedras|calculos) (?:renales|en (?:el|los) rinon(?:es)?); endometriosis; varices; hemorroides|almorranas; (?:hipo|hiper)tiroidismo;
       apneas?(?: del sueno)?; caida del (?:cabello|pelo)|alopecia`,
   },
   fr: {
@@ -88,7 +88,7 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
       (?:mal|maux) de dos|douleurs? (?:musculaires?|articulaires?|lombaires?|cervicales?|menstruelles?|chroniques?|aux? (?:dos|genoux?|epaules?|articulations)); crampes?;
       diabet\p{L}*; hypertension; cholesterol eleve|exces de cholesterol; maladies? (?:cardi\p{L}*|chroniques?|respiratoires?|de (?:la )?peau); anemies?; cancers?|tumeurs?;
       demence; alzheimer; parkinson; epilep\p{L}*; autisme; obesite; constipation; diarrhees?; indigestions?|brulures? d['’]estomac|reflux|aigreurs?; gastrites?;
-      (?:colon|intestin) irritable; nausees?; cystites?|infections? urinaires?; candidoses?|candida; herpes; osteoporose; fibromyalgie; crises? de goutte; varices; hemorroides;
+      (?:colon|intestin) irritable; nausees?; cystites?|infections? urinaires?; candidoses?|candida; herpes; osteoporose; fibromyalgie; crises? de goutte; coliques?; (?:mal|maux|rages?) de dents; calculs? rena(?:l|ux); endometriose; varices; hemorroides;
       (?:hypo|hyper)thyroidie; apnees? du sommeil; (?:chute|perte) (?:de|des) cheveux|alopecie`,
   },
   de: {
@@ -99,9 +99,9 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
       verstopfte nase; allergien?|heuschnupfen; (?:leichte\p{L}?|oberflachliche\p{L}?) verbrennung\p{L}*|hautverbrennung\p{L}*|brandwunde\p{L}*|sonnenbrand; wunden?; ekzem\p{L}*|neurodermitis;
       schuppenflechte|psoriasis; akne; dermatitis; rosa[cz]ea; kopfschuppen; (?:fuss|nagel|haut)pilz\p{L}*|pilzinfektion\p{L}*; infektion\p{L}*; entzundung\p{L}*; arthritis|arthrose; rheuma\p{L}*;
       sehnenentzundung\p{L}*|tendinitis; ischias\p{L}*; (?:rucken|nacken|gelenk|muskel|knie|schulter|regel|menstruations|unterleibs)schmerz\p{L}*; (?:muskel)?krampfe?n?; diabet\p{L}*; bluthochdruck;
-      hohe\p{L}? cholesterin\p{L}*; herz(?:erkrankung|krankheit)\p{L}*; anamie|blutarmut; krebs\p{L}*|tumor\p{L}*; demenz; alzheimer; parkinson; epilep\p{L}*; adhs; autismus; adipositas|fettleibigkeit;
-      verstopfung; durchfall\p{L}*; sodbrennen|verdauungsstorung\p{L}*; gastritis|magenschleimhautentzundung\p{L}*; reizdarm\p{L}*; ubelkeit; blasenentzundung\p{L}*; candida|candidose; herpes;
-      osteoporose; fibromyalgie; gicht; krampfadern?; hamorrhoiden; schilddrusen(?:unter|uber)funktion; schlafapnoe; haarausfall`,
+      hypertonie; hohe\p{L}? cholesterin\p{L}*; herz(?:erkrankung|krankheit)\p{L}*; anamie|blutarmut; krebs\p{L}*|tumor\p{L}*; demenz; alzheimer; parkinson; epilep\p{L}*; adhs; autismus; adipositas|fettleibigkeit;
+      chronische verstopfung|verstopfung bei \p{L}+|darmtragheit; durchfall\p{L}*; sodbrennen|verdauungsstorung\p{L}*; gastritis|magenschleimhautentzundung\p{L}*; reizdarm\p{L}*; ubelkeit; blasenentzundung\p{L}*; candida|candidose; herpes;
+      osteoporose; fibromyalgie; gicht; kolik\p{L}*; zahnschmerz\p{L}*; nierenstein\p{L}*; endometriose; krampfadern?; hamorrhoiden; schilddrusen(?:unter|uber)funktion; schlafapnoe; haarausfall`,
   },
   tr: {
     remedies: words`(?:ucucu|esansiyel) yag\p{L}*; aromaterapi\p{L}*; (?:gida|besin) takviye\p{L}*; takviye edici gida\p{L}*; multivitamin\p{L}*; vitaminler\p{L}*; (?:sifali|tibbi) (?:bitki|ot)\p{L}*;
@@ -113,7 +113,7 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
       (?:bel|sirt|boyun|eklem|kas|diz|omuz|adet) agri\p{L}*; kramp\p{L}*; diyabet\p{L}*|seker hastali\p{L}*; hipertansiyon\p{L}*|yuksek tansiyon\p{L}*; yuksek kolesterol\p{L}*; kalp hastali\p{L}*;
       anemi\p{L}*|kansizli\p{L}*; kanser\p{L}*|tumor\p{L}*; demans\p{L}*; alzheimer\p{L}*; parkinson\p{L}*; epileps\p{L}*; otizm\p{L}*; obezite\p{L}*; kabizli\p{L}*; ishal\p{L}*;
       hazimsizli\p{L}*|mide yanmas\p{L}*|reflu\p{L}*; gastrit\p{L}*; (?:mide )?bulanti\p{L}*; sistit\p{L}*|idrar yolu enfeksiyon\p{L}*; kandida\p{L}*; ucuk\p{L}*|herpes; osteoporoz\p{L}*|kemik erimesi\p{L}*;
-      fibromiyalji\p{L}*; gut hastali\p{L}*; hemoroid\p{L}*|basur\p{L}*; hipotiroid\p{L}*; uyku apnesi\p{L}*; sac dokulme\p{L}*`,
+      fibromiyalji\p{L}*; gut hastali\p{L}*; kolik\p{L}*; dis agri\p{L}*; bobrek tas\p{L}*; endometriozis\p{L}*; hemoroid\p{L}*|basur\p{L}*; hipotiroid\p{L}*; uyku apnesi\p{L}*; sac dokulme\p{L}*`,
   },
   pt: {
     remedies: words`oleos? essencia(?:l|is); aromaterap\p{L}*; suplementos? (?:alimentar(?:es)?|nutriciona(?:l|is)|desportivos?|esportivos?); suplementos; multivitamin\p{L}*; vitaminas;
@@ -122,27 +122,29 @@ export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt"
     illnesses: words`insonias?; ansiedade; depress(?:ao|oes); ataques? de panico; enxaquecas?; dor(?:es)? de cabeca|cefaleias?; bronquites?; asma; sinusites?; rinites?; pneumonias?; amigdalites?;
       dor(?:es)? de garganta; tosses?; constipac(?:ao|oes)|resfriados?; gripes?; febres?; congest(?:ao|oes) nasa(?:l|is)|nariz entupido; alergias?; queimaduras?; feridas?; eczemas?; psoriase; acne;
       dermatites?; rosacea; caspa; micoses?|pe de atleta|fungos? n[ao]s? (?:unhas?|pes?|pele); infecc?(?:ao|oes); inflamac(?:ao|oes); artrites?|artroses?; reumatismo; tendinites?; ciatica;
-      dor(?:es)? (?:muscular(?:es)?|articular(?:es)?|lombar(?:es)?|cervica(?:l|is)|menstrua(?:l|is)|cronicas?|n[ao]s? (?:costas|pescoco|joelhos?|ombros?|articulacoes)); cai[mb]?bras?; colicas?; diabet\p{L}*;
+      dor(?:es)? (?:muscular(?:es)?|articular(?:es)?|lombar(?:es)?|cervica(?:l|is)|menstrua(?:l|is)|cronicas?|n[ao]s? (?:costas|pescoco|joelhos?|ombros?|articulacoes)); cai[mb]?bras?; colicas?; dor(?:es)? de dentes?; (?:pedras?|calculos?) (?:rena(?:l|is)|n[oa]s? ri(?:m|ns)); endometriose; diabet\p{L}*;
       hipertensao|(?:tensao|pressao) (?:arterial )?alta; colesterol alto; doencas? (?:cardi\p{L}*|cronic\p{L}*|respiratori\p{L}*|(?:da|de) pele); anemia; cancro|cancer|tumor(?:es)?; demencia; alzheimer;
       parkinson; epilep\p{L}*; autismo; obesidade; prisao de ventre|obstipacao; diarreia; indigestao|azia|refluxo; gastrites?; intestino irritavel; nauseas?|enjoos?; cistites?|infecc?oes urinarias;
-      candid(?:a|iase); herpes; osteoporose; fibromialgia; varizes; hemorroid(?:a|as|es); (?:hipo|hiper)tir(?:e?oid)ismo; apneia(?: do sono)?; queda de? ?(?:cabelo|capilar)|alopecia`,
+      candidiase|candida albicans; herpes; osteoporose; fibromialgia; varizes; hemorroid(?:a|as|es); (?:hipo|hiper)tir(?:e?oid)ismo; apneia(?: do sono)?; queda de? ?(?:cabelo|capilar)|alopecia`,
   },
 };
 
 export type HealthLanguage = keyof typeof HEALTH_WORDS;
 
 /**
- * Illnesses whose name says nothing else, in any of the languages: one of
- * these in a topic makes it a health one. "Headache", "fever", "infection"
- * and "depression" are also said of taxes, football, computers and the
- * economy: they are on the lists above, and count next to a remedy.
+ * Of the illnesses above, the ones whose name says nothing else: one of these
+ * in a topic makes it a health one. "Headache", "fever", "infection" and
+ * "depression" are also said of taxes, football, computers and the economy,
+ * and Parkinson has a law: they count next to a remedy. Every language's in
+ * one list, so a word is looked for on the topic's own list first: "asma" is
+ * asthma in three languages and a hanging lamp in Turkish.
  */
 export const DIAGNOSES: readonly string[] = words`insomni\p{L}*|insonn?ia|schlaflosigkeit|uykusuzluk\p{L}*; migraines?|migranas?|migrane|migren\p{L}*|emicrani[ae]|enxaquecas?;
   asthma\p{L}*|asma|asthme|astim\p{L}*; bronchit\p{L}*|bronquit\p{L}*|bronsit\p{L}*; sinusit\p{L}*|sinuzit\p{L}*; pneumoni[ae]|neumonia|polmonite|lungenentzundung|zaturre;
   tonsillit\p{L}*|am[iy]gdalit\p{L}*|mandelentzundung; eczema\p{L}*|eccemas?|ekzem\p{L}*|egzama\p{L}*|neurodermitis; psoria\p{L}*|schuppenflechte|sedef hastalig\p{L}*;
   dermatit\p{L}*; (?:diaper|nappy) rash(?:es)?; (?:osteo)?arth?rit\p{L}*|arth?ros[eio]s?; fibrom[iy]\p{L}*; tendinit\p{L}*|tendonitis; sciatica|sciatique|ciatica|ischias|siyatik;
   diabet\p{L}*|diyabet\p{L}*; hypertension|hypertonie|ipertensione|hipertension|hipertensao|hipertansiyon; osteopor\p{L}*; gastrit\p{L}*; cystit\p{L}*|cistit\p{L}*|sistit;
-  ha?emorr?h?oid\p{L}*|emorroid\p{L}*|hamorrhoid\p{L}*; endometrio\p{L}*; alzheimer\p{L}*; parkinson\p{L}*; epilep\p{L}*`;
+  ha?emorr?h?oid\p{L}*|emorroid\p{L}*|hamorrhoid\p{L}*; endometrio\p{L}*; alzheimer\p{L}*; epilep\p{L}*; colic(?:ky|he|as?|os?)?|coliques?|kolik\p{L}*`;
 
 /**
  * Lists as one, in the given languages (every one by default). Phrases first:
@@ -158,26 +160,30 @@ export function healthTerms(fields: ReadonlyArray<keyof HealthWords>, codes?: re
 
 const PATTERNS = new Map<string, RegExp>();
 
-/** Whether a text has a word of these lists, in this language or in English. Null in a language with no list of its own. */
-function hasWordOf(fields: ReadonlyArray<keyof HealthWords>, text: string, language: string | null | undefined): boolean | null {
-  const { code } = resolveLocale(language);
-  if (!(code in HEALTH_WORDS)) return null;
-  const key = `${code} ${fields.join()}`;
-  let pattern = PATTERNS.get(key);
-  if (!pattern) {
-    pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${healthTerms(fields, [code, "en"]).join("|")})(?![\\p{L}\\p{N}])`, "u");
-    PATTERNS.set(key, pattern);
-  }
-  return pattern.test(foldMarks(foldCase(text)).replace(/\s+/g, " "));
+/** The words of a list a text uses, folded. `key` names the list. */
+function wordsIn(text: string, key: string, list: () => readonly string[]): string[] {
+  const pattern = PATTERNS.get(key) ?? new RegExp(`(?<![\\p{L}\\p{N}])(?:${list().join("|")})(?![\\p{L}\\p{N}])`, "gu");
+  PATTERNS.set(key, pattern);
+  return [...foldMarks(foldCase(text)).replace(/\s+/g, " ").matchAll(pattern)].map((m) => m[0]);
 }
 
 /**
  * Whether a text names something people take for their health, an illness or
- * the field: a draft that does is read for health claims. True in a language
- * with no list of its own, where nothing here can say that it does not.
+ * the field, in this language or in English. True in a language with no list
+ * of its own, where nothing here can say that it does not.
  */
-export const touchesHealth = (text: string, language: string | null | undefined): boolean =>
-  hasWordOf(["remedies", "field", "illnesses"], text, language) ?? true;
+export function touchesHealth(text: string, language: string | null | undefined): boolean {
+  const { code } = resolveLocale(language);
+  if (!(code in HEALTH_WORDS)) return true;
+  const codes = [code, "en"];
+  return wordsIn(text, `health ${code}`, () => [
+    ...healthTerms(["remedies", "field", "illnesses"], codes),
+    ...supportedLocales().filter((l) => codes.includes(l.code)).flatMap((l) => l.sensitiveTerms.health),
+  ]).length > 0;
+}
 
-/** Whether a text names an illness, in a language with a list of them. */
-export const namesIllness = (text: string, language: string | null | undefined): boolean => hasWordOf(["illnesses"], text, language) ?? false;
+/** The illnesses a text names, by its own language's list alone: English "gout" is French for taste. None in a language with no list. */
+export function illnessesNamed(text: string, language: string | null | undefined): string[] {
+  const { code } = resolveLocale(language);
+  return code in HEALTH_WORDS ? wordsIn(text, `illness ${code}`, () => healthTerms(["illnesses"], [code])) : [];
+}

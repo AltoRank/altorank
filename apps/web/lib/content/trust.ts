@@ -171,6 +171,7 @@ function profileText(profile: unknown): string {
 }
 
 const DIAGNOSIS = new RegExp(`^(?:${DIAGNOSES.join("|")})$`, "u");
+const REMEDY = new RegExp(`^(?:${healthTerms(["remedies"]).join("|")})$`, "u");
 
 /**
  * The illnesses that make a topic a health one: named by a word that says
@@ -181,7 +182,7 @@ const DIAGNOSIS = new RegExp(`^(?:${DIAGNOSES.join("|")})$`, "u");
 function illnessesIn(topic: string, codes?: readonly string[]): string[] {
   const text = fold(topic);
   const found = (list: readonly string[]) => [...new Set([...text.matchAll(new RegExp(wholeWords(list), "gu"))].map((m) => m[0]))];
-  const named = found([...DIAGNOSES, ...healthTerms(["illnesses"], codes)]);
+  const named = found(healthTerms(["illnesses"], codes));
   return found(healthTerms(["remedies"], codes)).length ? named : named.filter((w) => DIAGNOSIS.test(w));
 }
 
@@ -191,11 +192,12 @@ function illnessesIn(topic: string, codes?: readonly string[]): string[] {
  * anxiety?". A practice sells no remedy, and is asked about illnesses all day.
  */
 export function asksAboutIllness(question: string, about: { keyword: string; title?: string | null; profile?: unknown; language?: string | null }): boolean {
-  const locale = resolveLocale(about.language);
-  const codes = locale.supported || locale.code in HEALTH_WORDS ? [locale.code, "en"] : undefined;
+  const { code } = resolveLocale(about.language);
+  const listed = code in HEALTH_WORDS;
   const names = (text: string, list: readonly string[]) => new RegExp(wholeWords(list), "u").test(fold(text));
-  return names([about.keyword, about.title ?? "", profileText(about.profile)].join(" \n "), healthTerms(["remedies"], codes)) &&
-    names(question, [...DIAGNOSES, ...healthTerms(["illnesses"], codes)]);
+  return names([about.keyword, about.title ?? "", profileText(about.profile)].join(" \n "), healthTerms(["remedies"], listed ? [code, "en"] : undefined)) &&
+    // In its own language alone: French "goût" is a taste, not gout.
+    names(question, healthTerms(["illnesses"], listed ? [code] : undefined));
 }
 
 const quoteList = (words: string[]) => words.slice(0, 4).map((w) => `"${w}"`).join(", ");
@@ -302,7 +304,8 @@ export function chooseReviewer(
     // Assistant" or "Accounting Clerk" does not review a legal or a tax
     // article (WEAK). Every language's list: a role is written in the site's.
     const words = matchKinds(fold(p.role).replace(WORKPLACE, " ")).get(kind);
-    if (words?.strong.length) return { name: p.name, role: p.role, source: p.source };
+    // Nor does what a shop sells: an "Essential Oils Buyer" knows their price.
+    if (words?.strong.some((w) => !REMEDY.test(w))) return { name: p.name, role: p.role, source: p.source };
   }
   return null;
 }

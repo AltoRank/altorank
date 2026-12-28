@@ -92,7 +92,7 @@ export interface ArticleResearch {
   siteStatements?: Array<{ text: string; source: string }>;
   /** Sentences taken out of the draft for stating something about the business it never said (lib/content/business-claims.ts). */
   businessClaims?: import("@/lib/content/business-claims").RemovedBusinessClaim[];
-  /** What a draft that touches on health claimed without a source, taken out or left for a person (lib/content/health-claims.ts). */
+  /** What the draft claimed about health without a source, taken out or left for a person (lib/content/health-claims.ts). */
   healthReview?: import("@/lib/content/health-claims").HealthReview;
   /**
    * Sentences from the ranking pages research fetched that state a figure,

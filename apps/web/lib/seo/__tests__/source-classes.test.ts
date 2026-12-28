@@ -5,6 +5,7 @@ import {
   classifyByCode,
   classOf,
   heldBackSource,
+  maySourceHealth,
   namesBusiness,
   rivalsOf,
   readButUnclassified,
@@ -87,6 +88,20 @@ describe("classOf", () => {
     expect(classOf("https://rival-clinic.example/a", r)).toBe("named_rival");
     expect(classOf("https://cdc.gov/a", r)).toBe("information");
     expect(classOf("https://unknown.example/a", r)).toBe("unclassified");
+  });
+});
+
+describe("maySourceHealth", () => {
+  const r = review({ classes: [{ host: "herb-shop.example", class: "supplier_retailer", by: "model" }, { host: "journal.example", class: "information", by: "model" }] });
+
+  it("takes no site that sells the thing, whoever it is", () => {
+    for (const url of ["https://acme-clinic.example/a", "https://rival-clinic.example/a", "https://herb-shop.example/blog/lavender"]) expect(maySourceHealth(url, r), url).toBe(false);
+  });
+  it("nor one nobody classified whose address is a shop's", () => {
+    for (const path of ["dp/B00X", "gp/product/B00X", "itm/123", "listing/123/lavender-oil", "product/lavender", "collections/oils"]) expect(maySourceHealth(`https://market.example/${path}`, r), path).toBe(false);
+  });
+  it("takes a health body it has no class for, and one of a known class whatever its address", () => {
+    for (const url of ["https://www.nhs.uk/conditions/eczema/", "https://www.ema.europa.eu/en/medicines/herbal/lavender", "https://journal.example/collections/sleep"]) expect(maySourceHealth(url, r), url).toBe(true);
   });
 });
 

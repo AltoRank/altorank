@@ -22,7 +22,7 @@ type Answer = Partial<Record<HealthClaimKind | "refers" | "depends", string[]>> 
 
 /** The number the prompt gives the line that starts with `text`. */
 function numberOf(prompt: string, text: string): number {
-  const line = prompt.split("\n").find((l) => l.replace(/^\d+\.(?: \[(?:title|description|heading|table row|list item)\])? /, "").startsWith(text) && /^\d+\./.test(l));
+  const line = prompt.split("\n").find((l) => l.replace(/^\d+\.(?: \[(?:title|description|heading|table row|table header|list item)\])? /, "").startsWith(text) && /^\d+\./.test(l));
   if (!line) throw new Error(`no line starts with ${text}`);
   return Number(line.match(/^\d+/)![0]);
 }
@@ -36,7 +36,7 @@ function answer(d: HealthDraft, a: Answer): string {
   });
 }
 
-const cut = (d: HealthDraft, a: Answer) => leaveOutHealthClaims(d, parseHealthReading(answer(d, a), d)!, isSource);
+const cut = (d: HealthDraft, a: Answer, language = "en") => leaveOutHealthClaims(d, parseHealthReading(answer(d, a), d)!, { isSource, language });
 /** The part of the body the test wrote. */
 const body = (r: HealthDraft) => {
   expect(r.html.endsWith(REST)).toBe(true);
@@ -66,11 +66,18 @@ describe("a line that claims something without a source", () => {
   it("goes when the link it is given for is the shop's own, or did not answer", () => {
     const d = draft(`<p>It relieves coughs. See the <a href="${SHOP}/catalogue">catalogue</a>.</p>`);
     expect(body(cut(d, { illness: ["It relieves"], sources: [["It relieves", "See the"]] }))).toBe(`<p>See the <a href="${SHOP}/catalogue">catalogue</a>.</p>`);
-    // Read with the link; the link check then took it out, and the words are the same.
     const linked = draft(`<p>It relieves coughs, says the <a href="${SOURCE}">agency</a>. It smells fresh.</p>`);
     const reading = parseHealthReading(answer(linked, { illness: ["It relieves"], sources: [["It relieves", "It relieves"]] }), linked)!;
-    const unlinked = draft("<p>It relieves coughs, says the agency. It smells fresh.</p>");
-    expect(body(leaveOutHealthClaims(unlinked, reading, isSource))).toBe("<p>It smells fresh.</p>");
+    expect(body(leaveOutHealthClaims(linked, reading, { isSource: (href) => isSource(href) && href !== SOURCE }))).toBe("<p>It smells fresh.</p>");
+    // One of two links given for it is enough; a link around nothing is none.
+    const both = draft(`<p>It relieves coughs.</p><p>See the <a href="${SOURCE}">agency</a>.</p><p>Or the <a href="${SHOP}/oils">oils</a>.</p>`);
+    expect(cut(both, { illness: ["It relieves"], sources: [["It relieves", "See the"], ["It relieves", "Or the"]] }).removed).toEqual([]);
+    expect(body(cut(draft(`<p>It relieves coughs.</p><p><a href="${SOURCE}"></a></p>`), { illness: ["It relieves"] }))).not.toContain("coughs");
+  });
+
+  it("is that line alone: the same words elsewhere are another line", () => {
+    const d = draft("<h2>Safe for babies?</h2><p>Yes. It smells of flowers.</p><h2>Can it be frozen?</h2><p>Yes. It keeps for a year.</p>");
+    expect(body(cut(d, { use: ["Yes."] }))).toBe("<h2>Safe for babies?</h2><p>It smells of flowers.</p><h2>Can it be frozen?</h2><p>Yes. It keeps for a year.</p>");
   });
 
   it("changes nothing in a draft with no such line", () => {
@@ -83,7 +90,7 @@ describe("a line that claims something without a source", () => {
 describe("a line that names an illness, passed over by the model", () => {
   const d = draft("<p>It clears a cough. It eases a migraine. It calms anxiety. Try two for sleep and insomnia at once. It smells of pine.</p><p>If you have asthma, ask your doctor first.</p>");
   const refers = ["If you have asthma"];
-  const read = (illness: string[], language: string | null) => leaveOutHealthClaims(d, parseHealthReading(answer(d, { illness, refers }), d, language)!, isSource);
+  const read = (illness: string[], language: string) => cut(d, { illness, refers }, language);
 
   it("is one more claim among several without a source, and none next to one or two", () => {
     const many = ["It clears", "It eases", "It calms"];
@@ -98,6 +105,14 @@ describe("a line that names an illness, passed over by the model", () => {
     const listed = cited("It smells of pine.", `All this ${link}.`);
     expect(cut(listed, { illness: many, refers, sources: many.map((line) => [line, "All this"]) }).removed).toEqual([]);
     expect(cut(cited("a cough.", `a cough, ${link}.`), { illness: many, refers }).removed.map((c) => c.sentence)).toEqual(["It eases a migraine.", "It calms anxiety."]);
+    // A link to the shop's own product is no source, and the claim still one of the three.
+    const own = cited("a migraine.", `a migraine: <a href="${SHOP}/product/pine">pine</a>.`);
+    expect(body(cut(own, { illness: many, refers }))).toBe("<p>It smells of pine.</p><p>If you have asthma, ask your doctor first.</p>");
+  });
+
+  it("is told by the words of its own language", () => {
+    const fr = draft("<p>Il calme la toux. Il apaise la migraine. Il soigne le rhume. Son goût reste léger après trois infusions. Il convient à l'asthme.</p>");
+    expect(body(cut(fr, { illness: ["Il calme", "Il apaise", "Il soigne"] }, "fr"))).toBe("<p>Son goût reste léger après trois infusions.</p>");
   });
 });
 
@@ -139,7 +154,17 @@ describe("a line that only sends the reader to someone who knows", () => {
     expect(r.removed.map((c) => c.sentence)).toEqual(["Which oil for a cough?", "It clears the chest.", "For a cold, try these:", "It clears the nose."]);
   });
 
-  it("wins over a warning, and gives way to a claim in the same line", () => {
+  it("stays before a table that goes, and so does a line with a source of its own", () => {
+    const table = "<table><tbody><tr><td>Eucalyptus</td><td>Bronchitis</td></tr></tbody></table>";
+    for (const line of ["Ask your doctor before you use any of them.", `Adults take 3 g a day, <a href="${SOURCE}">the agency says</a>.`]) {
+      const refers = line.startsWith("Ask") ? ["Ask your doctor"] : [];
+      expect(body(cut(draft(`<p>${line}</p>${table}`), { illness: ["Eucalyptus"], use: refers.length ? [] : ["Adults take"], refers })), line).toBe(`<p>${line}</p>`);
+    }
+  });
+
+  it("wins over a warning and over leaning on the line before, and gives way to a claim in the same line", () => {
+    const cough = draft("<p>It clears a cough in a day. If it lasts, see your doctor.</p>");
+    expect(body(cut(cough, { illness: ["It clears"], depends: ["If it lasts"], refers: ["If it lasts"] }))).toBe("<p>If it lasts, see your doctor.</p>");
     const d = draft("<p>It smells of pine. Read the label.</p>");
     expect(body(cut(d, { warning: ["Read the label"], refers: ["Read the label"] }))).toBe("<p>It smells of pine. Read the label.</p>");
     expect(body(cut(d, { illness: ["Read the label"], refers: ["Read the label"] }))).toBe("<p>It smells of pine.</p>");
@@ -172,6 +197,8 @@ describe("what goes with a line", () => {
     expect(body(cut(d, { illness: ["It relieves"], depends: ["That is why"] }))).toBe("<p>It smells fresh.</p>");
     const sourced = draft(text(`It relieves coughs, says the <a href="${SOURCE}">agency</a>.`));
     expect(cut(sourced, { illness: ["It relieves"], depends: ["That is why"] }).html).toBe(sourced.html);
+    const own = draft(`<p>It relieves coughs. That is what the <a href="${SOURCE}">agency</a> lists it for.</p>`);
+    expect(body(cut(own, { illness: ["It relieves"], depends: ["That is what"] }))).toBe(`<p>That is what the <a href="${SOURCE}">agency</a> lists it for.</p>`);
   });
 
   it("is the answer to its question", () => {
@@ -187,17 +214,31 @@ describe("what goes with a line", () => {
     const a = { illness: ["Eucalyptus · Bronchitis"] };
     expect(body(cut(draft(table(bad + good + pine)), a))).toBe(table(good + pine));
     expect(body(cut(draft(`<p>Before.</p><p>They compare like this:</p>${table(bad)}`), a))).toBe("<p>Before.</p>");
-    // One row compares nothing, and what announces a table seldom ends in a colon.
-    expect(body(cut(draft(`<p>All are distilled. This table sums them up.</p><figure>${table(bad + good)}</figure><p>After.</p>`), a))).toBe("<p>All are distilled.</p><p>After.</p>");
-    // It was one row long to begin with, and the list before it announces nothing.
-    expect(body(cut(draft(`<ul><li>Pine</li></ul>${table(bad)}<p>A.</p>${table(good)}`), a))).toBe(`<ul><li>Pine</li></ul><p>A.</p>${table(good)}`);
+    // What announces a table seldom ends in a colon. It stays with the rows that do.
+    const figure = (rows: string) => `<p>All are distilled. This table sums them up.</p><figure>${table(rows)}</figure><p>After.</p>`;
+    expect(body(cut(draft(figure(bad)), a))).toBe("<p>All are distilled.</p><p>After.</p>");
+    expect(body(cut(draft(figure(bad + good)), a))).toBe(figure(good));
+    // A list before a table announces nothing.
+    expect(body(cut(draft(`<ul><li>Pine</li></ul>${table(bad)}<p>A.</p>`), a))).toBe("<ul><li>Pine</li></ul><p>A.</p>");
+  });
+
+  it("is the table under a header that claims something, unless a row has a source", () => {
+    const table = (cell: string) => `<table><thead><tr><th>Oil</th><th>Cures insomnia</th></tr></thead><tbody><tr><td>Lavender</td><td>${cell}</td></tr></tbody></table>`;
+    const d = draft(`<p>Before. Compare them here.</p>${table("Yes")}`);
+    expect(healthClaimsPrompt(d, { keyword: "oils" })).toContain("[table header] Oil · Cures insomnia");
+    expect(body(cut(d, { illness: ["Oil · Cures"] }))).toBe("<p>Before.</p>");
+    const sourced = draft(table(`Yes, says the <a href="${SOURCE}">agency</a>`));
+    expect(cut(sourced, { illness: ["Oil · Cures", "Lavender"] })).toMatchObject({ html: sourced.html, left: [] });
   });
 
   it("is the line that announced a list, and the list a line announced", () => {
     const d = draft("<h2>Scents</h2><p>They are floral.</p><h2>Uses</h2><p>The most common are:</p><ul><li>Insomnia</li><li>Bronchitis</li></ul>");
     expect(body(cut(d, { illness: ["Insomnia", "Bronchitis"] }))).toBe("<h2>Scents</h2><p>They are floral.</p>");
-    const announced = draft("<p>For a cough, <strong>choose one of these:</strong></p>\n<ul><li>Eucalyptus</li><li>Pine<ul><li>Scots</li></ul></li></ul><p>They smell fresh.</p>");
-    expect(body(cut(announced, { illness: ["For a cough"] })).trim()).toBe("<p>They smell fresh.</p>");
+    const announced = (last = "") => draft(`<p>They are fresh. For a cough, <strong>choose one of these:</strong></p>\n<ul><li>Eucalyptus</li><li>Pine<ul><li>Scots</li></ul></li>${last}</ul><p>They smell fresh.</p>`);
+    expect(body(cut(announced(), { illness: ["For a cough"] }))).toBe("<p>They are fresh.</p>\n<p>They smell fresh.</p>");
+    // One with a source under it announces that.
+    const item = announced(`<li>Thyme, used for coughs, says the <a href="${SOURCE}">agency</a></li>`);
+    expect(cut(item, { illness: ["For a cough", "Thyme"] })).toMatchObject({ html: item.html, left: [] });
   });
 
   it("is the section under a heading, unless something in it is sourced", () => {
@@ -210,11 +251,18 @@ describe("what goes with a line", () => {
   });
 
   it("is not the description, nor the section under a heading, that names the article's own subject, once it has a source for something it says of it", () => {
-    const about = (source: string) => draft(`<p>Creams keep eczema from drying, says ${source}.</p><h2>Our creams for eczema</h2><p>We read every label. They heal it in a week.</p>`, { title: "Creams for eczema", metaDescription: "Which cream to buy for eczema. Rub it in twice." });
-    const a = { illness: ["Creams for eczema", "Which cream", "Creams keep", "Our creams", "They heal"], use: ["Rub it in"] };
+    const heading = "Our creams for eczema";
+    const about = (source: string) => draft(
+      `<p>Creams keep eczema from drying, says ${source}.</p><h2>${heading}</h2><p>We read every label. They heal it in a week.</p><h2>Tea tree cures eczema and asthma</h2><p>It is an oil.</p>`,
+      { title: "Creams for eczema", metaDescription: "Which cream to buy for eczema. Rub it in twice." });
+    const a = { illness: ["Creams for eczema", "Which cream", "Creams keep", "Our creams", "They heal", "Tea tree cures"], use: ["Rub it in"] };
     const sourced = cut(about(`<a href="${SOURCE}">the agency</a>`), a);
-    expect(body(sourced)).toBe(`<p>Creams keep eczema from drying, says <a href="${SOURCE}">the agency</a>.</p><h2>Our creams for eczema</h2><p>We read every label.</p>`);
-    expect(sourced).toMatchObject({ metaDescription: "Which cream to buy for eczema.", removed: [{ sentence: "They heal it in a week." }, { sentence: "Rub it in twice." }], left: [] });
+    // Another illness is no subject of it.
+    expect(body(sourced)).toBe(`<p>Creams keep eczema from drying, says <a href="${SOURCE}">the agency</a>.</p><h2>${heading}</h2><p>We read every label.</p>`);
+    expect(sourced.metaDescription).toBe("Which cream to buy for eczema.");
+    expect(sourced.removed.map((c) => c.sentence)).toEqual(["Rub it in twice.", "They heal it in a week.", "Tea tree cures eczema and asthma"]);
+    // What stays for that is a person's to look at.
+    expect(sourced.left.map((c) => c.sentence)).toEqual(["Creams for eczema", "Which cream to buy for eczema.", heading]);
     const bare = cut(about("the agency"), a);
     expect(body(bare)).toBe("");
     expect(bare.left).toEqual([{ sentence: "Creams for eczema", why: "illness" }]);
@@ -239,16 +287,18 @@ describe("what goes with a line", () => {
 describe("a draft a person has to decide on", () => {
   it("is a practice's: what it says it treats is listed, not cut", () => {
     const d = draft("<p>Exercise helps with back pain. We see many runners.</p>");
+    const says = { ...d, metaDescription: "We cure back pain." };
+    expect(cut(says, { treatsPeople: true, illness: ["We cure", "Exercise helps"] }).left.map((c) => c.sentence)).toEqual(["We cure back pain.", "Exercise helps with back pain."]);
     const r = cut(d, { treatsPeople: true, illness: ["Exercise helps"] });
     expect(r).toMatchObject({ html: d.html, removed: [], left: [{ sentence: "Exercise helps with back pain.", why: "illness" }] });
     expect(healthClaimsNote(r)).toBe('Still in the article without a source: 1 line that names an illness or gives a health instruction: "Exercise helps with back pain.". Check or source it before publishing.');
   });
 
   it("is one that would be left with no article", () => {
-    const d = { ...draft(""), html: `<p>It relieves coughs.</p><p>Take 5 drops a day.</p><p>${"Fresh. ".repeat(20)}</p>` };
-    const r = cut(d, { illness: ["It relieves"], use: ["Take 5"] });
-    expect(r).toMatchObject({ html: d.html, removed: [] });
-    expect(r.left).toHaveLength(2);
+    const d = { ...draft(""), html: `<p>It relieves coughs.</p><p>Take 5 drops a day.</p><p>${"Fresh. ".repeat(20)}</p>`, metaDescription: "Good for a cold." };
+    const r = cut(d, { illness: ["Good for", "It relieves"], use: ["Take 5"] });
+    expect(r).toMatchObject({ html: d.html, metaDescription: d.metaDescription, removed: [] });
+    expect(r.left).toHaveLength(3);
   });
 
   it("is one whose title makes the claim", () => {
@@ -282,11 +332,13 @@ describe("the question and the answer", () => {
     expect(prompt).toContain("Name: Green Shop\nWhat it does: Sells oils.");
   });
 
-  it("is no answer when a list is missing, and ignores a number that is no line", () => {
+  it("is no answer when a list is missing or names no line there is, and ignores one number that is none", () => {
     const d = draft("<p>Pine is fresh.</p>");
-    for (const raw of [null, "", "I cannot help with that.", '{"illness":[1]}', '{"illness":3,"use":[]}']) expect(parseHealthReading(raw, d), String(raw)).toBeNull();
-    const odd = parseHealthReading('```json\n{"illness":[0,99,"1",1.5,null,3],"use":[],"sources":[null,{"line":3}]}\n```', d)!;
-    expect([...odd.lines]).toEqual([["Pine is fresh.", { why: "illness", source: null }]]);
+    for (const raw of [null, "", "I cannot help with that.", '{"illness":[1]}', '{"illness":3,"use":[]}', '{"illness":[],"use":[{"line":3}]}', '{"illness":[99],"use":[]}']) {
+      expect(parseHealthReading(raw, d), String(raw)).toBeNull();
+    }
+    const odd = parseHealthReading('```json\n{"illness":[0,99,"1",1.5,null,3],"use":[],"sources":[null,{"line":3},{"line":"3","link":"1"}]}\n```', d)!;
+    expect([...odd.lines]).toEqual([[1, { why: "illness", sources: [] }], [3, { why: "illness", sources: [1] }]]);
     expect(odd.treatsPeople).toBe(false);
   });
 
@@ -299,16 +351,16 @@ describe("the question and the answer", () => {
   });
 });
 
-describe("which drafts are read", () => {
-  it("is every one that names an illness or something people take, in each language with a list", () => {
+describe("a draft nobody could read", () => {
+  it("needs a person when it names an illness, something people take or the field, in each language with a list", () => {
     const cases: Array<[string, string]> = [
-      ["en", "Eucalyptus is used for bronchitis."], ["it", "Contro il mal di testa."], ["es", "Alivia la tos."], ["fr", "Une huile essentielle de pin."],
-      ["de", "Es hilft bei Migräne."], ["tr", "Uykusuzluk için kullanılır."], ["pt", "Alivia a bronquite."], ["pt", "Good for anxiety."],
+      ["en", "Eucalyptus is used for bronchitis."], ["en", "It is safe in pregnancy."], ["it", "Contro il mal di testa."], ["it", "Sicuro in gravidanza."], ["es", "Alivia la tos."],
+      ["fr", "Une huile essentielle de pin."], ["de", "Es hilft bei Migräne."], ["tr", "Uykusuzluk için kullanılır."], ["pt", "Alivia a bronquite."], ["pt", "Good for anxiety."],
     ];
     for (const [language, text] of cases) expect(touchesHealth(text, language), text).toBe(true);
   });
 
-  it("is not one about something else, and is every one in a language with no list", () => {
+  it("does not when it is about something else, and does in a language with no list", () => {
     expect(touchesHealth("How to choose a CRM for a small team.", "en")).toBe(false);
     expect(touchesHealth("Como escolher uma mesa de jantar.", "pt")).toBe(false);
     expect(touchesHealth("Hoe kies je een tafel.", "nl")).toBe(true);

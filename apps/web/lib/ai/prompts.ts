@@ -458,6 +458,7 @@ const HEALTH_SOURCE_RULES = [
   "- The same for instructions: no dose, number of drops, dilution, way to inhale it, swallow it, put it on the skin",
   "  or in a bath, and no warning or \"safe for\" (pregnancy, children, medicines), without that link in the",
   "  sentence. Say once that these are on the product's label, and a question for a pharmacist or a doctor.",
+  "- A sentence of either kind without its link is taken out after you write.",
 ];
 
 /**
@@ -729,11 +730,12 @@ export function buildSystemPrompt(prompt: ArticlePrompt): string {
         "- Do not write a byline, an author or reviewer line, an author bio or a disclaimer, and never name a",
         "  person as having written or checked this. Those are added after you write, from the business's",
         "  own pages, and one you invent is a false credential.",
-        ...(k === "health" ? [...HEALTH_SOURCE_RULES, "- A sentence of either kind without its link is taken out after you write."] : []),
+        ...(k === "health" ? HEALTH_SOURCE_RULES : []),
       ].join("\n"),
     );
-  } else if (!locale.supported && !prompt.refreshOf) {
-    // No word list says whether this is a health topic in this language.
+  }
+  if (prompt.sensitive?.kind !== "health" && !prompt.refreshOf) {
+    // No word list knows every health topic: "fennel tea for a colicky baby".
     sections.push(["IF THIS SUBJECT TOUCHES HEALTH (what people take, put on their body or do for it):", ...HEALTH_SOURCE_RULES].join("\n"));
   }
 

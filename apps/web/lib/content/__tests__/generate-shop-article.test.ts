@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArticlePrompt } from "@/lib/ai/types";
 import type { ArticleResearch } from "@/lib/seo/research";
-import { extractArticleMeta } from "@/lib/ai/utils";
+import { countWords, extractArticleMeta } from "@/lib/ai/utils";
 
 // The whole generation path on the draft a shop's first article came back as,
 // in a language the locale contract does not describe: the shop never named,
@@ -68,10 +68,15 @@ vi.mock("@/lib/linking/targets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/linking/targets")>()),
   fetchKnownPages: async () => [{ url: `${S}/blog/guardar-cha` }],
 }));
-vi.mock("@/lib/seo/link-check", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/seo/link-check")>()),
-  verifyOutboundLinks: async (html: string) => ({ html, checks: [] }),
-}));
+const GONE = "https://revista.example/estudo";
+vi.mock("@/lib/seo/link-check", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/seo/link-check")>();
+  return {
+    ...real,
+    verifyOutboundLinks: async (html: string) => ({ html: real.unwrapLinks(html, DOMAIN, new Set([GONE])), checks: [{ url: GONE, status: 404, ok: false, verdict: "dead", removed: true, checkedAt: "" }] }),
+  };
+});
+vi.mock("@/lib/youtube/search", () => ({ searchYouTubeVideos: async () => [{ videoId: "v1", title: "O chá verde cura a insónia", channelTitle: "Canal" }] }));
 
 /** What the reader of health claims is asked, and what it answers: the lines that start with these words. */
 const read: string[] = [];
@@ -81,9 +86,9 @@ vi.mock("@/lib/keyword-research/buyer-model", async (importOriginal) => ({
   askStructured: async (operation: string, prompt: string) => {
     if (operation !== "content/health-claims") return null;
     read.push(prompt);
-    const ids = (...starts: string[]) => starts.map((t) => Number(prompt.match(new RegExp(`^(\\d+)\\.(?: \\[[^\\]]+\\])? ${t}`, "m"))![1]));
+    const ids = (...starts: string[]) => starts.flatMap((t) => prompt.match(new RegExp(`^(\\d+)\\.(?: \\[[^\\]]+\\])? ${t}`, "m"))?.[1] ?? []);
     return readerAnswers
-      ? JSON.stringify({ treatsPeople: false, illness: ids("Ajuda na", "Alivia a bronquite", "Alivia a gripe", "Acalma a tosse", "Baixa a febre", "Pode aliviar"), use: ids("Tome 3 g"), warning: ids("Não dê"), refers: ids("Se está grávida"), depends: [], sources: [] })
+      ? JSON.stringify({ treatsPeople: false, illness: ids("Ajuda na", "Alivia a bronquite", "Alivia a gripe", "Acalma a tosse", "Baixa a febre", "Pode aliviar", "Trava a azia", "Afasta a gastrite"), use: ids("Tome 3 g"), warning: ids("Não dê"), refers: ids("Se está grávida"), depends: [], sources: [] })
       : null;
   },
 }));
@@ -98,8 +103,8 @@ const MODEL_HTML =
   "<h2>Para que serve?</h2><p>Tem um sabor fresco. Ajuda na insónia e nas enxaquecas. Tome 3 g por dia, antes de deitar.</p>" +
   "<ul><li>Alivia a bronquite</li><li>Serve contra a asma</li></ul><p>Não dê a crianças. Se está grávida, fale com o seu médico.</p>" +
   "<h2>O que dizem os estudos?</h2>" +
-  '<p>Acalma a tosse, segundo uma <a href="https://outra-loja.example/cha">loja</a>. Baixa a febre, segundo um <a href="https://armazem.example/cha">armazém</a>. Pode aliviar o enjoo, segundo a <a href="https://agencia.example/cha">agência</a>.</p>' +
-  "<h2>Como se prepara?</h2><p>A água não deve ferver: setenta graus chegam, e dois minutos também. Mais tempo ou mais calor tiram-lhe a doçura e deixam-no amargo. As mesmas folhas dão para uma segunda chávena, mais leve, e para uma terceira se o chá for bom. Um bule pequeno ajuda, porque a água arrefece depressa e a infusão fica igual da primeira à última chávena.</p>" +
+  `<p>Acalma a tosse, segundo uma <a href="https://outra-loja.example/cha">loja</a>. Baixa a febre, segundo um <a href="https://armazem.example/cha">armazém</a>. Trava a azia, dizem os <a href="https://mercado.example/dp/cha">compradores</a>. Afasta a gastrite (<a href="${GONE}">Silva et al. 2019</a>). Pode aliviar o enjoo, segundo a <a href="https://agencia.example/cha">agência</a>.</p>` +
+  "<h2>Como se prepara?</h2><p>A água não deve ferver.</p><ol><li>Aqueça-a a setenta graus</li><li>Junte as folhas</li><li>Espere dois minutos</li></ol><p> Mais tempo ou mais calor tiram-lhe a doçura e deixam-no amargo. As mesmas folhas dão para uma segunda chávena, mais leve, e para uma terceira se o chá for bom. Um bule pequeno ajuda, porque a água arrefece depressa e a infusão fica igual da primeira à última chávena.</p>" +
   "<p>Também a água conta. Uma água muito calcária deixa uma película à superfície e apaga os aromas mais finos; uma água leve deixa-os ouvir. Quem compara dois chás deve fazê-lo com a mesma água, a mesma quantidade de folhas e o mesmo tempo, ou está a comparar o modo de preparar e não o chá.</p>" +
   "<h2>Folha solta ou saqueta?</h2><p>A folha solta abre-se na água e dá mais do que uma infusão. A saqueta é mais prática, e costuma levar folha partida, que tinge a água num instante e se esgota à primeira. Para um copo no trabalho, a saqueta chega; para uma tarde em casa, a folha compensa. Há também saquetas grandes, de pano, com folha inteira: custam mais, e ficam entre uma coisa e outra.</p>" +
   "<p>O preço por grama engana. Uma lata de cem gramas que dá três infusões por colher sai mais barata do que uma caixa de vinte saquetas, mesmo quando custa o dobro. Vale a pena fazer a conta por chávena, e começar por uma embalagem pequena até saber de que perfil se gosta.</p>" +
@@ -107,14 +112,18 @@ const MODEL_HTML =
   "<p>Quem gosta de chá frio pode deixar as folhas em água do frigorífico durante uma noite. Sai uma bebida leve, doce e sem amargor, que aguenta dois dias numa garrafa fechada.</p>" +
   "<meta-description>Benefícios do chá verde e como escolher. Alivia a gripe.</meta-description>";
 
+/** Of a business that sells no such thing. */
+const TABLES_HTML = `<h1>Mesas de jantar: como escolher</h1><p>${"Uma mesa redonda poupa espaço e deixa todos à conversa. ".repeat(30).trim()}</p><h2>Como se mede?</h2><p>Com uma fita.</p><ol><li>Meça a sala</li><li>Conte as cadeiras</li><li>Deixe passagem</li></ol><meta-description>Como escolher uma mesa.</meta-description>`;
+
 const prompts: ArticlePrompt[] = [];
 vi.mock("@/lib/ai/provider", () => ({
   resolveProvider: () => ({
     async *streamArticle(prompt: ArticlePrompt) {
       prompts.push(prompt);
-      yield MODEL_HTML;
-      const meta = extractArticleMeta(MODEL_HTML);
-      return { html: meta.cleanHtml, title: meta.title, metaDescription: meta.metaDescription, wordCount: 90, tokensUsed: 10, inputTokens: 5, outputTokens: 5 };
+      const written = prompt.keyword === KEYWORD ? MODEL_HTML : TABLES_HTML;
+      yield written;
+      const meta = extractArticleMeta(written);
+      return { html: meta.cleanHtml, title: meta.title, metaDescription: meta.metaDescription, wordCount: countWords(meta.cleanHtml), tokensUsed: 10, inputTokens: 5, outputTokens: 5 };
     },
   }),
 }));
@@ -123,11 +132,11 @@ import { generateArticle } from "../generate";
 import { buildSystemPrompt } from "@/lib/ai/prompts";
 
 const saved: Record<string, unknown>[] = [];
+const SHOP = { name: "Loja Verde", description: "Chás, plantas medicinais e suplementos alimentares.", conversionUrl: `${S}/catalogo` };
 const ROWS: Record<string, Record<string, unknown>[]> = {
   workspaces: [{
     id: "ws1", account_id: "acc1", domain: DOMAIN, ai_provider: null, ai_model: null, language: "pt", brand_style: null,
-    location_code: null, status: "active", paused_until: null,
-    business_profile: { name: "Loja Verde", description: "Chás, plantas medicinais e suplementos alimentares.", conversionUrl: `${S}/catalogo` },
+    location_code: null, status: "active", paused_until: null, business_profile: SHOP,
   }],
   site_pages: [{ url: `${S}/catalogo`, title: "Catálogo de bebidas | Loja Verde", h1: "Catálogo de bebidas", page_type: "page", status: 200, extract: null }],
 };
@@ -161,6 +170,7 @@ beforeEach(() => {
   prompts.length = 0;
   read.length = 0;
   readerAnswers = true;
+  ROWS.workspaces[0].business_profile = SHOP;
 });
 
 describe("a shop's first article, through the whole generation path", () => {
@@ -197,12 +207,16 @@ describe("a shop's first article, through the whole generation path", () => {
     expect(read[0]).toContain("Name: Loja Verde");
     expect(html).toContain("<p>Tem um sabor fresco.</p><p>Se está grávida, fale com o seu médico.</p>");
     expect(html).not.toMatch(/insónia|enxaqueca|bronquite|asma|3 g por dia|crianças/);
-    // A shop is no source for one, a rival or not; a health body is.
+    // A shop is no source for one, a rival or not, nor one nobody classified,
+    // and neither is a page that is gone; a health body is.
     expect(html).toMatch(/<p>Pode aliviar o enjoo, segundo a <a [^>]*href="https:\/\/agencia\.example\/cha"[^>]*>agência<\/a>\.<\/p>/);
-    expect(html).not.toMatch(/tosse|febre/);
+    expect(html).not.toMatch(/tosse|febre|azia|gastrite|Silva/);
     expect(result.metaDescription).toBe("Benefícios do chá verde e como escolher.");
-    expect(result.research.healthReview).toMatchObject({ read: true, removed: { length: 8 }, left: [] });
-    expect(notes).toMatch(/Left out 8 lines that named an illness or gave a health instruction without a source, 1 of them a warning/);
+    expect(result.research.healthReview).toMatchObject({ read: true, removed: { length: 10 }, left: [] });
+    expect(notes).toMatch(/Left out 10 lines that named an illness or gave a health instruction without a source, 1 of them a warning/);
+    // The count saved is of what is left, and no video comes in with a title nobody read.
+    expect(result.wordCount).toBe(countWords(html.slice(0, html.indexOf('<section class="cta">'))));
+    expect(html).not.toContain("video-embed");
     expect(asked).toMatch(/THIS IS A HEALTH TOPIC[\s\S]*Name an illness, a symptom or a complaint only in a sentence that links to the page saying it/);
     expect(prompts[0].research?.peopleAlsoAsk).toEqual(["Como se guarda o chá verde?"]);
   }, 20_000);
@@ -210,6 +224,7 @@ describe("a shop's first article, through the whole generation path", () => {
   it("leaves the claims of a page it rewrites to its owner", async () => {
     const { html, research } = await generateArticle({ supabase: client(), workspaceId: "ws1", keyword: KEYWORD, autonomous: true, callerEmail: null, refreshOf: { existingHtml: MODEL_HTML, brief: "Keep it." } });
     expect(html).toContain("Ajuda na insónia e nas enxaquecas.");
+    expect(html).toContain("video-embed");
     expect(read).toEqual([]);
     expect(research.healthReview).toBeUndefined();
   }, 20_000);
@@ -221,4 +236,18 @@ describe("a shop's first article, through the whole generation path", () => {
     expect(research.healthReview).toEqual({ read: false, removed: [], left: [] });
     expect(research.reviewNotes?.join("\n")).toMatch(/touches on health and was not checked for claims without a source/);
   }, 20_000);
+
+  it("reads an article about anything for them, and says nothing when it is about something else", async () => {
+    ROWS.workspaces[0].business_profile = { ...SHOP, description: "Mesas e cadeiras." };
+    const write = () => generateArticle({ supabase: client(), workspaceId: "ws1", keyword: "mesas de jantar", autonomous: true, callerEmail: null });
+    const { html, research } = await write();
+    expect(read).toHaveLength(1);
+    expect(buildSystemPrompt(prompts[0])).toContain("IF THIS SUBJECT TOUCHES HEALTH");
+    expect(research.healthReview).toEqual({ read: true, removed: [], left: [] });
+    expect(html).toContain("video-embed");
+    readerAnswers = false;
+    const unread = await write();
+    expect(unread.research.healthReview).toBeUndefined();
+    expect(unread.research.reviewNotes?.join("\n") ?? "").not.toMatch(/health and was not checked/);
+  }, 30_000);
 });

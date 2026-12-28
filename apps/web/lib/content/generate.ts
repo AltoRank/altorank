@@ -18,7 +18,7 @@ import { languageCodeOf } from "@/lib/keyword-research/locale";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveProvider } from "@/lib/ai/provider";
-import { stripAiTypography } from "@/lib/ai/utils";
+import { countWords, stripAiTypography } from "@/lib/ai/utils";
 import { htmlToTiptapJson } from "@/lib/ai/tiptap";
 import { factCheckArticle, siteStatementsOf, type FactCheckReport } from "@/lib/ai/fact-check";
 import { verifyCitedFigures } from "@/lib/seo/citation-check";
@@ -61,10 +61,10 @@ import {
   resolveInternalLinks,
   unwrapUnknownInternalLinks,
 } from "@/lib/seo/link-resolver";
-import { verifyOutboundLinks, type LinkCheck } from "@/lib/seo/link-check";
+import { unwrapLinks, verifyOutboundLinks, type LinkCheck } from "@/lib/seo/link-check";
 import { isCitationLink } from "@/lib/seo/links";
 import { gatherArticleResearch, type ArticleResearch } from "@/lib/seo/research";
-import { classOf, rivalsOf, scrubBlockedLinks, SELLER_CLASSES, sourceReviewNotes } from "@/lib/seo/source-classes";
+import { maySourceHealth, rivalsOf, scrubBlockedLinks, sourceReviewNotes } from "@/lib/seo/source-classes";
 import type { SourceOwner } from "@/lib/seo/source-classify";
 import { fetchRelatedKeywords, type RelatedKeyword, type SerpData } from "@/lib/seo/brief-data";
 import { classifyIntent } from "@/lib/seo/intent";
@@ -1379,14 +1379,14 @@ async function writeArticle(
     let linkChecks: LinkCheck[] | null = null;
     const linkBound = optional(DRAFT_LINK_CHECK_MS);
 
-    // Beside it, a draft that touches on health is read for what it claims
-    // (lib/content/health-claims.ts): the link check changes no word of it.
-    // Not on a rewrite, whose page is the owner's own words.
+    // Beside it, the draft is read for what it claims about health
+    // (lib/content/health-claims.ts). Every draft: no word list knows which
+    // ones do. Not a rewrite, whose page is the owner's own words.
     const healthBound = optional(DRAFT_HEALTH_CHECK_MS);
-    const healthDraft = () => ({ html: processedHtml, title: articleResult.title, metaDescription: articleResult.metaDescription ?? "" });
-    const healthReading = !refreshOf && (trust?.sensitive?.kind === "health" || touchesHealth(`${articleResult.title} ${stripTags(processedHtml)}`, workspace.language))
-      ? readHealthClaims(healthDraft(), { keyword, language: workspace.language, business: workspace.business_profile }, { spend: { supabase: spendDb, workspaceId }, signal: healthBound })
-      : null;
+    const asRead = { html: processedHtml, title: articleResult.title, metaDescription: articleResult.metaDescription ?? "" };
+    const healthReading = refreshOf
+      ? null
+      : readHealthClaims(asRead, { keyword, business: workspace.business_profile }, { spend: { supabase: spendDb, workspaceId }, signal: healthBound });
 
     await enhance("outbound link check", async (html) => {
       const verified = await verifyOutboundLinks(html, workspace.domain, { signal: linkBound });
@@ -1402,16 +1402,28 @@ async function writeArticle(
     // original when a step takes out half of it: here that half is what must
     // not be published.
     let healthNote: string | null = null;
+    let withVideo = outputSettings.video;
     if (healthReading) {
       const reading = await until(healthReading, healthBound, "the health check").catch(() => null);
-      const held = reading && leaveOutHealthClaims(healthDraft(), reading, (href) => isCitationLink(href, workspace.domain) && !SELLER_CLASSES.has(classOf(href, research.sourceReview)));
+      const dead = new Set(((linkChecks ?? []) as LinkCheck[]).filter((c) => c.removed).map((c) => c.url));
+      const held = reading && leaveOutHealthClaims(asRead, reading, {
+        language: workspace.language,
+        isSource: (href) => !dead.has(href) && isCitationLink(href, workspace.domain) && maySourceHealth(href, research.sourceReview),
+      });
       if (held) {
-        processedHtml = held.html;
-        articleResult = { ...articleResult, metaDescription: held.metaDescription };
+        // The draft as it was read has its dead links still.
+        processedHtml = unwrapLinks(held.html, workspace.domain, dead);
+        articleResult = { ...articleResult, metaDescription: held.metaDescription, ...(held.removed.length ? { wordCount: countWords(processedHtml) } : {}) };
       }
-      research.healthReview = { read: Boolean(held), removed: held?.removed ?? [], left: held?.left ?? [] };
-      healthNote = healthClaimsNote(research.healthReview);
+      const aboutHealth = trust?.sensitive?.kind === "health";
+      // Nobody reading it matters where it is about health.
+      if (held || aboutHealth || touchesHealth(`${asRead.title} ${stripTags(asRead.html)}`, workspace.language)) {
+        research.healthReview = { read: Boolean(held), removed: held?.removed ?? [], left: held?.left ?? [] };
+        healthNote = healthClaimsNote(research.healthReview);
+      }
       if (healthNote) console.warn(`[generate] health claims: ${held ? `${held.removed.length} without a source left out, ${held.left.length} kept` : "not read"}`);
+      // A stranger's video prints its title under it, and nobody has read that.
+      if ((aboutHealth || healthNote) && !reading?.treatsPeople) withVideo = false;
     }
 
     // Everything a finished article has beyond prose: heading ids, a table of
@@ -1438,7 +1450,7 @@ async function writeArticle(
         domain: workspace.domain,
         language: workspace.language,
         brandStyle: workspace.brand_style as Record<string, unknown> | null,
-        settings: outputSettings,
+        settings: { ...outputSettings, video: withVideo },
         research: research as unknown as Record<string, unknown>,
         conversion: siteFacts?.facts.conversion?.url ?? null,
         conversionName: siteFacts?.facts.conversion?.name ?? null,
