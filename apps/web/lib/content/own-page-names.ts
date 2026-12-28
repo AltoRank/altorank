@@ -166,11 +166,12 @@ export function shopPageAddress(url: string): string {
 
 /**
  * A listing's further pages (`/shop/page/2`, `/teas?page=2`), and the listing
- * filtered or searched (`/shop?filter_color=green`): no pages of their own.
+ * filtered, searched or shown another way (`/shop?filter_color=green`,
+ * `/shop?view=grid`): no pages of their own.
  */
 const FURTHER_PAGE = /\/(?:page|pagina|seite|sayfa)[/-]?\d+\/?(?:[?#]|$)|[?&](?:page|paged|product-page|pagina|seite|sayfa|p)=\d/i;
 export const isFurtherPage = (url: string) => FURTHER_PAGE.test(url);
-export const isListingView = (url: string) => isFurtherPage(url) || /[?&](?:filter[._]|pa_|pr_|m(?:in|ax)_price|q=|s=|search)/i.test(url);
+export const isListingView = (url: string) => isFurtherPage(url) || /[?&](?:filter[._]|pa_|pr_|m(?:in|ax)_price|q=|s=|search|(?:view|display|layout|dir|limit|per_?page|stock_status|on_sale|rating_filter|currency|lang)=)/i.test(url);
 
 /** One key for every way a link writes a shop page's address. */
 export function shopPageKey(url: string, domain: string | null | undefined): string {

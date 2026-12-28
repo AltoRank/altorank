@@ -82,7 +82,7 @@ describe("a shop page's address", () => {
   });
 
   it("is not a page of its own on a listing's second page, nor for a filter or a search", () => {
-    for (const path of ["/shop/page/2/", "/catalogo/chas/pagina/3", "/shop/teas?page=2", "/shop?paged=2", "/shop?filter_color=green", "/collections/teas?filter.v.price.gte=5", "/shop?s=tea&post_type=product"]) expect(isListingView(S + path), path).toBe(true);
+    for (const path of ["/shop/page/2/", "/catalogo/chas/pagina/3", "/shop/teas?page=2", "/shop?paged=2", "/shop?filter_color=green", "/shop/?view=grid", "/shop?stock_status=instock", "/shop?currency=USD", "/collections/teas?filter.v.price.gte=5", "/shop?s=tea&post_type=product"]) expect(isListingView(S + path), path).toBe(true);
     for (const path of ["/shop", "/catalogo/chas", "/shop?product_cat=green-tea", "/shop?filter=teas", "/shop/pages", "/produto/pagina-em-branco"]) expect(isListingView(S + path), path).toBe(false);
   });
 

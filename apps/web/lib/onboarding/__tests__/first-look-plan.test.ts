@@ -535,11 +535,20 @@ describe("a shop's topics", () => {
     expect(out.plan[0].brief?.conversionPath).toBe(`${S}/shop`);
   });
 
-  it("holds back a product with no page only while another has one", async () => {
+  it("holds back a product with no page only when most of the others have one", async () => {
     const missing: OnSale = { state: "missing" };
-    expect((await plan(site().db, [wool, tea], { [wool.query]: missing, [tea.query]: LIVE })).out.plan[0].term).toBe(tea.query);
-    // No topic matched a page: the shop's names are not ours to read.
-    expect((await plan(site().db, [wool, tea], { [wool.query]: missing })).out.plan[0].term).toBe(wool.query);
+    const green = topic("green tea or black tea", { fit: 3, offering: "Teas" });
+    const first = async (states: Record<string, OnSale>) => (await plan(site().db, [wool, tea, green], states)).out.plan[0].term;
+    expect(await first({ [wool.query]: missing, [tea.query]: LIVE, [green.query]: LIVE })).toBe(tea.query);
+    // Otherwise the shop's names are not ours to read.
+    expect(await first({ [wool.query]: missing, [tea.query]: LIVE, [green.query]: missing })).toBe(wool.query);
+    expect(await first({ [wool.query]: missing })).toBe(wool.query);
+  });
+
+  it("asks in the language of the shop", async () => {
+    const shop = vi.fn(async () => null);
+    await plan(site().db, [tea], {}, { shop });
+    expect(shop).toHaveBeenCalledWith(expect.objectContaining({ domain: "fern-finch.example", language: "en" }));
   });
 
   it("leaves a page the owner chose for another reason", async () => {

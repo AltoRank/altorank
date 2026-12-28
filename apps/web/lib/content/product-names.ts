@@ -11,32 +11,46 @@
 // two forms of one word, with the letter or number that is part of a name.
 
 import { fold, isNamingWord, sameStem } from "@/lib/content/own-page-names";
-import { LISTING_OF, LISTING_WORDS, NAME_ASIDES, NAME_BREAKS, NAME_JOINS, POSTPOSITIONS, SHORT_WORDS } from "@/lib/i18n/shop-words";
+import { LETTERED, LISTING_OF, LISTING_WORDS, LOST_IN_FOLDING, NAME_ASIDES, NAME_BREAKS, NAME_JOINS, NOUN_FIRST, NOUN_LAST, POSTPOSITIONS, SHORT_WORDS } from "@/lib/i18n/shop-words";
 
 /** What two forms of one word share, and how each ends: "tea||s", "vin|o|i". */
 const FORMS = new RegExp(`^(?:${[
-  ".{3,}\\|\\|(?:s|en|i|l[ae]ri?)", // teas, Betten, yağı, çaylar
+  ".{2,}\\|\\|s", // teas, TVs
+  ".{3,}\\|\\|(?:en|i|l[ae]ri?)", // Betten, yağı, çaylar
   ".{2,}[sxzh]\\|\\|es", // boxes, dishes. Not "taps" and "tapes"
   ".{4,}\\|\\|es?", // flores, Steine. Not "car" and "care"
   ".{2,}e\\|\\|n", // Kerzen
   ".{2,}u\\|\\|x", // cadeaux
   ".{2,}i\\|\\|o", // oli, olio
-  // vini, biológicas, funghi, naturais, chevaux, jardins, berries, lápices, sabões
-  ".{3,}\\|(?:[aeio]\\|[aeio]|[ao]s?\\|[ao]s|[aio]\\|h[ei]|l\\|(?:is|ux)|m\\|ns|y\\|ies|z\\|ces|ao\\|[ao]es)",
+  "(?:.*[^aeiou])?[aeiou]([bdfgklmnprst])\\|\\|\\1en", // pannen, messen. Not "woollen"
+  ".+a\\|o\\|es", // pães
+  // vini, candele, funghi, naturais, chevaux, jardins, berries, lápices, sabões
+  ".{3,}\\|(?:o\\|i|a\\|[ei]|e\\|i|[aio]\\|h[ei]|l\\|(?:is|ux)|m\\|ns|y\\|ies|z\\|ces|ao\\|[ao]es)",
+  // biológica, biológicos. In a shorter word it makes another one: "gorro" is a hat, "gorra" a cap.
+  ".{5,}\\|[ao]s?\\|[ao]s?",
 ].join("|")})$`);
 /** "Knives" as "knife", "loaves" as "loaf". */
 const oneF = (w: string) => w.replace(/ives$/, "ife").replace(/(ea|oa|oo|ie|[lr])ves$/, "$1f");
+/** In Dutch, "vazen" as "vaas" and "duiven" as "duif". */
+const twoVowels = (w: string) => w.replace(/([^aeiou])([aeou])([bdfgklmnprstvz])en$/, "$1$2$2$3").replace(/([aeiou]{2})([vz])(?:en)?$/, (_, vowels: string, end: string) => vowels + (end === "v" ? "f" : "s"));
 
 /** Whether two folded words are forms of one word. */
 export function sameWord(a: string, b: string): boolean {
   if (a === b) return true;
   if (a[0] !== b[0]) return false;
-  if (oneF(a) === oneF(b)) return true;
+  if (oneF(a) === oneF(b) || twoVowels(a) === twoVowels(b)) return true;
   let same = 0;
   while (same < a.length && a[same] === b[same]) same++;
   const [shared, x, y] = [a.slice(0, same), a.slice(same), b.slice(same)];
   return FORMS.test(`${shared}|${x}|${y}`) || FORMS.test(`${shared}|${y}|${x}`);
 }
+
+/** How far apart two forms of one word are: the same, one with an ending added, one with another ending. */
+const apart = (a: string, b: string) => (a === b ? 0 : a.startsWith(b) || b.startsWith(a) ? 1 : 2);
+
+/** How far those words of `want` that are in `have` are from how they are written there. */
+export const distance = (have: readonly string[], want: readonly string[]): number =>
+  want.map((w) => have.filter((h) => sameWord(w, h)).map((h) => apart(w, h))).reduce((sum, forms) => sum + (forms.length ? Math.min(...forms) : 0), 0);
 
 /** Whether every word of `want` is in `have`, in some form. False for nothing wanted. */
 export const says = (have: readonly string[], want: readonly string[]): boolean =>
@@ -44,11 +58,11 @@ export const says = (have: readonly string[], want: readonly string[]): boolean 
 
 /** Whether any word of `want` is in `have`, or one that looks like it. */
 export const hints = (have: readonly string[], want: readonly string[]): boolean =>
-  want.some((w) => isNamingWord(w) && have.some((h) => sameWord(w, h) || sameStem(w, h)));
+  want.some((w) => /^\p{L}{2,}$/u.test(w) && have.some((h) => sameWord(w, h) || (isNamingWord(w) && sameStem(w, h))));
 
 /** A text's words: "omega3" is two of them, and "t-shirt" one. */
 const parts = (s: string) =>
-  fold(s).replace(/(^|\s)(\p{L})-(?=\p{L}{3})/gu, "$1$2").split(/[^\p{L}\p{N}]+|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u).filter(Boolean);
+  fold(s.normalize("NFC").replace(LOST_IN_FOLDING, "$&s")).replace(/(^|\s)(\p{L})-(?=\p{L}{3})/gu, "$1$2").split(/[^\p{L}\p{N}]+|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u).filter(Boolean);
 
 /** Words of one or two letters that are no part of a name. */
 const SMALL: ReadonlySet<string> = new Set([...SHORT_WORDS, ...LISTING_OF, ...NAME_BREAKS, "al", "au", "ao", "am", "zu"]);
@@ -64,7 +78,7 @@ function isMark(all: readonly string[], i: number): boolean {
   if (!before || !(before.length === 1 ? isMark(all, i - 1) : isNamingWord(before) && !LISTING_WORDS.has(before))) return false;
   if (/^\d+$/.test(w)) return w.length < 5 && !/^(?:19|20)\d\d$/.test(w);
   if (w.length > 1) return false;
-  return /[aeiouy]/.test(w) ? !next : w !== "s" && !/^[aeiouh]/.test(next ?? "");
+  return /[aeiouy]/.test(w) ? !next || LETTERED.has(before) : w !== "s" && !/^[aeiouh]/.test(next ?? "");
 }
 
 /** The words of a name, without the ones a shop uses for its listings. */
@@ -95,13 +109,14 @@ export interface Offered {
   items: string[][];
   /** What they are for, made with or come with: "sleep", "personal advice". Seldom a product, and sometimes the name of a page. */
   asides: string[][];
+  /** After one of those, and so one more of them or the next thing offered: "for energy and sleep", "for dry hair, conditioner". */
+  either: string[][];
 }
 
 /** "Teas and candles for the evening" offers "teas" and "candles", for the "evening". */
 export function offered(offering: string | null | undefined): Offered {
-  const out: Offered = { items: [], asides: [] };
+  const out: Offered = { items: [], asides: [], either: [] };
   for (const part of (offering ?? "").split(/[;:()/|·•]|\s[-–—]\s/)) {
-    // "Supplements for energy, focus and sleep": still what they are for.
     let into = out.items;
     let named = false;
     for (const { name, before } of part.split(/[,&+]/).flatMap((phrase) => cutAt(phrase, NAME_BREAKS))) {
@@ -110,6 +125,7 @@ export function offered(offering: string | null | undefined): Offered {
         if (into === out.items && named) out.asides.push(out.items.pop()!);
         into = out.items;
       } else if (before && NAME_ASIDES.has(before) && named) into = out.asides;
+      else if (into === out.asides) into = out.either;
       if (!name.some(isNamingWord)) continue;
       into.push(name);
       named = true;
@@ -124,6 +140,17 @@ export interface AskedProduct {
   words: string[];
   /** Its whole name in the offering: "essential oils", for a search that says only "oils". */
   name: string[];
+}
+
+/**
+ * The word of a name that says what the thing is: "cleaner", for a "carpet
+ * cleaner", which no page called "Carpets" has. Null in a language we do not
+ * know to put it first or last.
+ */
+export function thingOf(name: readonly string[], language: string | null | undefined): string | null {
+  const words = name.filter(isNamingWord);
+  const code = (language ?? "").toLowerCase().split(/[-_]/)[0];
+  return (NOUN_LAST.has(code) ? words.at(-1) : NOUN_FIRST.has(code) ? words[0] : null) ?? null;
 }
 
 /** The one of these things a search is about: the one it says most words of, and of two the shorter name. Null when it names none. */

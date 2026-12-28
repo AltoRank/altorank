@@ -10,7 +10,7 @@
 
 import { decodeEntities } from "@/lib/audit/html-utils";
 import { classifyHref, WHOLE_LINK } from "@/lib/seo/links";
-import { addressNames, coversWords, fold, identityWords, missingWords, namingWords, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
+import { addressNames, coversWords, fold, identityWords, isFurtherPage, missingWords, namingWords, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
 import { NO_PRODUCTS, PRICE } from "@/lib/i18n/shop-words";
 
 /** Enough of a shop's listing page to hold the products it shows. */
@@ -99,6 +99,15 @@ export function listedProducts(html: string, pageUrl: string, domain: string): L
 const plainText = (html: string) => decodeEntities(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 const inside = (html: string, tag: "title" | "h1") => plainText(html.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i"))?.[1] ?? "") || null;
 
+/** Parts of a page nobody sees, as "No products match your filters" often is. */
+const UNSEEN = /<(\w+)\b[^>]*?(?:\shidden(?=[\s>=/])|\sstyle\s*=\s*["'][^"'>]*display\s*:\s*none)[^>]*>[\s\S]{0,20000}?<\/\1\s*>/gi;
+/** The text of a page, folded, with a line for each block of it. */
+const linesOf = (html: string) =>
+  fold(decodeEntities(html.replace(UNSEEN, "\n").replace(/<\/?(?:a|b|em|i|span|strong)\b[^>]*>/gi, " ").replace(/<[^>]*>/g, "\n")))
+    .replace(/[^\S\n]+/g, " ").replace(/ ?\n[ \n]*/g, "\n");
+/** A button that loads a listing's next page: no link to it. */
+const NEXT_PAGE = /\sdata-[\w-]+\s*=\s*["'][^"']*[?&](?:page|paged|product-page)=\d/i;
+
 /** What the check of a shop's shelves (lib/onboarding/shop-stock.ts) reads off a page of it. */
 export interface Shelf {
   title: string | null;
@@ -116,6 +125,10 @@ export interface Shelf {
   isProduct: boolean;
   /** How often it says that it has no products. */
   none: number;
+  /** It goes on, on a second page. */
+  more: boolean;
+  /** The words of its text, menus and footer aside. */
+  said: string[];
   /** The files its scripts are in. */
   scripts: string[];
 }
@@ -131,14 +144,18 @@ export function readShelf(html: string, pageUrl: string, domain: string): Shelf 
   }
   const priced = (from: number, to?: number) => PRICE.test(plainText(own.slice(from, to)));
   const heading = Math.max(0, own.search(/<h1\b/i));
+  const links = ownLinks(html.replace(SCRIPTS, " "), pageUrl, domain);
   return {
     title: inside(html, "title"),
     h1: inside(html, "h1"),
-    links: ownLinks(html.replace(SCRIPTS, " "), pageUrl, domain),
+    links,
     main,
     priced: [...new Set(cards.filter(({ at }, i) => priced(at, cards[i + 1]?.at)).map(({ key }) => key))],
     isProduct: /"@type"\s*:\s*\[?\s*"Product"/.test(html) || priced(heading, cards.find(({ at }) => at > heading)?.at),
-    none: fold(plainText(own)).match(NO_PRODUCTS)?.length ?? 0,
+    none: linesOf(own).match(NO_PRODUCTS)?.length ?? 0,
+    // Its links to them may be in a <nav>.
+    more: links.some((l) => isFurtherPage(l.url)) || NEXT_PAGE.test(html),
+    said: namingWords(plainText(own)),
     scripts: [...html.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']([^"'?#]+)/gi)].map((m) => m[1]),
   };
 }

@@ -432,7 +432,7 @@ export async function planFirstLook(
 
   // A shop's listings, opened while the model thinks of topics: read once
   // here, asked about each topic below. Never in the way of a plan.
-  const shop = fixture ? Promise.resolve(null) : timed("shop_pages", () => (opts.shop ?? readShopStock)({ domain, business, pages: own.pages })).catch((err: unknown) => {
+  const shop = fixture ? Promise.resolve(null) : timed("shop_pages", () => (opts.shop ?? readShopStock)({ domain, business, pages: own.pages, language: languageCode })).catch((err: unknown) => {
     console.warn(`[first look] the shop's pages could not be read: ${err instanceof Error ? err.message : err}`);
     return null;
   });
@@ -523,11 +523,12 @@ export async function planFirstLook(
   const stateOf = (c: Candidate) => onSale.get(c.topic.query)?.state;
   /**
    * Read last, and used only when nothing else is left: the shop's page for
-   * the products is empty, or no page we know of is about them while one is
-   * about another topic's. Never removed: a wrong answer here costs a topic
-   * its turn, not the plan.
+   * the products is empty, or no page we know of is about them. The second
+   * only when most of what we looked for was found: in a shop whose wines are
+   * called "Red" and "White", it is the names that we cannot read. Never
+   * removed: a wrong answer here costs a topic its turn, not the plan.
    */
-  const heldBack = (c: Candidate) => stateOf(c) === "empty" || (stateOf(c) === "missing" && Boolean(summary.shop?.live));
+  const heldBack = (c: Candidate) => stateOf(c) === "empty" || (stateOf(c) === "missing" && (summary.shop?.live ?? 0) > (summary.shop?.missing ?? 0));
   const inOrder = (a: Candidate, b: Candidate) => Number(heldBack(a)) - Number(heldBack(b));
   /** Between two as good, the one it has products for, then the one suggested first. */
   const inTurn = (a: Candidate, b: Candidate) => Number(stateOf(b) === "live") - Number(stateOf(a) === "live") || a.order - b.order;

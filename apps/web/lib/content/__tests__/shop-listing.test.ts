@@ -53,9 +53,10 @@ describe("readShelf", () => {
   const priced = (main: string) => shelf(main).priced.map((key) => key.split("/").at(-1));
 
   it("is priced for each product with an amount beside it", () => {
-    const amounts = ["12,90 €", "€8", "<b>249</b> <i>TL</i>", "Rs. 499", "R 129.00", "S/ 45", "kr. 129"];
-    expect(priced(amounts.map((a, i) => `${card(`cha-${"abcdefg"[i]}`, "Chá")}<p>${a}</p>`).join(""))).toHaveLength(amounts.length);
+    const amounts = ["12,90 €", "€8", "<b>249</b> <i>TL</i>", "Rs. 499", "R 129.00", "S/ 45", "kr. 129", "1,200円", "129,-"];
+    expect(priced(amounts.map((a, i) => `${card(`cha-${"abcdefghi"[i]}`, "Chá")}<p>${a}</p>`).join(""))).toHaveLength(amounts.length);
     expect(priced(card("cha-verde", "Chá verde") + card("cha-preto", "Chá preto"))).toEqual([]);
+    expect(priced(`${card("cha-verde", "Chá verde")}<p>1.-3. May</p>`)).toEqual([]);
   });
 
   it("does not take a software maker's prices, or its figures, for its features'", () => {
@@ -79,8 +80,27 @@ describe("readShelf", () => {
       "Non è stato trovato nessun prodotto che corrisponde alla tua selezione.", "Non ci sono prodotti in questa categoria", "No se han encontrado productos que se correspondan con tu selección.", "No hay productos disponibles todavía",
       "Aucun produit ne correspond à votre sélection.", "Il n'y a pas de produits dans cette catégorie", "Es wurden keine Produkte gefunden, die deiner Auswahl entsprechen.",
       "Nenhum produto foi encontrado que coincida com a sua selecção.", "Não existem produtos nesta categoria", "Geen producten gevonden die aan je zoekcriteria voldoen.", "Seçiminizle eşleşen ürün bulunamadı.",
+      "This collection is empty.", "Questa categoria è al momento vuota", "Esta colección está vacía", "Cette collection est vide", "Diese Kategorie ist leider leer.", "Esta categoria está vazia", "Deze collectie is leeg", "Bu kategoride ürün bulunmamaktadır.",
     ]) expect(shelf(`<p>${none}</p>`).none, none).toBe(1);
-    for (const some of ["10 products", "1.200 products", "Aucun produit chimique", "No products tested on animals", "All our products"]) expect(shelf(`<p>${some}</p>`).none, some).toBe(0);
+    for (const some of [
+      "10 products", "1.200 products", "Aucun produit chimique", "No products tested on animals", "All our products", "Your basket is empty",
+      // Of the products there are.
+      "No products in this range contain palm oil.", "Aucun produit de cette gamme ne contient d'huile de palme.", "Nessun prodotto di questa linea contiene olio di palma.", "Ningún producto de esta línea contiene parafina.",
+      "Keine Produkte aus Palmöl in dieser Linie.", "Nenhum produto desta linha contém parafina.", "Non ci sono prodotti chimici nei nostri saponi",
+    ]) expect(shelf(`<p>${some}</p>`).none, some).toBe(0);
+  });
+
+  it("does not count what a filter has none of, nor what is not shown", () => {
+    expect(shelf(`<label>Out of stock <span class="visually-hidden">Out of stock (0 products)</span></label><label>On offer <span>0 products</span></label>`).none).toBe(0);
+    expect(shelf(`<div class="none" hidden><p>No products match your filters.</p></div><p style="color:red; display: none">No products found</p>`).none).toBe(0);
+    expect(shelf(`<p class="was hidden">No products found</p><p>No products found`).none).toBe(2);
+  });
+
+  it("knows that it goes on, by a link in its menus or a button that loads more", () => {
+    expect(shelf(`<nav><a href="?page=2">2</a></nav>`).more).toBe(true);
+    expect(shelf(`<a href="/catalogo/chas/page/2/">Next</a>`).more).toBe(true);
+    expect(shelf(`<button data-next-url="/catalogo/chas?page=2">Show more</button>`).more).toBe(true);
+    expect(shelf(`<a href="/catalogo/chas?view=list">List</a><button data-url="/catalogo">All</button>`).more).toBe(false);
   });
 });
 
