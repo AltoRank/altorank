@@ -151,6 +151,15 @@ function isGeoOperation(operation: string): boolean {
   return operation.startsWith("/ai_optimization/") || operation.startsWith("/serp/google/ai_mode/");
 }
 
+/**
+ * A read of a queued task, which is free. It used to be recorded at the price
+ * its answer repeats, the one the post had already recorded, so an older row
+ * counts its task a second time (found 2026-12-28).
+ */
+export function isTaskRead(operation: string): boolean {
+  return operation.includes("/task_get/");
+}
+
 /** provider_spend.job, as the schedule files it. A job not named here is not a scheduled one. */
 const JOB_OF: Record<string, JobKey> = {
   "cron.generate": "generate",
@@ -281,7 +290,19 @@ export function measuredRatesFromGroups(
   const measured: Array<keyof RateCard> = [];
   const set = (k: keyof RateCard, v: number | null) => { if (v !== null) { rates[k] = v; measured.push(k); } };
 
-  set("serpQueued", avg((o) => o.operation.startsWith("/serp/google/organic/task_get/")));
+  // cron/serp posts up to a hundred keywords in one paid call and
+  // cron/serp-collect reads them back one by one, so one keyword's price is
+  // what the posts cost over the results read.
+  const queuedPrice = (calls: readonly PricedGroup[]): number | null => {
+    let posted = 0;
+    let read = 0;
+    for (const g of calls) {
+      if (g.operation === "/serp/google/organic/task_post") posted += g.usd;
+      if (g.operation.startsWith("/serp/google/organic/task_get/")) read += g.priced;
+    }
+    return posted > 0 && read >= 3 ? posted / read : null;
+  };
+  set("serpQueued", queuedPrice(groups.filter((g) => g.recent)) ?? queuedPrice(groups));
   set("backlinksSync", avg((o) => o.operation.startsWith("/backlinks/backlinks")));
   // The posts only: a sample is billed at task_post, and its free task_get
   // would halve the average.

@@ -10,7 +10,7 @@ import { measuredRates, measuredRatesFromGroups } from "@/lib/billing/forecast";
 const since = new Date("2026-09-16T00:00:00Z");
 const row = (over: Partial<SpendRow> = {}): SpendRow => ({
   provider: "dataforseo",
-  operation: "/serp/google/organic/task_get/regular/{id}",
+  operation: "/serp/google/organic/live/advanced",
   workspace_id: "ws-1",
   article_id: null,
   cost_usd: 0.001,
@@ -30,6 +30,18 @@ describe("summarizeSpendRows", () => {
     expect(recent).toMatchObject({ calls: 3, priced: 2 });
     expect(recent.usd).toBeCloseTo(0.002, 9);
     expect(s.groups.find((g) => !g.recent)).toMatchObject({ calls: 1, priced: 1 });
+  });
+
+  it("counts a queued task once: the row for its read repeats a price the post already recorded", () => {
+    const s = summarizeSpendRows(
+      [
+        row({ operation: "/serp/google/organic/task_post", cost_usd: 0.0024 }),
+        row({ operation: "/serp/google/organic/task_get/regular/{id}", cost_usd: 0.0012 }),
+        row({ operation: "/serp/google/organic/task_get/regular/{id}", cost_usd: 0.0012 }),
+      ],
+      since,
+    );
+    expect(sumBy(s.groups, (g) => g.provider).get("dataforseo")).toEqual({ calls: 3, usd: 0.0024 });
   });
 
   it("does not count an article the editor or the refresh alone paid a model call for", () => {
@@ -61,7 +73,8 @@ describe("summarizeSpendRows", () => {
 describe("measuredRatesFromGroups", () => {
   it("measures the same rate card as the row-by-row reading", () => {
     const rows: SpendRow[] = [
-      ...[1, 2, 3].map(() => row({ cost_usd: 0.0009 })),
+      row({ operation: "/serp/google/organic/task_post", cost_usd: 0.0027 }),
+      ...[1, 2, 3].map(() => row({ operation: "/serp/google/organic/task_get/regular/{id}", cost_usd: 0 })),
       ...["a", "a", "b", "c"].map((id) => row({ provider: "anthropic", operation: "claude-sonnet-5", article_id: id, cost_usd: 0.1 })),
       row({ provider: "anthropic", operation: "claude-sonnet-5", article_id: "d", cost_usd: null }),
     ];
@@ -109,6 +122,15 @@ describe("readSpendSummary", () => {
 });
 
 describe("parseSpendSummary", () => {
+  it("counts a queued task once in the database's sums too", () => {
+    const group = (operation: string, calls: number, usd: number) => ({ provider: "dataforseo", operation, workspace_id: null, stage: null, job: "cron.geo", has_article: false, recent: true, calls, priced: calls, usd });
+    const s = parseSpendSummary({ calls: 6, first_at: null, model_articles: 0, groups: [
+      group("/serp/google/ai_mode/task_post", 3, 0.0036),
+      group("/serp/google/ai_mode/task_get/advanced/{id}", 3, 0.0036),
+    ] });
+    expect(sumBy(s.groups, (g) => g.job).get("cron.geo")).toEqual({ calls: 6, usd: 0.0036 });
+  });
+
   it("reads an empty table", () => {
     expect(parseSpendSummary({ calls: 0, first_at: null, model_articles: 0, groups: [] })).toEqual({ calls: 0, firstAt: null, modelArticles: 0, groups: [] });
   });
