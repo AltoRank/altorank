@@ -69,7 +69,7 @@ describe("the readiness report after a refused robots.txt", () => {
       asked.push(new URL(url).pathname);
       return asked.length === 1 ? new Response(HTML) : new Response("no", { status: 403 });
     }) as typeof fetch;
-    const { findings } = await runAgentReadiness("packhub.io");
+    const { findings } = await runAgentReadiness("acme.example");
     expect(asked).toEqual(["/", "/robots.txt", "/robots.txt"]);
     const said = Object.fromEntries(findings.filter((f) => f.inconclusive).map((f) => [f.check, f.detail]));
     expect(said).toMatchObject({
