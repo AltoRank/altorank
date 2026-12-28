@@ -14,6 +14,7 @@
 // no video rather than someone else's.
 
 import { searchYouTubeVideos, type YouTubeVideo } from "@/lib/youtube/search";
+import { illnessesNamed } from "@/lib/i18n/health-words";
 import { resolveLocale, matchesAnyHeading } from "@/lib/i18n/locale";
 import { splitSections, firstParagraph, hasVideoEmbed, escapeAttr, escapeHtml } from "./html";
 
@@ -24,6 +25,8 @@ export interface VideoOptions {
   language?: string | null;
   /** `workspace_output_settings.youtube_channel`: search only this channel. Ignored when `search` is injected. */
   channel?: string | null;
+  /** Leave out one whose title names an illness: it is printed under the video, and has no source there. */
+  noIllness?: boolean;
 }
 
 /**
@@ -75,6 +78,7 @@ export async function addHowToVideo(
   const results = await search(target.headingText);
   const video = results[0];
   if (!video?.videoId) return { html, added: false };
+  if (opts.noIllness && illnessesNamed(video.title, opts.language).length) return { html, added: false };
 
   const figure = renderVideoFigure(video, opts.language);
   // After the section's first paragraph, so the reader gets the sentence that

@@ -295,7 +295,7 @@ describe("what people take or put on their body is a health topic", () => {
 
   it("but not a word that only looks like one", () => {
     for (const [language, keyword] of [
-      ["en", "a side job that supplements your income"], ["en", "coworking space near the cbd"], ["en", "natural remedies for ants"], ["en", "meeting headaches for remote teams"],
+      ["en", "a side job that supplements your income"], ["en", "coworking space near the cbd"], ["en", "natural remedies for ants"], ["en", "vitamins vs painkillers: which startup idea"], ["de", "Supplemente zur Zeitung"], ["en", "meeting headaches for remote teams"],
       ["it", "integratori di sistemi: come sceglierli"], ["es", "remedios caseros contra las hormigas"], ["fr", "remèdes naturels contre les fourmis"],
       ["de", "Abfluss verstopft Hausmittel"], ["de", "Abfluss Verstopfung Hausmittel"], ["pt", "suplementos de jornal"],
       ["tr", "asma tavan fiyatları"], ["tr", "asma kilit"], ["en", "Parkinson's law"], ["it", "legge di Parkinson"],

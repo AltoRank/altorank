@@ -17,7 +17,7 @@
 // although the contract does not describe it: a draft in it is still a draft
 // a reader may act on.
 
-import { foldCase, foldMarks, resolveLocale, supportedLocales } from "@/lib/i18n/locale";
+import { foldCase, foldMarks, resolveLocale } from "@/lib/i18n/locale";
 
 export interface HealthWords {
   /** What people take or put on their body for their health. One of these makes the topic a health one. */
@@ -35,7 +35,7 @@ const words = (t: TemplateStringsArray): string[] =>
 export const HEALTH_WORDS: Record<"en" | "it" | "es" | "fr" | "de" | "tr" | "pt", HealthWords> = {
   en: {
     remedies: words`essential oils?; aromatherap\p{L}*; (?:dietary|food|nutritional|herbal|health|sports?) supplements?; supplements; multivitamins?;
-      vitamins; herbal (?:remed(?:y|ies)|medicines?); medicinal (?:plants?|herbs?); natural remed(?:y|ies); homo?eopath\p{L}*;
+      vitamins(?! (?:vs\.?|versus|or|and) painkillers); herbal (?:remed(?:y|ies)|medicines?); medicinal (?:plants?|herbs?); natural remed(?:y|ies); homo?eopath\p{L}*;
       naturopath\p{L}*; phytotherap\p{L}*; probiotics?; cbd (?:oils?|drops|capsules?)|cbd; melatonin; creatine`,
     illnesses: words`insomnia; anxiety; depression; panic attacks?; migraines?; headaches?; bronchitis; asthma\p{L}*; sinusitis; pneumonia;
       tonsillitis; sore throats?; coughs?; (?:common|head) colds?|colds? (?:and|or) (?:the )?flu; flu|influenza; fevers?;
@@ -158,6 +158,10 @@ export function healthTerms(fields: ReadonlyArray<keyof HealthWords>, codes?: re
     .sort((a, b) => Number(b.includes(" ")) - Number(a.includes(" ")));
 }
 
+/** Two people to be careful for, whatever the article is about. */
+const PREGNANCY: readonly string[] = words`pregnan\p{L}*; breast-?feed\p{L}*; gravidanza|incinta; allattament\p{L}*; embaraz\p{L}*; lactancia; grossesse|enceintes?; allaitement;
+  schwanger\p{L}*; stillzeit; hamile\p{L}*|gebelik\p{L}*; emzir\p{L}*; gravidez|gravidas?; amamenta\p{L}*`;
+
 const PATTERNS = new Map<string, RegExp>();
 
 /** The words of a list a text uses, folded. `key` names the list. */
@@ -167,23 +171,29 @@ function wordsIn(text: string, key: string, list: () => readonly string[]): stri
   return [...foldMarks(foldCase(text)).replace(/\s+/g, " ").matchAll(pattern)].map((m) => m[0]);
 }
 
+/** Whether there are lists for a language. */
+export const hasHealthWords = (language: string | null | undefined): boolean => resolveLocale(language).code in HEALTH_WORDS;
+
 /**
- * Whether a text names something people take for their health, an illness or
- * the field, in this language or in English. True in a language with no list
- * of its own, where nothing here can say that it does not.
+ * Whether a text names something people take for their health, an illness or a
+ * pregnancy, in this language or in English, which is what a claim is about.
+ * Not for a dentist among the clients of a web agency. True in a language with
+ * no list of its own, where nothing here can say that it does not.
  */
-export function touchesHealth(text: string, language: string | null | undefined): boolean {
+export function namesHealth(text: string, language: string | null | undefined): boolean {
   const { code } = resolveLocale(language);
-  if (!(code in HEALTH_WORDS)) return true;
-  const codes = [code, "en"];
-  return wordsIn(text, `health ${code}`, () => [
-    ...healthTerms(["remedies", "field", "illnesses"], codes),
-    ...supportedLocales().filter((l) => codes.includes(l.code)).flatMap((l) => l.sensitiveTerms.health),
-  ]).length > 0;
+  return !hasHealthWords(language) || wordsIn(text, `named ${code}`, () => [...healthTerms(["remedies", "illnesses"], [code, "en"]), ...PREGNANCY]).length > 0;
 }
 
 /** The illnesses a text names, by its own language's list alone: English "gout" is French for taste. None in a language with no list. */
 export function illnessesNamed(text: string, language: string | null | undefined): string[] {
   const { code } = resolveLocale(language);
-  return code in HEALTH_WORDS ? wordsIn(text, `illness ${code}`, () => healthTerms(["illnesses"], [code])) : [];
+  return hasHealthWords(language) ? wordsIn(text, `illness ${code}`, () => healthTerms(["illnesses"], [code])) : [];
 }
+
+/** What a line says that points at the table under it, in any of those languages: "The table below", "Ecco un confronto". */
+const DOWN: readonly string[] = words`tab(?:le|la|lo|ela|ella|elle|leau)\p{L}{0,4}; below|following|here; sotto|seguent[ei]|seguito|ecco; abajo|siguientes?|continuacion|aqui; dessous|suivante?s?|voici;
+  unten|folgende?[nrs]?; asagida\p{L}*|iste; abaixo|seguintes?|eis`;
+
+/** Whether a line may point at the table under it. True in a language with no list of its own. */
+export const pointsDown = (text: string, language: string | null | undefined): boolean => !hasHealthWords(language) || wordsIn(text, "down", () => DOWN).length > 0;

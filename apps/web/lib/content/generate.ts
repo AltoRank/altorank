@@ -48,7 +48,7 @@ import { matchingOfferings, topicLinkNote } from "@/lib/content/topic-pages";
 import { faqPlan, faqReviewNote, fitTitle, givenTitleKept, removeTitleHeading, titleReviewNote } from "@/lib/content/on-page";
 import { asksAboutIllness, buildTrust } from "@/lib/content/trust";
 import { healthClaimsNote, leaveOutHealthClaims, readHealthClaims } from "@/lib/content/health-claims";
-import { touchesHealth } from "@/lib/i18n/health-words";
+import { namesHealth } from "@/lib/i18n/health-words";
 import { stripTags } from "@/lib/audit/html-utils";
 import { anthropicModel, openaiImageModel } from "@/lib/ai/models";
 import { GenerationTimedOutError, GenerationTruncatedError } from "@/lib/ai/errors";
@@ -1403,11 +1403,14 @@ async function writeArticle(
     // not be published.
     let healthNote: string | null = null;
     let withVideo = outputSettings.video;
+    let noIllnessInVideo = false;
     if (healthReading) {
       const reading = await until(healthReading, healthBound, "the health check").catch(() => null);
       const dead = new Set(((linkChecks ?? []) as LinkCheck[]).filter((c) => c.removed).map((c) => c.url));
+      const aboutHealth = trust?.sensitive?.kind === "health";
       const held = reading && leaveOutHealthClaims(asRead, reading, {
         language: workspace.language,
+        isHealth: aboutHealth,
         isSource: (href) => !dead.has(href) && isCitationLink(href, workspace.domain) && maySourceHealth(href, research.sourceReview),
       });
       if (held) {
@@ -1415,15 +1418,15 @@ async function writeArticle(
         processedHtml = unwrapLinks(held.html, workspace.domain, dead);
         articleResult = { ...articleResult, metaDescription: held.metaDescription, ...(held.removed.length ? { wordCount: countWords(processedHtml) } : {}) };
       }
-      const aboutHealth = trust?.sensitive?.kind === "health";
-      // Nobody reading it matters where it is about health.
-      if (held || aboutHealth || touchesHealth(`${asRead.title} ${stripTags(asRead.html)}`, workspace.language)) {
+      // Nobody reading it matters where it says something of health.
+      if (held || aboutHealth || namesHealth(`${asRead.title} ${stripTags(asRead.html)}`, workspace.language)) {
         research.healthReview = { read: Boolean(held), removed: held?.removed ?? [], left: held?.left ?? [] };
         healthNote = healthClaimsNote(research.healthReview);
       }
       if (healthNote) console.warn(`[generate] health claims: ${held ? `${held.removed.length} without a source left out, ${held.left.length} kept` : "not read"}`);
       // A stranger's video prints its title under it, and nobody has read that.
-      if ((aboutHealth || healthNote) && !reading?.treatsPeople) withVideo = false;
+      noIllnessInVideo = !reading?.treatsPeople;
+      if ((aboutHealth || healthNote) && noIllnessInVideo) withVideo = false;
     }
 
     // Everything a finished article has beyond prose: heading ids, a table of
@@ -1456,6 +1459,7 @@ async function writeArticle(
         conversionName: siteFacts?.facts.conversion?.name ?? null,
         service: topicPages[0] ?? null,
         trust,
+        noIllnessInVideo,
         // The images get what is left before the steps after them, and
         // never hold up the article (DRAFT_IMAGES_MS at most).
         imageSignal: deadline.signal(DRAFT_IMAGES_MS, DRAFT_SAVE_MS + DRAFT_FACT_CHECK_MS + DRAFT_ENRICH_TAIL_MS),

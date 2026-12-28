@@ -26,6 +26,14 @@ describe("video", () => {
     expect(at).toBeLessThan(html.indexOf("What the tools cost"));
   });
 
+  it("leaves out one whose title names an illness, when told to", async () => {
+    const search = async () => [{ ...VIDEO, title: "Fennel tea cures baby colic: 3 spoons a day" }];
+    expect(await addHowToVideo(ARTICLE, { search, noIllness: true, language: "en" })).toEqual({ html: ARTICLE, added: false });
+    // A practice may show one, and the word is another language's.
+    expect((await addHowToVideo(ARTICLE, { search, language: "en" })).added).toBe(true);
+    expect((await addHowToVideo(ARTICLE, { search: async () => [{ ...VIDEO, title: "Quel goût a le thé" }], noIllness: true, language: "fr" })).added).toBe(true);
+  });
+
   it("does nothing when the site has turned video off", async () => {
     const search = vi.fn(async () => [VIDEO]);
     expect((await addHowToVideo(ARTICLE, { enabled: false, search })).added).toBe(false);

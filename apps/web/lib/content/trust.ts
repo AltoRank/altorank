@@ -115,7 +115,7 @@ function termsFor(kind: SensitiveKind, codes?: readonly string[]): RegExp {
  */
 const WEAK: Record<SensitiveKind, RegExp> = {
   health:
-    /^(?:diagnos\p{L}*|teshis\p{L}*|symptom\p{L}*|sintom\p{L}*|belirti\p{L}*|clinics?|clinical|clinica|cliniche|clinicas|clinique\p{L}*|klinik\p{L}*|saglik\p{L}*|gesundheit\p{L}*|dolor\p{L}*|douleur\p{L}*|schmerz\p{L}*|soins|sanitari\p{L}*|supplements|suplementos|integratori|cbd|hausmittel\p{L}*|natural remed\p{L}*|rimed\p{L}* natural\p{L}*|remedios? \p{L}+|remedes? (?:naturels?|de grand-mere))$/u,
+    /^(?:diagnos\p{L}*|teshis\p{L}*|symptom\p{L}*|sintom\p{L}*|belirti\p{L}*|clinics?|clinical|clinica|cliniche|clinicas|clinique\p{L}*|klinik\p{L}*|saglik\p{L}*|gesundheit\p{L}*|dolor\p{L}*|douleur\p{L}*|schmerz\p{L}*|soins|sanitari\p{L}*|supplements|supplemente?|suplementos|integratori|cbd|hausmittel\p{L}*|natural remed\p{L}*|rimed\p{L}* natural\p{L}*|remedios? \p{L}+|remedes? (?:naturels?|de grand-mere))$/u,
   legal: /^(?:legal\p{L}*|juridique\p{L}*|gericht\p{L}*|juicio\p{L}*|diritto|heritage)$/u,
   financial:
     /^(?:debts?|dette\p{L}*|deuda\p{L}*|invest\p{L}*|yatirim\p{L}*|savings|risparmi\p{L}*|ahorro\p{L}*|epargne|sparen|birikim\p{L}*|crypto\p{L}*|krypto\p{L}*|kripto\p{L}*|credit\p{L}*|accounting|contador\p{L}*|fiscal\p{L}*|placement\p{L}*|assurance\p{L}*|retraite\p{L}*|pensione|pensioni)$/u,
