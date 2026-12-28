@@ -51,9 +51,9 @@ describe("the site report's line", () => {
     });
     expect(reportLine(advice, "acme-shop.example")).toBe("25 existing pages with something to fix");
     const blocked = report({
-      readiness: { score: 60, partial: false, error: null, findings: [{ check: "ai_crawlers_allowed", passed: false, severity: "high", detail: "blocked: GPTBot", inconclusive: false }] },
+      readiness: { score: 60, partial: false, error: null, findings: [{ check: "ai_crawlers_allowed", passed: false, severity: "high", detail: "blocked: OAI-SearchBot (ChatGPT search)", inconclusive: false }] },
     });
-    expect(reportLine(blocked, "acme-shop.example")).toBe("25 existing pages with something to fix · some AI assistants are blocked from reading it");
+    expect(reportLine(blocked, "acme-shop.example")).toBe("25 existing pages with something to fix · some AI assistants are blocked from using it");
     // Unknown is not blocked: robots.txt refused to answer.
     const unknown = report({
       readiness: { score: 60, partial: false, error: null, findings: [{ check: "ai_crawlers_allowed", passed: false, severity: "high", detail: "", inconclusive: true }] },

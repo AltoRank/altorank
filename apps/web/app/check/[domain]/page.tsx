@@ -180,12 +180,12 @@ export default async function CheckPage(props: Props) {
       <section className="rounded-xl border border-line bg-bg p-6">
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.015em]">What this means</h2>
         <p className="mt-2 mb-0 text-[14px] leading-relaxed text-ink-2">
-          AI assistants read a site the way a crawler does: they need permission in robots.txt, a map of the pages,
-          structured data that says what the organisation is, and ideally a plain-text copy of the content. Each row
-          above is one of those requirements, checked against what the site actually serves. A fail is something the
-          site owner can change today; an unknown means the server did not give a clear answer and nothing is being
-          claimed about it. Each check is worth points by how much it affects whether AI assistants can read the site:{" "}
-          {describeCheckWeights()} A blocked crawler reads nothing at all, so it counts for the most.
+          AI search answers draw on pages the assistant&rsquo;s crawler may read, so that permission counts for the most.
+          The other rows make a site easier to find and understand: a list of its pages, a clear title and heading,
+          structured data that says who is behind it. Passing them all does not mean an assistant will name the site. A
+          fail is something the site owner can change today; an unknown means the server did not give a clear answer and
+          nothing is being claimed about it. Points follow how strongly search practitioners rate each check&rsquo;s effect
+          on AI answers: {describeCheckWeights()}
         </p>
       </section>
 

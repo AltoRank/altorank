@@ -5,7 +5,7 @@
  * checker was verified against Cloudflare's isitagentready.com scanner on
  * 2026-08-15 across 272 live account sites). Scoring is identical on purpose,
  * so numbers from the two implementations are comparable: CHECK_IMPACT below
- * and CHECK_IMPACT there must be changed together.
+ * and the crawler lists in ai-crawlers.ts must be changed there too.
  *
  * This module is deliberately self-contained — no Supabase, no Next, no
  * imports from @/lib/types — so it lifts into packages/core unchanged when
@@ -31,6 +31,7 @@ import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 import { FALLBACK_UA, isDroppedConnection } from "./crawler";
 import { noteRefusal, refusalOf, refusing, REFUSED_STATUSES } from "./host-circuit";
 import { evaluateRobots, parseRobotsTxt } from "../robots/rfc9309";
+import { AI_CRAWLERS, crawlerVerdict } from "./ai-crawlers";
 
 export type ReadinessSeverity = "high" | "medium" | "low";
 
@@ -93,30 +94,14 @@ export interface FetchedResource {
 
 export type ResourceFetcher = (url: string) => Promise<FetchedResource>;
 
-/**
- * The crawlers that decide whether a site exists inside AI assistants.
- * Checked individually because a site can welcome Googlebot and still block
- * every one of these.
- */
-export const AI_CRAWLERS = [
-  "GPTBot",
-  "OAI-SearchBot",
-  "ChatGPT-User",
-  "ClaudeBot",
-  "PerplexityBot",
-  "Google-Extended",
-  "CCBot",
-  "Applebot-Extended",
-] as const;
-
 // `severity` on each finding is presentation only: consumers use it to order
 // and colour findings. What a check is *worth* in the score is CHECK_IMPACT,
 // because the two are genuinely different questions — a missing /llms.txt is
 // worth saying out loud, and worth almost nothing.
 
 /**
- * Score weight per check, 1-5, anchored to measured effect rather than to how
- * bad the finding looks.
+ * Score weight per check, 1-5, anchored to how practitioners rate its effect
+ * rather than to how bad the finding looks.
  *
  * Source: Zyppy "Google Ranking Factors Expert Survey 2026", which asked
  * search practitioners to rate each factor's effect on appearing in Google AI
@@ -385,19 +370,17 @@ async function runChecks(
     ...(robotsRefused ? { inconclusive: true } : {}),
   });
 
-  // 2. AI crawlers allowed — the finding that opens conversations. With no
-  // readable robots.txt nothing is blocked, which is a pass when the file is
-  // absent and an unknown when the server refused to show it to us.
-  const blocked = robotsOk ? blockedCrawlers(robots.body) : [];
+  // 2. AI search crawlers allowed — the finding that opens conversations. Only
+  // a crawler that AI answers depend on can fail it; a blocked training
+  // crawler is reported and passes (ai-crawlers.ts). With no readable
+  // robots.txt nothing is blocked, which is a pass when the file is absent and
+  // an unknown when the server refused to show it to us.
+  const { passed, detail } = crawlerVerdict(robotsOk ? blockedCrawlers(robots.body) : []);
   findings.push({
     check: "ai_crawlers_allowed",
-    passed: blocked.length === 0,
+    passed,
     severity: "high",
-    detail: blocked.length === 0
-      ? robotsRefused
-        ? "robots.txt could not be read, so crawler rules are unknown"
-        : "all major AI crawlers allowed"
-      : `blocked: ${blocked.join(", ")}`,
+    detail: robotsRefused ? "robots.txt could not be read, so crawler rules are unknown" : detail,
     ...(robotsRefused ? { inconclusive: true } : {}),
   });
 

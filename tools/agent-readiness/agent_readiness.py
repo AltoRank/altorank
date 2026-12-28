@@ -84,18 +84,20 @@ TIMEOUT = 12
 PER_HOST_DELAY = 1.0
 MAX_WORKERS = 6
 
-# The crawlers that actually matter for being read by an assistant. Checked
-# individually because a site can allow Googlebot and still be invisible here.
-AI_CRAWLERS = [
-    ("GPTBot", "OpenAI training + browsing"),
-    ("OAI-SearchBot", "ChatGPT search index"),
-    ("ChatGPT-User", "ChatGPT live fetch"),
-    ("ClaudeBot", "Claude"),
-    ("PerplexityBot", "Perplexity index"),
-    ("Google-Extended", "Gemini / AI Overviews grounding"),
-    ("CCBot", "Common Crawl, feeds many models"),
-    ("Applebot-Extended", "Apple Intelligence"),
-]
+# Mirrors apps/web/lib/audit/ai-crawlers.ts, which says where each entry comes
+# from: change both together. Blocking one of these takes a site out of that
+# assistant's answers, or lowers it in them, so it fails the check.
+AI_SEARCH_CRAWLERS = {
+    "OAI-SearchBot": "ChatGPT search",
+    "Claude-SearchBot": "Claude",
+    "Claude-User": "Claude",
+    "PerplexityBot": "Perplexity",
+    "Google-Extended": "the Gemini app, and Google's AI training",
+}
+# Training crawlers, and ChatGPT-User, which fetches for a person. Blocking
+# them is the owner's choice: reported, never failed.
+OTHER_AI_CRAWLERS = ["GPTBot", "ClaudeBot", "CCBot", "Applebot-Extended", "ChatGPT-User"]
+AI_CRAWLERS = [*AI_SEARCH_CRAWLERS, *OTHER_AI_CRAWLERS]
 
 # ── advanced tier ─────────────────────────────────────────────────────────────
 # Probed but deliberately NOT scored. Checking for these is cheap (one GET each);
@@ -118,7 +120,7 @@ HIGH, MEDIUM, LOW = "high", "medium", "low"
 # it actually costs you are different questions.
 WEIGHTS = {HIGH: 3, MEDIUM: 2, LOW: 1}
 
-# Score weight per check, 1-5, anchored to measured effect. Kept byte-for-byte
+# Score weight per check, 1-5, anchored to expert ratings. Kept byte-for-byte
 # in step with CHECK_IMPACT in apps/web/lib/audit/agent-readiness.ts so the two
 # implementations stay comparable.
 #
@@ -310,6 +312,18 @@ def blocked_crawlers(body: str, bots: list[str]) -> list[str]:
     return [bot for bot in bots if not robots_allows(groups, bot, "/")]
 
 
+def crawler_verdict(blocked: list[str]) -> tuple[bool, str]:
+    """Whether a robots.txt that blocks these bots passes, and the evidence line."""
+    search = [bot for bot in blocked if bot in AI_SEARCH_CRAWLERS]
+    other = ", ".join(bot for bot in blocked if bot not in AI_SEARCH_CRAWLERS)
+    if search:
+        named = ", ".join(f"{bot} ({AI_SEARCH_CRAWLERS[bot]})" for bot in search)
+        return False, f"blocked: {named}" + (f". Also blocked, but not used for AI search: {other}" if other else "")
+    if other:
+        return True, f"AI search crawlers allowed. Blocked, but not used for AI search: {other}"
+    return True, "all major AI crawlers allowed"
+
+
 def check_domain(domain: str) -> Run:
     domain = domain.strip().lower().removeprefix("http://").removeprefix("https://").strip("/")
     run = Run(domain=domain)
@@ -338,13 +352,9 @@ def check_domain(domain: str) -> Run:
     )
     add(Finding("robots_reachable", robots_ok, MEDIUM, robots_detail))
 
-    # 2. AI crawlers allowed. This is the finding that opens conversations.
-    blocked = blocked_crawlers(robots_body, [bot for bot, _ in AI_CRAWLERS]) if robots_ok else []
-    add(Finding(
-        "ai_crawlers_allowed", not blocked, HIGH,
-        "all major AI crawlers allowed" if not blocked
-        else f"blocked: {', '.join(blocked)}",
-    ))
+    # 2. AI search crawlers allowed. This is the finding that opens conversations.
+    crawlers_ok, crawlers_detail = crawler_verdict(blocked_crawlers(robots_body, AI_CRAWLERS) if robots_ok else [])
+    add(Finding("ai_crawlers_allowed", crawlers_ok, HIGH, crawlers_detail))
 
     # 3. sitemap declared or discoverable
     declared = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_body or "")
@@ -510,8 +520,8 @@ def store(conn: sqlite3.Connection, run: Run, meta: dict) -> int:
 # operator-facing summary stays English. Keyed by (check, passed) so a pass and
 # a fail read as different sentences rather than a negated label.
 IT = {
-    ("ai_crawlers_allowed", False): "**I crawler AI sono bloccati.** {detail}. Gli assistenti non possono leggere il sito.",
-    ("ai_crawlers_allowed", True): "I principali crawler AI possono accedere al sito",
+    ("ai_crawlers_allowed", False): "**Alcuni crawler della ricerca AI sono bloccati.** {detail}. Il sito può restare fuori dalle risposte degli assistenti indicati.",
+    ("ai_crawlers_allowed", True): "I crawler della ricerca AI possono accedere al sito",
     ("entity_schema", False): "**Nessuno schema Organization.** Un assistente non ha modo di capire di chi è il sito, quindi non lo cita per nome.",
     ("entity_schema", True): "Schema Organization presente, il sito è identificabile come entità",
     ("structured_data", False): "**Nessun dato strutturato (JSON-LD) in homepage.** I contenuti vanno interpretati a indovinare.",
@@ -638,7 +648,7 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
 
     # Ordered by how useful the gap is to open a conversation with.
     GAP_PRIORITY = [
-        ("ai_crawlers_allowed", "AI crawlers blocked in robots.txt"),
+        ("ai_crawlers_allowed", "AI search crawlers blocked in robots.txt"),
         ("entity_schema", "No Organization schema, not a resolvable entity"),
         ("structured_data", "No structured data on the homepage"),
         ("machine_readable", "No machine-readable version (llms.txt / markdown)"),

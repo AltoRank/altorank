@@ -31,7 +31,7 @@ describe("ai-crawler-simulator", () => {
 
   it("reports robots verdicts, per-bot fetches, and flags a UA block", async () => {
     const fetch = fakeFetch((url, opts) => {
-      if (url === "https://x.com/robots.txt") return { body: "User-agent: GPTBot\nDisallow: /\n\nUser-agent: Google-Extended\nDisallow: /\n" };
+      if (url === "https://x.com/robots.txt") return { body: "User-agent: GPTBot\nUser-agent: OAI-SearchBot\nDisallow: /\n\nUser-agent: Google-Extended\nDisallow: /\n" };
       if (url === "https://x.com/") {
         if (opts.userAgent?.includes("ClaudeBot")) return { status: 403, body: "<title>Just a moment...</title>" };
         return { body: ARTICLE };
@@ -45,7 +45,9 @@ describe("ai-crawler-simulator", () => {
     expect(fetch.mock.calls.some(([, o]) => o?.userAgent?.includes("Google-Extended"))).toBe(false);
 
     const per = kvOf(blocks, "Per crawler");
-    expect(item(per, "GPTBot")).toMatchObject({ value: "blocked by robots.txt", status: "fail" });
+    // Blocking a training crawler is a choice; blocking the search crawler is what costs answers.
+    expect(item(per, "OAI-SearchBot")).toMatchObject({ value: "blocked by robots.txt", status: "fail" });
+    expect(item(per, "GPTBot")).toMatchObject({ value: "blocked by robots.txt (training only, so AI search is unaffected)", status: "info" });
     expect(item(per, "Google-Extended")).toMatchObject({ value: "blocked by robots.txt", status: "warn" });
     expect(item(per, "ClaudeBot")?.status).toBe("fail");
     expect(item(per, "Googlebot")).toMatchObject({ status: "pass" });
@@ -244,6 +246,9 @@ describe("robots-txt-tester", () => {
     const blocks = await robotsTxtTester.run({ url: "https://x.com/robots.txt", userAgent: undefined }, ctxWith(fetch()));
     const rows = blocks.find((b): b is TableBlock => b.type === "table")!.rows;
     expect(rows.map((r) => r[0])).toContain("Google-Extended (control token, not a crawler)");
+    // "Allowed" or "blocked" means less for the two that fetch because a person asked.
+    expect(rows.map((r) => r[0])).toContain("ChatGPT-User (fetches for a person; robots.txt may not apply)");
+    expect(rows.map((r) => r[0])).toContain("Perplexity-User (fetches for a person; generally ignores robots.txt)");
     expect(rows.find((r) => r[0] === "GPTBot")!.slice(1)).toEqual(["allowed", "/robots.txt itself is always allowed", "GPTBot"]);
   });
 

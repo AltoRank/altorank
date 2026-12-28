@@ -16,7 +16,7 @@
 //     used for Gemini. It gets a robots verdict and no fetch.
 
 import { z } from "zod";
-import { AI_CRAWLERS } from "@/lib/audit/agent-readiness";
+import { AI_CRAWLERS } from "@/lib/audit/ai-crawlers";
 import { defineTool, type ToolContext } from "../types";
 import { publicUrl } from "../url";
 import { kv, table, text, list, type Block, type KvItem } from "../blocks";
@@ -33,6 +33,8 @@ export interface CrawlerSpec {
   userAgent: string | null;
   operator: string;
   purpose: string;
+  /** Set when a robots.txt block does not keep the page out of AI search: why. Source: the operator's own crawler page. */
+  blockNote?: string;
 }
 
 export const CRAWLERS: CrawlerSpec[] = [
@@ -56,6 +58,7 @@ export const CRAWLERS: CrawlerSpec[] = [
     userAgent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)",
     operator: "OpenAI",
     purpose: "Model training",
+    blockNote: "training only, so AI search is unaffected",
   },
   {
     name: "OAI-SearchBot",
@@ -70,6 +73,7 @@ export const CRAWLERS: CrawlerSpec[] = [
     userAgent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
     operator: "OpenAI",
     purpose: "Fetches a page when a ChatGPT user asks about it",
+    blockNote: "fetches for a person, so robots.txt may not apply",
   },
   {
     name: "ClaudeBot",
@@ -77,6 +81,7 @@ export const CRAWLERS: CrawlerSpec[] = [
     userAgent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
     operator: "Anthropic",
     purpose: "Model training",
+    blockNote: "training only, so AI search is unaffected",
   },
   {
     name: "Claude-SearchBot",
@@ -98,6 +103,7 @@ export const CRAWLERS: CrawlerSpec[] = [
     userAgent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)",
     operator: "Perplexity",
     purpose: "Fetches a page when a Perplexity user asks about it",
+    blockNote: "fetches for a person and generally ignores robots.txt",
   },
   {
     name: "Google-Extended",
@@ -212,11 +218,15 @@ export const aiCrawlerSimulator = defineTool({
     const flags: string[] = [];
     const summary: KvItem[] = [];
     let blockedByRobots = 0;
+    let searchBlockedByRobots = 0;
     let blockedByServer = 0;
 
     for (const c of CRAWLERS) {
       const verdict = robotsVerdictFor(robots, c.token, url);
-      if (!verdict.allowed) blockedByRobots++;
+      if (!verdict.allowed) {
+        blockedByRobots++;
+        if (!c.blockNote) searchBlockedByRobots++;
+      }
       const outcome = byName.get(c.name);
       if (!outcome) {
         rows.push([c.name, c.operator, verdict.summary, null, null, null, null, null, "robots.txt token only; not a separate crawler"]);
@@ -246,9 +256,9 @@ export const aiCrawlerSimulator = defineTool({
         p.jsDependent,
         diff ?? (p.challenge ? "bot challenge page" : ""),
       ]);
-      const status = !verdict.allowed || serverBlocks ? "fail" : diff || p.jsDependent !== "no" ? "warn" : "pass";
+      const status = !verdict.allowed ? (c.blockNote ? "info" : "fail") : serverBlocks ? "fail" : diff || p.jsDependent !== "no" ? "warn" : "pass";
       const value = !verdict.allowed
-        ? "blocked by robots.txt"
+        ? `blocked by robots.txt${c.blockNote ? ` (${c.blockNote})` : ""}`
         : serverBlocks
           ? `server answers ${p.status}${p.challenge ? " (bot challenge)" : ""}`
           : diff
@@ -284,7 +294,7 @@ export const aiCrawlerSimulator = defineTool({
                   : "the main content is in the HTML",
             status: base.jsDependent === "yes" ? "fail" : base.jsDependent === "likely" ? "warn" : "pass",
           },
-          { label: "Blocked by robots.txt", value: `${blockedByRobots} of ${CRAWLERS.length}`, status: blockedByRobots ? "warn" : "pass" },
+          { label: "Blocked by robots.txt", value: `${blockedByRobots} of ${CRAWLERS.length}`, status: searchBlockedByRobots ? "warn" : blockedByRobots ? "info" : "pass" },
           { label: "Blocked by the server", value: `${blockedByServer} of ${fetchable.length}`, status: blockedByServer ? "fail" : "pass" },
         ],
         "Summary",

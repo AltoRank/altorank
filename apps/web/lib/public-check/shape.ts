@@ -59,10 +59,12 @@ export const APP_URL = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "
 export const AGENT_GUIDANCE =
   "Each check is pass, fail or unknown. Unknown means the check did not " +
   "complete or the server's answer was inconclusive; it is not a failure and " +
-  "it does not lower the score. The score weights each check by how much it " +
-  "actually affects whether AI assistants can read and cite the site, not by " +
-  "how alarming the finding looks: crawler access counts for most, structured " +
-  "data and llms.txt for comparatively little. It covers the checks that " +
+  "it does not lower the score. The score weights each check by how strongly " +
+  "search practitioners rate its effect on AI answers, not by how alarming the " +
+  "finding looks: access for AI search crawlers counts for most, structured " +
+  "data and llms.txt for comparatively little. Blocking a training crawler " +
+  "such as GPTBot is reported as evidence and is not a failure: ChatGPT search " +
+  "follows OAI-SearchBot. The score covers the checks that " +
   "completed and is null when none did. Evidence is what AltoRank " +
   "observed on the site's public configuration at checked_at; re-run before " +
   "quoting it later. The checker reads only the homepage, /robots.txt, " +
@@ -75,8 +77,8 @@ export const CHECK_META: Record<ReadinessCheckId, { label: string; fix: string }
     fix: "Publish a robots.txt at the site root so crawlers get explicit guidance.",
   },
   ai_crawlers_allowed: {
-    label: "AI crawlers allowed",
-    fix: "Remove the Disallow rules that block the listed AI crawlers, or scope them to paths that should stay private.",
+    label: "AI search crawlers allowed",
+    fix: "Remove the Disallow rules that block the AI search crawlers named here, or scope them to paths that should stay private. Blocking training crawlers such as GPTBot is your choice.",
   },
   sitemap: {
     label: "Sitemap declared",
@@ -125,7 +127,7 @@ function joinAnd(items: string[]): string {
  * the public /check page both said "high 3, medium 2, low 1" and "structured
  * data above titles" for months after the weights changed to impact.
  *
- *   "AI crawlers allowed 5 points; robots.txt reachable, ... 3 points each; ..."
+ *   "AI search crawlers allowed 5 points; robots.txt reachable, ... 3 points each; ..."
  */
 export function describeCheckWeights(): string {
   const byWeight = new Map<number, string[]>();

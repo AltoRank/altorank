@@ -61,7 +61,7 @@ const PLACEMENT: Record<string, string> = {
   machine_readable:
     "Serve at /llms.txt as text/plain. A static file, no build step.",
   ai_crawlers_allowed:
-    "Edit robots.txt: remove the Disallow rules blocking the listed AI crawlers, or scope them to paths that genuinely should not be indexed.",
+    "Edit robots.txt: remove the Disallow rules blocking the AI search crawlers named here, or scope them to paths that genuinely should not be read. Blocking training crawlers such as GPTBot is the owner's choice and does not affect this check.",
   content_signals:
     "Add a Content-Signal line to robots.txt declaring ai-train / search / ai-input preferences.",
   sitemap:

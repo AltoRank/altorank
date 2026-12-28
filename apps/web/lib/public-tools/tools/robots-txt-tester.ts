@@ -38,11 +38,18 @@ export const DEFAULT_AGENTS = [
 
 const SHOWN_CHARS = 30_000;
 
-/** The Crawler cell: `*` and Google-Extended need a word on what they are. */
+/** Names that need a word on what they are. The last two: each operator's own crawler page. */
+const AGENT_NOTE: ReadonlyMap<string, string> = new Map([
+  ["*", "any other crawler"],
+  ["google-extended", "control token, not a crawler"],
+  ["chatgpt-user", "fetches for a person; robots.txt may not apply"],
+  ["perplexity-user", "fetches for a person; generally ignores robots.txt"],
+]);
+
+/** The Crawler cell. */
 function crawlerLabel(agent: string): string {
-  if (agent === "*") return "* (any other crawler)";
-  if (agent.toLowerCase() === "google-extended") return `${agent} (control token, not a crawler)`;
-  return agent;
+  const note = AGENT_NOTE.get(agent.toLowerCase());
+  return note ? `${agent} (${note})` : agent;
 }
 
 /** The Group applied cell, with how Google's crawler rules chose it when they did. */

@@ -1,5 +1,6 @@
 import type { Explainer } from "./types";
 import { CHECK_IMPACT } from "@/lib/audit/agent-readiness";
+import { nameSearchCrawlers, OTHER_AI_CRAWLERS } from "@/lib/audit/ai-crawlers";
 import { describeCheckWeights } from "@/lib/public-check/shape";
 
 /** "sitemap (3 points)": a check's id with its weight, from CHECK_IMPACT. */
@@ -21,10 +22,10 @@ export const readinessExplainer: Explainer = {
   sections: [
     {
       title: "Crawler access",
-      lead: "Can the crawlers that feed AI assistants fetch the site, and are they told where to look?",
+      lead: "Can the crawlers behind AI answers fetch the site, and are they told where to look?",
       bullets: [
         `${w("robots_reachable")}: /robots.txt answers with content. A 5xx or 403 is reported as 'not conclusive', not as 'you have no robots.txt': the server refused us, which is a different fact.`,
-        `${w("ai_crawlers_allowed")}: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot, Google-Extended, CCBot and Applebot-Extended may each fetch the homepage. A group naming the bot overrides the wildcard group. Fix: remove or scope the Disallow rules.`,
+        `${w("ai_crawlers_allowed")}: the crawlers AI answers depend on may each fetch the homepage: ${nameSearchCrawlers()}. ${OTHER_AI_CRAWLERS.join(", ")} are looked up too and never fail the check, because AI search does not use them. A group naming the bot overrides the wildcard group. Fix: remove or scope the Disallow rules.`,
         `${w("sitemap")}: declared with a Sitemap: line in robots.txt, or reachable at /sitemap.xml. Fix: add the line and confirm the file answers 200.`,
         `${w("content_signals")}: a Content-Signal line in robots.txt declaring ai-train, search and ai-input preferences. Optional and emerging; it is reported, not demanded.`,
       ],
@@ -49,9 +50,9 @@ export const readinessExplainer: Explainer = {
     },
     {
       title: "The score, and the fixes",
-      lead: "Weighted by each check's effect on whether AI assistants can read the site, and identical to the Python checker verified against Cloudflare's scanner.",
+      lead: "Weighted by how strongly search practitioners rate each check's effect on AI answers, and identical to the Python checker in tools/agent-readiness.",
       bullets: [
-        `Each check carries points: ${describeCheckWeights()} The score is the points that passed as a percentage of the points checked, so a blocked AI crawler costs the most and a missing llms.txt the least.`,
+        `Each check carries points: ${describeCheckWeights()} The score is the points that passed as a percentage of the points checked, so a blocked AI search crawler costs the most and a missing llms.txt the least.`,
         "Failed checks produce artifacts you can copy: JSON-LD blocks, an llms.txt, robots.txt edits, each with a note saying where on the site it goes.",
         "It reads public configuration only: the homepage, /robots.txt, /sitemap.xml and /llms.txt. Any domain, no workspace needed, nothing stored.",
         "A homepage that is unreachable or answers 4xx or 5xx yields a score of 0 with the reason, not a list of failed checks.",

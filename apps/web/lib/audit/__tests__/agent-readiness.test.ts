@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  AI_CRAWLERS,
   blockedCrawlers,
   collectJsonLdTypes,
   runAgentReadiness,
@@ -9,6 +8,7 @@ import {
   type ReadinessCheckId,
   type ResourceFetcher,
 } from "../agent-readiness";
+import { AI_CRAWLERS } from "../ai-crawlers";
 
 /** Fake fetcher: exact-URL map, anything else is unreachable. */
 function fakeFetcher(routes: Record<string, Partial<FetchedResource>>): ResourceFetcher {
@@ -208,15 +208,33 @@ describe("runAgentReadiness", () => {
     );
   });
 
-  it("flags blocked AI crawlers as the high-severity finding", async () => {
+  it("flags a blocked AI search crawler as the high-severity finding", async () => {
     const result = await runAgentReadiness("acme.example", fakeFetcher({
       [`${base}/`]: { body: GOOD_HOME },
-      [`${base}/robots.txt`]: { body: "User-agent: GPTBot\nDisallow: /\nUser-agent: *\nAllow: /\n" },
+      [`${base}/robots.txt`]: { body: "User-agent: OAI-SearchBot\nDisallow: /\nUser-agent: *\nAllow: /\n" },
     }));
-    const finding = result.findings.find((f) => f.check === "ai_crawlers_allowed");
-    expect(finding?.passed).toBe(false);
-    expect(finding?.severity).toBe("high");
-    expect(finding?.detail).toBe("blocked: GPTBot");
+    expect(result.findings.find((f) => f.check === "ai_crawlers_allowed")).toEqual({
+      check: "ai_crawlers_allowed",
+      passed: false,
+      severity: "high",
+      detail: "blocked: OAI-SearchBot (ChatGPT search)",
+    });
+  });
+
+  // Blocking GPTBot used to cost 5 points and "the assistants cannot read this
+  // site". It opts out of OpenAI's training and changes nothing in ChatGPT search.
+  it("does not fail or mark down a site for blocking GPTBot", async () => {
+    const run = (robots: string) => runAgentReadiness("acme.example", fakeFetcher({
+      [`${base}/`]: { body: GOOD_HOME },
+      [`${base}/robots.txt`]: { body: robots },
+    }));
+    const open = await run("User-agent: *\nAllow: /\n");
+    const optedOut = await run("User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n");
+    expect(optedOut.score).toBe(open.score);
+    expect(optedOut.findings.find((f) => f.check === "ai_crawlers_allowed")).toMatchObject({
+      passed: true,
+      detail: "AI search crawlers allowed. Blocked, but not used for AI search: GPTBot",
+    });
   });
 
   it("accepts markdown content negotiation as machine-readable", async () => {

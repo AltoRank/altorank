@@ -58,7 +58,7 @@ function fixInstruction(check: string): string | null {
     case "machine_readable":
       return "Serve at https://<domain>/llms.txt as text/plain. Static file, no build step needed.";
     case "ai_crawlers_allowed":
-      return "Edit robots.txt: remove the Disallow rules blocking the listed AI crawlers, or scope them to paths that genuinely should not be indexed.";
+      return "Edit robots.txt: remove the Disallow rules blocking the AI search crawlers named here, or scope them to paths that genuinely should not be read. Blocking training crawlers such as GPTBot is the owner's choice and does not affect this check.";
     case "content_signals":
       return "Add a Content-Signal line to robots.txt declaring ai-train / search / ai-input preferences.";
     case "sitemap":

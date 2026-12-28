@@ -138,8 +138,10 @@ server.registerTool(
       "robots.txt, sitemap, structured data, Organization schema, machine-readable " +
       "content (llms.txt / markdown), title+meta, single h1, content signals. " +
       "Returns a 0-100 score and a finding per check. The score weights each " +
-      "check by measured effect on AI visibility, so crawler access moves it " +
-      "far more than structured data or llms.txt do. Reads " +
+      "check by how strongly search practitioners rate its effect on AI answers, " +
+      "so access for AI search crawlers moves it far more than structured data " +
+      "or llms.txt do. A blocked training crawler (GPTBot, ClaudeBot) is " +
+      "reported, not failed: ChatGPT search follows OAI-SearchBot. Reads " +
       "public site configuration only. Use this first; the other tools generate " +
       "fixes for what this reports as failing.",
     inputSchema: domainArg,
@@ -237,7 +239,7 @@ server.registerTool(
       "The whole loop in one call: run the checks, generate every artifact the " +
       "failures need (JSON-LD, llms.txt), and attach a placement instruction to " +
       "each, including instruction-only entries for things no artifact can fix " +
-      "(blocked crawlers, missing robots.txt). This is what the dashboard " +
+      "(blocked AI search crawlers, missing robots.txt). This is what the dashboard " +
       "/readiness page and the `npm run readiness` CLI produce; prefer it when " +
       "the goal is 'fix this site' rather than a single measurement.",
     inputSchema: domainArg,

@@ -29,7 +29,13 @@ npm run readiness -- example.com          # check + generate the missing artifac
 
 **Stable tier (scored).** robots.txt, AI-crawler directives, sitemap, structured
 data, Organization schema, machine-readable content, title/meta, single h1,
-content signals. Severity-weighted into a 0-100 score.
+content signals. Weighted into a 0-100 score by `CHECK_IMPACT`, which follows an
+expert survey about Google AI answers.
+
+The crawler check fails only for a crawler that AI answers depend on
+(`AI_SEARCH_CRAWLERS`: OAI-SearchBot, Claude-SearchBot, Claude-User,
+PerplexityBot, Google-Extended). Blocking a training crawler such as GPTBot is
+reported and passes: OpenAI says it has no bearing on ChatGPT search.
 
 **Advanced tier (probed, never scored).** MCP server card, agent-skills index,
 api-catalog, OAuth protected-resource, markdown negotiation.
@@ -44,12 +50,13 @@ ranking outreach targets, which is its whole job.
 
 ## What the last full run found
 
-274 agency sites analysed, 2026-08-16. Results in
-`results/agency-agent-readiness-2026-08-16.csv`.
+274 agency sites analysed, 2026-08-16. Scores and gaps below were recounted on
+2026-12-28 with today's weights and crawler lists. The run did not look for
+Claude-SearchBot or Claude-User.
 
 | | |
 |---|---|
-| Stable-tier mean | **83/100** |
+| Stable-tier mean | **88/100** |
 | Advanced-tier probes passing | **3%** |
 | Agencies at `AGENT_TIER 0/5` | **238 of 274 (86%)** |
 | Agencies at `2/5` or better | **5** |
@@ -67,9 +74,10 @@ essentially nobody has done the agent-era work. The stable-tier score is not the
 story; the advanced tier is.
 
 `TOP_GAP` names the most useful single thing to say to each agency, ordered by
-conversational usefulness rather than raw severity. Across the run: 95 have no
-machine-readable version, 35 are not resolvable entities, 14 block AI crawlers
-outright.
+conversational usefulness rather than raw severity. Across the run: 96 have no
+machine-readable version, 35 are not resolvable entities, 6 block a crawler that
+AI answers depend on (Google-Extended on 5, OAI-SearchBot on 1). Another 8 block
+only training crawlers.
 
 ## Sampling caveat, which matters if you publish any of this
 
@@ -126,6 +134,6 @@ and each has a regression test:
 
 ## Not implemented, deliberately
 
-Client-domain discovery. Agency sites average 83/100, so the sharper findings
+Client-domain discovery. Agency sites average 88/100, so the sharper findings
 almost certainly live on their **clients'** sites. Scraping portfolio pages for
 outbound client links is the obvious next increment and is not built.

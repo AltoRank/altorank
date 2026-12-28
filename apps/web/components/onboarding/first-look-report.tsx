@@ -28,7 +28,7 @@ type Tone = "ok" | "warn" | "err" | "muted";
  */
 const CHECK_META: Record<string, { label: string; fix: string }> = {
   robots_reachable: { label: "robots.txt reachable", fix: "Publish a robots.txt at the site root so crawlers get explicit guidance." },
-  ai_crawlers_allowed: { label: "AI crawlers allowed", fix: "Remove the Disallow rules that block the listed AI crawlers, or scope them to paths that should stay private." },
+  ai_crawlers_allowed: { label: "AI search crawlers allowed", fix: "Remove the Disallow rules that block the AI search crawlers named here, or scope them to paths that should stay private. Blocking training crawlers such as GPTBot is your choice." },
   sitemap: { label: "Sitemap declared", fix: "Add a Sitemap: line to robots.txt pointing at an XML sitemap that returns 200." },
   structured_data: { label: "Structured data on the homepage", fix: "Add JSON-LD to the homepage describing the page and the organisation behind it." },
   entity_schema: { label: "Organization schema", fix: "Add an Organization or LocalBusiness JSON-LD block with name, url and logo so the site resolves as an entity." },
