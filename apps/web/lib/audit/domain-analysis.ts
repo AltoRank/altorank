@@ -20,6 +20,7 @@ import { languageCodeOf } from "@/lib/keyword-research/locale";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { recordingFetcher, runAgentReadiness, type ReadinessResult } from "./agent-readiness";
+import { sortFindings } from "./readiness-findings";
 import { crawlSite, usablePages, type CrawlOptions, type CrawlResult } from "./crawler";
 import { clearRefusal } from "./host-circuit";
 import { decideFirstLook, firstLookPatch, type FirstLookDecision } from "./first-look";
@@ -484,11 +485,13 @@ export async function analyseDomain(options: {
       layers.push({ id: "readiness", status: "failed", detail: result.error });
     } else {
       readiness = result;
-      const failing = result.findings.filter((f) => !f.passed).length;
+      const { failed, unread } = sortFindings(result.findings);
       layers.push({
         id: "readiness",
         status: "ok",
-        detail: `score ${result.score}/100, ${failing} of ${result.findings.length} checks failing`,
+        detail:
+          `score ${result.score}/100, ${failed.length} of ${result.findings.length - unread.length} checks failing` +
+          (unread.length ? `, ${unread.length} could not be read` : ""),
       });
     }
   } catch (err) {
@@ -1285,7 +1288,7 @@ export async function analyseDomain(options: {
   // --- Headline ------------------------------------------------------------
   // Leads with the readiness gap, because that is what this product sells and
   // it is the finding a prospect has almost certainly never been shown.
-  const failingChecks = readiness?.findings.filter((f) => !f.passed).length ?? 0;
+  const { failed: failingChecks, unread: unreadChecks } = sortFindings(readiness?.findings ?? []);
   // Rank data goes last in the sentence but is often the part a prospect reacts
   // to, because it is about their own pages rather than their category.
   const close = strikingDistance(ranked);
@@ -1297,7 +1300,8 @@ export async function analyseDomain(options: {
 
   const headline = readiness
     ? `Agent readiness ${readiness.score}/100` +
-      (failingChecks ? `, ${failingChecks} checks failing` : ", all checks passing") +
+      (failingChecks.length ? `, ${failingChecks.length} checks failing` : unreadChecks.length ? "" : ", all checks passing") +
+      (unreadChecks.length ? `, ${unreadChecks.length} of the checks could not be read` : "") +
       (pagesCrawled ? `. ${issues.length} on-page issues across ${pagesCrawled} pages.` : ".") +
       rankNote
     : pagesCrawled

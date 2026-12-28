@@ -21,9 +21,10 @@ const discover = vi.fn();
 const fit = vi.fn();
 const insert = vi.fn();
 const update = vi.fn();
+const readiness = vi.fn(async (): Promise<unknown> => ({ error: "not run in this test", score: 0, findings: [] }));
 
 vi.mock("@/lib/e2e/stubs", () => ({ e2eStubsEnabled: () => false, stubAnalyseDomain: vi.fn() }));
-vi.mock("../agent-readiness", () => ({ recordingFetcher: () => Object.assign(async () => ({ status: 0, headers: {}, body: "" }), { resources: new Map() }), runAgentReadiness: async () => ({ error: "not run in this test", score: 0, findings: [] }) }));
+vi.mock("../agent-readiness", () => ({ recordingFetcher: () => Object.assign(async () => ({ status: 0, headers: {}, body: "" }), { resources: new Map() }), runAgentReadiness: () => readiness() }));
 vi.mock("../crawler", () => ({ crawlSite: async () => [], usablePages: () => [] }));
 vi.mock("../pagespeed", () => ({ fetchPageSpeedDetailed: async () => ({ ok: false, kind: "unavailable", detail: "test" }) }));
 vi.mock("@/lib/cms/detect", () => ({ detectPlatform: async () => null }));
@@ -98,6 +99,20 @@ describe("a site with no readable text", () => {
     // The audit row itself is still written: the analysis happened and its
     // result is "nothing could be judged", which is a finding, not a failure.
     expect(insertedTables()).toContain("domain_audits");
+  });
+
+  it("does not count a check nobody could decide as failing, or as passing", async () => {
+    readiness.mockResolvedValueOnce({
+      domain: "example.com",
+      score: 100,
+      findings: [
+        { check: "sitemap", passed: false, inconclusive: true, severity: "medium", detail: "" },
+        { check: "title_meta", passed: true, severity: "low", detail: "" },
+      ],
+    });
+    const a = await analyseDomain({ domain: "example.com", supabase: supabase(), workspaceId: "w" });
+    expect(a.layers.find((l) => l.id === "readiness")?.detail).toBe("score 100/100, 0 of 1 checks failing, 1 could not be read");
+    expect(a.headline).toMatch(/^Agent readiness 100\/100, 1 of the checks could not be read\./);
   });
 
   it("counts the run as an attempt, and settles it: nothing fetched is not a blip", async () => {

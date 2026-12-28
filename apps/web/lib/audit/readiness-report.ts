@@ -3,6 +3,7 @@ import {
   type ReadinessCheckId,
   type ReadinessResult,
 } from "./agent-readiness";
+import { sortFindings } from "./readiness-findings";
 import { proposeSchema, renderJsonLd, type SchemaProposal } from "./schema-generator";
 import { htmlToMarkdown, buildLlmsTxt } from "./markdown";
 import { fetchLenient, isTlsChainError } from "./lenient-fetch";
@@ -124,7 +125,7 @@ export async function buildReadinessReport(rawDomain: string): Promise<Readiness
 
   const { proposals, notes } = proposeSchema(html, url);
   const md = htmlToMarkdown(html, url);
-  const failed = new Set(result.findings.filter((f) => !f.passed).map((f) => f.check));
+  const failed = new Set(sortFindings(result.findings).failed.map((f) => f.check));
 
   const artifacts: ReadinessArtifact[] = proposals.map((p) => ({
     name: `${p.type.toLowerCase()}.html`,

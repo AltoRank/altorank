@@ -74,6 +74,16 @@ describe("parseRobots + isAllowed", () => {
     expect(isAllowed(r, "https://x.co/page")).toBe(true);
   });
 
+  // Only a rule ends a run of User-agent lines (RFC 9309 §2.2.4). These lines
+  // used to end it too, and we crawled what the site had closed to us.
+  it("obeys a rule it shares with a crawler named below a Crawl-delay or Sitemap line", () => {
+    for (const between of ["Crawl-delay: 10", "Sitemap: https://x.co/sitemap.xml"]) {
+      const r = rules(`User-agent: *\n${between}\nUser-agent: Googlebot\nDisallow: /private/\n`);
+      expect(isAllowed(r, "https://x.co/private/a")).toBe(false);
+      expect(isAllowed(r, "https://x.co/a")).toBe(true);
+    }
+  });
+
   it("takes the crawl-delay of the group that applies, not another's", () => {
     const r = rules("User-agent: Googlebot-Image\nCrawl-delay: 30\n\nUser-agent: *\nCrawl-delay: 1\n", "Googlebot");
     expect(r.crawlDelaySeconds).toBe(1);
@@ -96,6 +106,11 @@ describe("loadRobots", () => {
     const r = await loadRobots("https://x.co", "AltoRank-Auditor", fetcher(200, "User-agent: *\nDisallow: /q/\n"));
     expect(r.source).toBe("fetched");
     expect(isAllowed(r, "https://x.co/q/1")).toBe(false);
+  });
+
+  it("does not read rules out of a homepage served in its place", async () => {
+    const page = `<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x">\n<html><body><pre>\nUser-agent: *\nDisallow: /\n</pre></body></html>`;
+    expect(await loadRobots("https://x.co", "AltoRank-Auditor", fetcher(200, page))).toEqual(ALLOW_EVERYTHING);
   });
 
   /** RFC 9309 §2.3.1.3: "unavailable" means there are no rules. */

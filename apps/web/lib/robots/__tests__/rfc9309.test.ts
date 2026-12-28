@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { parseRobotsTxt as parseForTester } from "@/lib/public-tools/robots";
 import { decidingRule, evaluateRobots, parseRobotsTxt, productToken, selectGroups } from "../rfc9309";
 
 // Carried over from the public tools' tester (PR #243) when the matcher moved
@@ -110,18 +111,30 @@ describe("group selection: exact product token, never substring", () => {
     expect(groups.map((g) => g.line)).toEqual([1, 7]);
   });
 
-  it("keeps Crawl-delay on the group that set it", () => {
-    const p = parseRobotsTxt("User-agent: a\nCrawl-delay: 5\n\nUser-agent: b\nDisallow: /\n");
-    expect(p.groups.map((g) => g.crawlDelay)).toEqual([5, null]);
+  it("gives each agent the Crawl-delay below its own name, also inside one group", () => {
+    const p = parseRobotsTxt("User-agent: a\nUser-agent: b\nCrawl-delay: 5\n\nUser-agent: c\nCrawl-delay: 1\n\nUser-agent: d\nDisallow: /\n");
+    expect(p.groups.map((g) => [...g.crawlDelays])).toEqual([[["a", 5], ["b", 5], ["c", 1]]]);
     expect(p.unknownLines).toEqual([]);
   });
+});
 
-  it("joins User-agent lines across a Crawl-delay only when asked for the RFC's reading", () => {
-    const f = "User-agent: a\nCrawl-delay: 5\nUser-agent: b\nDisallow: /\n";
-    expect(parseRobotsTxt(f).groups.map((g) => g.agents)).toEqual([["a"], ["b"]]);
-    expect(parseRobotsTxt(f, { onlyRulesEndAgents: true }).groups.map((g) => g.agents)).toEqual([["a", "b"]]);
-    const rules = "User-agent: a\nDisallow: /x\nUser-agent: b\nDisallow: /\n";
-    expect(parseRobotsTxt(rules, { onlyRulesEndAgents: true }).groups.map((g) => g.agents)).toEqual([["a"], ["b"]]);
+describe("the same file in the robots.txt tester", () => {
+  const shape = (groups: { agents: string[]; rules: { allow: boolean; pattern: string }[] }[]) =>
+    groups.map((g) => [g.agents.join(), ...g.rules.map((r) => `${r.allow ? "+" : "-"}${r.pattern}`)]);
+
+  it.each([
+    // Only a rule ends a run of User-agent lines (§2.2.4, and Google's docs).
+    ["User-agent: a\nCrawl-delay: 5\nUser-agent: b\nDisallow: /\n", [["a,b", "-/"]]],
+    ["User-agent: a\nSitemap: https://x.co/s.xml\nUser-agent: b\nDisallow: /\n", [["a,b", "-/"]]],
+    ["User-agent: a\nHost: x.co\nnonsense\n\nUser-agent: b\nAllow: /\n", [["a,b", "+/"]]],
+    ["User-agent: a\nDisallow: /x\nUser-agent: b\nDisallow: /\n", [["a", "-/x"], ["b", "-/"]]],
+    ["User-agent: a\nDisallow:\nUser-agent: b\nDisallow: /\n", [["a"], ["b", "-/"]]],
+    // An underscore does not make a field name.
+    ["User_agent: a\nDisallow: /\n", []],
+    ["User-agent: *\nAllow: /\nUser_agent: a\nDisallow: /x\n", [["*", "+/", "-/x"]]],
+  ])("reads %j the same way", (file, groups) => {
+    expect(shape(parseRobotsTxt(file).groups)).toEqual(groups);
+    expect(shape(parseForTester(file).groups)).toEqual(groups);
   });
 });
 

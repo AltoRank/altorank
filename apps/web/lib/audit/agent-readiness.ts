@@ -3,9 +3,9 @@
  *
  * TypeScript port of tools/agent-readiness/agent_readiness.py (the Python
  * checker was verified against Cloudflare's isitagentready.com scanner on
- * 2026-08-15 across 272 live account sites). Scoring is identical on purpose,
- * so numbers from the two implementations are comparable: CHECK_IMPACT below
- * and the crawler lists in ai-crawlers.ts must be changed there too.
+ * 2026-08-15 across 272 live account sites). The two must give the same
+ * verdict on the same site: change both, and add the site that taught you
+ * something to __tests__/both-checkers.test.ts, which runs them side by side.
  *
  * This module is deliberately self-contained — no Supabase, no Next, no
  * imports from @/lib/types — so it lifts into packages/core unchanged when
@@ -24,14 +24,18 @@
  *    that plainly have it.
  * 3. A 5xx or 403 on /robots.txt is "the server refused us", not "you have no
  *    robots.txt". Reporting the second when the first happened is a false
- *    claim about someone's site.
+ *    claim about someone's site. The same goes for the sitemap and llms.txt,
+ *    and for an answer that comes too late.
  */
 
 import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 import { FALLBACK_UA, isDroppedConnection } from "./crawler";
 import { noteRefusal, refusalOf, refusing, REFUSED_STATUSES } from "./host-circuit";
 import { evaluateRobots, parseRobotsTxt } from "../robots/rfc9309";
+import { findTags, jsonLdBlocks, metaMap, stripScripts, titleOf } from "../public-tools/html";
 import { AI_CRAWLERS, crawlerVerdict } from "./ai-crawlers";
+import { ENTITY_TYPES } from "./entity-types";
+import { isHtmlPage } from "./html-utils";
 
 export type ReadinessSeverity = "high" | "medium" | "low";
 
@@ -52,10 +56,10 @@ export interface ReadinessFinding {
   severity: ReadinessSeverity;
   detail: string;
   /**
-   * The server's answer did not let us decide (lesson 3: a 5xx on
-   * /robots.txt is "refused", not "absent"). `passed` still says what the
-   * score assumes, so scores stay comparable with the Python checker; a
-   * consumer that distinguishes unknown from failed reads this instead.
+   * The server's answer did not let us decide (lesson 3). The check is then
+   * neither passed nor failed and stays out of the score; `passed` is false
+   * because nothing was seen to pass. Lists of what failed must leave it out:
+   * `sortFindings` in readiness-findings.ts does.
    */
   inconclusive?: boolean;
 }
@@ -63,7 +67,7 @@ export interface ReadinessFinding {
 export interface ReadinessResult {
   domain: string;
   findings: ReadinessFinding[];
-  /** 0-100, weighted by `CHECK_IMPACT`. 0 with an error means the site wasn't analysable. */
+  /** 0-100, weighted by `CHECK_IMPACT`, over the checks we could decide. 0 with an error means the site wasn't analysable. */
   score: number;
   error?: string;
   /**
@@ -133,14 +137,6 @@ export const CHECK_IMPACT: Readonly<Record<ReadinessCheckId, number>> = {
   machine_readable: 1, // +0.05 llms.txt file
   content_signals: 1, // not surveyed; emerging proposal
 };
-
-/** Schema types that say which business the site belongs to. */
-const ENTITY_TYPES = new Set([
-  "Organization",
-  "LocalBusiness",
-  "Corporation",
-  "ProfessionalService",
-]);
 
 // Lesson 2: browser-shaped but honestly identified.
 const USER_AGENT =
@@ -242,14 +238,13 @@ export async function fetchResource(
  * nothing about Applebot-Extended and `User-agent: Google` nothing about
  * Google-Extended. Full path semantics apply to "/" (longest match wins,
  * Allow wins a tie), so `Allow: /$` carves the homepage out of `Disallow: /`.
- * Only a rule ends a run of User-agent lines, as in the robots.txt tester.
  * `tools/agent-readiness/agent_readiness.py` mirrors this; change both.
  */
 export function blockedCrawlers(
   robotsBody: string,
   bots: readonly string[] = AI_CRAWLERS,
 ): string[] {
-  const parsed = parseRobotsTxt(robotsBody, { onlyRulesEndAgents: true });
+  const parsed = parseRobotsTxt(robotsBody);
   return bots.filter((bot) => !evaluateRobots(parsed, bot, "/").allowed);
 }
 
@@ -257,12 +252,6 @@ export function blockedCrawlers(
 
 /** Every @type in the page's JSON-LD blocks, however deeply nested (lesson 1). */
 export function collectJsonLdTypes(html: string): string[] {
-  const blocks = [
-    ...html.matchAll(
-      /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
-    ),
-  ].map((m) => m[1]);
-
   const found: string[] = [];
   const walk = (node: unknown): void => {
     if (Array.isArray(node)) {
@@ -279,9 +268,9 @@ export function collectJsonLdTypes(html: string): string[] {
     }
   };
 
-  for (const block of blocks) {
+  for (const block of jsonLdBlocks(html)) {
     try {
-      walk(JSON.parse(block.trim()));
+      walk(JSON.parse(block));
     } catch {
       // Malformed JSON-LD contributes nothing rather than failing the run.
     }
@@ -291,16 +280,24 @@ export function collectJsonLdTypes(html: string): string[] {
 
 // ── the run ───────────────────────────────────────────────────────────────────
 
-/** Impact-weighted 0-100 over exactly the findings given (see
- * `CHECK_IMPACT`). Exported so a consumer that drops inconclusive findings
- * can score what remains the same way. */
+/** Impact-weighted 0-100 (see `CHECK_IMPACT`) over the findings we could decide. */
 export function scoreFindings(findings: ReadinessFinding[]): number {
-  const total = findings.reduce((s, f) => s + CHECK_IMPACT[f.check], 0);
-  if (total === 0) return 0;
-  const earned = findings
-    .filter((f) => f.passed)
-    .reduce((s, f) => s + CHECK_IMPACT[f.check], 0);
-  return Math.round((100 * earned) / total);
+  const worth = (fs: ReadinessFinding[]) => fs.reduce((s, f) => s + CHECK_IMPACT[f.check], 0);
+  const known = findings.filter((f) => !f.inconclusive);
+  const total = worth(known);
+  return total === 0 ? 0 : Math.round((100 * worth(known.filter((f) => f.passed))) / total);
+}
+
+const answered = (r: FetchedResource) => r.status >= 200 && r.status < 300;
+
+/**
+ * Why `path` could not be read, or null when the answer settles it. A 404 or
+ * a 410 does: there is no such file. A refusal, a server error or no answer in
+ * time says nothing about the site (lesson 3).
+ */
+function unreadable(path: string, r: FetchedResource): string | null {
+  if (answered(r) || r.status === 404 || r.status === 410) return null;
+  return r.status === 0 ? `${path} did not answer, not conclusive` : `server returned ${r.status} for ${path}, not conclusive`;
 }
 
 /**
@@ -350,51 +347,59 @@ async function runChecks(
     return { domain, findings, score: 0, error: `homepage returned ${home.status}` };
   }
 
-  // 1. robots.txt reachable (lesson 3: refused !== absent)
+  // 1. robots.txt reachable (lesson 3: refused !== absent). A web page is not
+  // one: a site that answers every address with its homepage has no robots.txt.
   const robots = await fetcher(`${base}/robots.txt`);
-  const robotsOk = robots.status >= 200 && robots.status < 300 && robots.body.trim() !== "";
-  // 404 is an answer ("there is none"). A 403, a 5xx or no answer at all,
-  // when the homepage itself answered, is the server refusing us.
-  const robotsRefused =
-    !robotsOk && robots.status !== 404 && (robots.status === 0 || robots.status >= 400);
+  const robotsOk = answered(robots) && robots.body.trim() !== "" && !isHtmlPage(robots.body);
+  const robotsUnread = unreadable("/robots.txt", robots);
+  // The checks below that read the file read this, so an error page or a
+  // homepage in its place says nothing about crawlers, sitemaps or signals.
+  const robotsBody = robotsOk ? robots.body : "";
   findings.push({
     check: "robots_reachable",
     passed: robotsOk,
     severity: "medium",
-    detail: robotsOk
-      ? "robots.txt found"
-      : robotsRefused
-        ? robots.status === 0
-          ? "/robots.txt did not answer, not conclusive"
-          : `server returned ${robots.status} for /robots.txt, not conclusive`
-        : "no robots.txt, crawlers get no guidance",
-    ...(robotsRefused ? { inconclusive: true } : {}),
+    detail: robotsOk ? "robots.txt found" : (robotsUnread ?? "no robots.txt, crawlers get no guidance"),
+    ...(robotsUnread ? { inconclusive: true } : {}),
   });
 
   // 2. AI search crawlers allowed — the finding that opens conversations. Only
   // a crawler that AI answers depend on can fail it; a blocked training
-  // crawler is reported and passes (ai-crawlers.ts). With no readable
-  // robots.txt nothing is blocked, which is a pass when the file is absent and
-  // an unknown when the server refused to show it to us.
-  const { passed, detail } = crawlerVerdict(robotsOk ? blockedCrawlers(robots.body) : []);
+  // crawler is reported and passes (ai-crawlers.ts). With no robots.txt
+  // nothing is blocked, which is a pass when the file is absent and an unknown
+  // when the server refused to show it to us.
+  const { passed, detail } = crawlerVerdict(blockedCrawlers(robotsBody));
   findings.push({
     check: "ai_crawlers_allowed",
-    passed,
+    passed: passed && !robotsUnread,
     severity: "high",
-    detail: robotsRefused ? "robots.txt could not be read, so crawler rules are unknown" : detail,
-    ...(robotsRefused ? { inconclusive: true } : {}),
+    detail: robotsUnread ? "robots.txt could not be read, so crawler rules are unknown" : detail,
+    ...(robotsUnread ? { inconclusive: true } : {}),
   });
 
-  // 3. sitemap declared or discoverable
-  const declared = [...(robots.body || "").matchAll(/^\s*sitemap:\s*(\S+)/gim)];
-  let sitemapOk = declared.length > 0;
-  let sitemapDetail = `declared in robots.txt (${declared.length})`;
+  // 3. sitemap declared or discoverable. Not finding one at the usual address
+  // settles it only when robots.txt, which may name another, was read too.
+  const declared = parseRobotsTxt(robotsBody).sitemaps.length;
+  let sitemapOk = declared > 0;
+  let sitemapUnread: string | null = null;
+  let sitemapDetail = `declared in robots.txt (${declared})`;
   if (!sitemapOk) {
     const probe = await fetcher(`${base}/sitemap.xml`);
-    sitemapOk = probe.status >= 200 && probe.status < 300;
-    sitemapDetail = sitemapOk ? "/sitemap.xml reachable" : "no sitemap declared or at /sitemap.xml";
+    sitemapOk = answered(probe) && !isHtmlPage(probe.body);
+    if (!sitemapOk) {
+      sitemapUnread =
+        unreadable("/sitemap.xml", probe) ??
+        (robotsUnread && "no sitemap found at /sitemap.xml, and robots.txt, which may declare another, could not be read");
+    }
+    sitemapDetail = sitemapOk ? "/sitemap.xml reachable" : (sitemapUnread ?? "no sitemap declared or at /sitemap.xml");
   }
-  findings.push({ check: "sitemap", passed: sitemapOk, severity: "medium", detail: sitemapDetail });
+  findings.push({
+    check: "sitemap",
+    passed: sitemapOk,
+    severity: "medium",
+    detail: sitemapDetail,
+    ...(sitemapUnread ? { inconclusive: true } : {}),
+  });
 
   // 4 + 5. structured data and entity schema
   const types = collectJsonLdTypes(home.body);
@@ -426,13 +431,9 @@ async function runChecks(
   const llms = await fetcher(`${base}/llms.txt`);
   const llmsType = (llms.headers["content-type"] ?? "").toLowerCase();
   const llmsBody = llms.body.trimStart();
-  const llmsOk =
-    llms.status >= 200 &&
-    llms.status < 300 &&
-    !llmsType.includes("html") &&
-    !llmsBody.startsWith("<") &&
-    llmsBody.length > 20;
-  const negotiated = (home.headers["content-type"] ?? "").includes("markdown");
+  const llmsOk = answered(llms) && !llmsType.includes("html") && !llmsBody.startsWith("<") && llmsBody.length > 20;
+  const negotiated = (home.headers["content-type"] ?? "").toLowerCase().includes("markdown");
+  const llmsUnread = llmsOk || negotiated ? null : unreadable("/llms.txt", llms);
   findings.push({
     check: "machine_readable",
     passed: llmsOk || negotiated,
@@ -441,15 +442,14 @@ async function runChecks(
       ? "/llms.txt present"
       : negotiated
         ? "serves markdown"
-        : "no /llms.txt or markdown version",
+        : (llmsUnread ?? "no /llms.txt or markdown version"),
+    ...(llmsUnread ? { inconclusive: true } : {}),
   });
 
-  // 7. title + meta description
-  const title = home.body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim();
-  const desc = home.body
-    .match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["']/i)?.[1]
-    ?.trim();
-  const bothPresent = Boolean(title) && Boolean(desc);
+  // 7. title + meta description. Read as the metadata checker reads them, so
+  // two of our tools cannot disagree about one page.
+  const page = stripScripts(home.body);
+  const bothPresent = Boolean(titleOf(page)) && Boolean(metaMap(page).get("description")?.some(Boolean));
   findings.push({
     check: "title_meta",
     passed: bothPresent,
@@ -460,7 +460,7 @@ async function runChecks(
   });
 
   // 8. single h1
-  const h1Count = (home.body.match(/<h1[\s>]/gi) ?? []).length;
+  const h1Count = findTags(page, "h1").length;
   findings.push({
     check: "single_h1",
     passed: h1Count === 1,
@@ -469,17 +469,17 @@ async function runChecks(
   });
 
   // 9. content signals (informational; the proposal is young)
-  const hasSignal = /^\s*content-signal:/im.test(robots.body || "");
+  const hasSignal = /^[^\S\r\n]*content-signal\s*:/im.test(robotsBody);
   findings.push({
     check: "content_signals",
     passed: hasSignal,
     severity: "low",
     detail: hasSignal
       ? "content-signal directive present"
-      : robotsRefused
+      : robotsUnread
         ? "robots.txt could not be read, so content signals are unknown"
         : "no content-signal directive (optional, emerging)",
-    ...(robotsRefused ? { inconclusive: true } : {}),
+    ...(robotsUnread ? { inconclusive: true } : {}),
   });
 
   return { domain, findings, score: scoreFindings(findings) };

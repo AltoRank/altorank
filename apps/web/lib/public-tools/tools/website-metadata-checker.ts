@@ -12,7 +12,7 @@ import { publicUrl } from "../url";
 import { kv, list, table, type Block, type KvItem } from "../blocks";
 import { ToolError } from "../errors";
 import { FetchFailedError, UnsafeUrlError } from "../safe-fetch";
-import { decode, findElements, findTags, headOf, metaMap, relTokens, stripComments, clip } from "../html";
+import { decode, findElements, findTags, headOf, jsonLdBlocks, metaMap, relTokens, stripComments, clip } from "../html";
 
 export interface JsonLdReport {
   blocks: number;
@@ -22,9 +22,7 @@ export interface JsonLdReport {
 }
 
 export function readJsonLd(html: string): JsonLdReport {
-  const scripts = findElements(stripComments(html), "script").filter(
-    (s) => (s.attrs.type ?? "").trim().toLowerCase() === "application/ld+json",
-  );
+  const blocks = jsonLdBlocks(html);
   const types: string[] = [];
   const errors: string[] = [];
   let invalid = 0;
@@ -37,16 +35,15 @@ export function readJsonLd(html: string): JsonLdReport {
     else if (typeof t === "string") types.push(t);
     for (const v of Object.values(rec)) if (v && typeof v === "object") walk(v);
   };
-  scripts.forEach((s, i) => {
-    const raw = s.inner.trim().replace(/^<!\[CDATA\[|\]\]>$/g, "");
+  blocks.forEach((block, i) => {
     try {
-      walk(JSON.parse(raw));
+      walk(JSON.parse(block));
     } catch (err) {
       invalid++;
       errors.push(`JSON-LD block ${i + 1} is not valid JSON: ${(err as Error).message.slice(0, 120)}`);
     }
   });
-  return { blocks: scripts.length, invalid, types: [...new Set(types)], errors };
+  return { blocks: blocks.length, invalid, types: [...new Set(types)], errors };
 }
 
 function lengthItem(label: string, value: string | undefined, ideal: [number, number], hardMax: number): KvItem {

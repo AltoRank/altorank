@@ -16,7 +16,9 @@
 //
 // What this implements:
 //
-//   - Groups: consecutive `User-agent` lines share the rules that follow.
+//   - Groups: consecutive `User-agent` lines share the rules that follow, and
+//     only a rule ends the run: a Crawl-delay or Sitemap line between two
+//     User-agent lines does not split them (§2.2.4, and Google's docs).
 //     A group applies when one of its agents EQUALS the crawler's product
 //     token, case-insensitively ("GPTBot/1.0" in the file names GPTBot).
 //     Every matching group is merged (§2.2.1); with none, the `*` groups
@@ -45,8 +47,12 @@ export interface RobotsGroup {
   agents: string[];
   rules: RobotsRule[];
   line: number;
-  /** Seconds a `Crawl-delay` in this group asked for. Not in the RFC; widely sent. */
-  crawlDelay: number | null;
+  /**
+   * Seconds a `Crawl-delay` asked for, by agent. Not in the RFC; widely sent.
+   * Per agent because a file that gives each crawler its own delay and no rule
+   * is one group: a line counts for the agents above it that have none yet.
+   */
+  crawlDelays: Map<string, number>;
 }
 
 export interface ParsedRobots {
@@ -58,19 +64,12 @@ export interface ParsedRobots {
 
 const KNOWN_OTHER_FIELDS = new Set(["host", "clean-param", "request-rate", "visit-time", "noindex", "content-signal"]);
 
-/**
- * `onlyRulesEndAgents` is RFC 9309's reading (2.2.4) and Google's: a
- * Crawl-delay or Sitemap line between two User-agent lines leaves them in one
- * group. The site check asks for it, to agree with the robots.txt tester. The
- * default ends the run at any other field, such as Crawl-delay or Sitemap,
- * which our own site crawl still relies on.
- */
-export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}): ParsedRobots {
+export function parseRobotsTxt(body: string): ParsedRobots {
   const groups: RobotsGroup[] = [];
   const sitemaps: string[] = [];
   const unknownLines: ParsedRobots["unknownLines"] = [];
   let current: RobotsGroup | null = null;
-  let lastWasAgent = false;
+  let open = false; // no rule yet, so the next User-agent line joins the group
 
   const lines = body.replace(/^﻿/, "").split(/\r\n|\r|\n/);
   lines.forEach((raw, i) => {
@@ -82,28 +81,27 @@ export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}
       unknownLines.push({ line, text: raw.trim().slice(0, 200) });
       return;
     }
-    const field = m[1].toLowerCase().replace(/_/g, "-");
+    const field = m[1].toLowerCase(); // "User_agent" is not a field, here or in the robots.txt tester
     const value = m[2].trim();
 
     if (field === "user-agent") {
-      if (!lastWasAgent || !current) {
-        current = { agents: [], rules: [], line, crawlDelay: null };
+      if (!open || !current) {
+        current = { agents: [], rules: [], line, crawlDelays: new Map() };
         groups.push(current);
+        open = true;
       }
       // The name is the leading run of letters, "_" and "-", as in the robots.txt
       // tester: "GPTBot/1.0", "GPTBot*" and "GPTBot, CCBot" all name GPTBot.
       const agent = /^\*(\s|$)/.test(value) ? "*" : (value.match(/^[A-Za-z_-]+/)?.[0] ?? "").toLowerCase();
       if (agent) current.agents.push(agent);
-      lastWasAgent = true;
       return;
     }
-    if (!onlyRulesEndAgents || field === "allow" || field === "disallow") lastWasAgent = false;
-
     if (field === "sitemap") {
       if (value) sitemaps.push(value);
       return;
     }
     if (field === "allow" || field === "disallow") {
+      open = false;
       if (!current) {
         unknownLines.push({ line, text: `${raw.trim().slice(0, 200)} (a rule before any User-agent line is ignored)` });
         return;
@@ -113,7 +111,8 @@ export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}
     }
     if (field === "crawl-delay") {
       const n = Number.parseFloat(value);
-      if (current && Number.isFinite(n) && n >= 0) current.crawlDelay = n;
+      if (!current || !Number.isFinite(n) || n < 0) return;
+      for (const agent of current.agents) if (!current.crawlDelays.has(agent)) current.crawlDelays.set(agent, n);
       return;
     }
     if (!KNOWN_OTHER_FIELDS.has(field)) unknownLines.push({ line, text: raw.trim().slice(0, 200) });

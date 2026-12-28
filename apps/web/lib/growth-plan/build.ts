@@ -28,6 +28,7 @@ import { fetchOrganicCompetitors, type OrganicCompetitor } from "@/lib/seo/compe
 import { buildReadinessReport, type ReadinessArtifact } from "@/lib/audit/readiness-report";
 import { analyseDomain } from "@/lib/audit/domain-analysis";
 import type { ReadinessFinding } from "@/lib/audit/agent-readiness";
+import { sortFindings } from "@/lib/audit/readiness-findings";
 
 export interface ClosestWin {
   keyword: string;
@@ -73,6 +74,8 @@ export interface GrowthPlan {
   readiness: {
     score: number;
     failing: { check: string; detail: string }[];
+    /** Checks the site did not let us decide: neither failing nor passing. Absent from plans stored before 2026-12-28. */
+    unread?: { check: string; detail: string }[];
     artifacts: ReadinessArtifact[];
     error?: string;
   };
@@ -213,13 +216,10 @@ export function planCadence(wins: ClosestWin[], gaps: GapTerm[]): PlanCadence {
 }
 
 export function summarizeFindings(findings: ReadinessFinding[]) {
-  return findings
-    .filter((f) => !f.passed)
-    .sort((a, b) => {
-      const w = { high: 0, medium: 1, low: 2 } as const;
-      return w[a.severity] - w[b.severity];
-    })
-    .map((f) => ({ check: f.check, detail: f.detail }));
+  const { failed, unread } = sortFindings(findings);
+  const w = { high: 0, medium: 1, low: 2 } as const;
+  const say = (f: ReadinessFinding) => ({ check: f.check, detail: f.detail });
+  return { failing: failed.sort((a, b) => w[a.severity] - w[b.severity]).map(say), unread: unread.map(say) };
 }
 
 /** Injectable so the route can be tested without spending on DataForSEO. */
@@ -328,7 +328,7 @@ export async function buildGrowthPlan(
     gaps,
     readiness: {
       score: report.result.score,
-      failing: summarizeFindings(report.result.findings),
+      ...summarizeFindings(report.result.findings),
       artifacts: report.artifacts,
       error: report.error,
     },

@@ -27,6 +27,7 @@
 
 import { decode, decodeEntities, stripTags } from "./html-utils";
 import { extractMainContent } from "./markdown";
+import { jsonLdBlocks } from "../public-tools/html";
 
 /** What a page is for the business. Articles and everything else have none. */
 export type PageRole = "offering" | "work" | "about" | "contact" | "pricing";
@@ -333,9 +334,9 @@ function jsonLdNodes(html: string, deep: boolean): Record<string, unknown>[] {
     if (!deep) return;
     for (const [k, v] of Object.entries(record)) if (k !== "@graph" && v && typeof v === "object") walk(v, depth + 1);
   };
-  for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  for (const block of jsonLdBlocks(html)) {
     try {
-      walk(JSON.parse(m[1].trim()), 0);
+      walk(JSON.parse(block), 0);
     } catch {
       // Malformed JSON-LD states nothing.
     }
