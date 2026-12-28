@@ -180,12 +180,15 @@ export default async function CheckPage(props: Props) {
       <section className="rounded-xl border border-line bg-bg p-6">
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.015em]">What this means</h2>
         <p className="mt-2 mb-0 text-[14px] leading-relaxed text-ink-2">
-          AI assistants read a site the way a crawler does: they need permission in robots.txt, a map of the pages,
-          structured data that says what the organisation is, and ideally a plain-text copy of the content. Each row
-          above is one of those requirements, checked against what the site actually serves. A fail is something the
-          site owner can change today; an unknown means the server did not give a clear answer and nothing is being
-          claimed about it. Each check is worth points by how much it affects whether AI assistants can read the site:{" "}
-          {describeCheckWeights()} A blocked crawler reads nothing at all, so it counts for the most.
+          AI search answers draw on pages the assistant&rsquo;s crawler may read, so that permission counts for the most.
+          The other rows make a site easier to find and understand: a list of its pages, a clear title and heading,
+          structured data that says who is behind it. Passing them all does not mean an assistant will name the site. A
+          fail is something the site owner can change today; an unknown means the server did not give a clear answer and
+          nothing is being claimed about it. The order of the points follows a 2026 survey in
+          which search practitioners rated what affects Google&rsquo;s AI answers, so it is expert opinion, not a
+          measurement. The survey put letting Google crawl a page first. This check does not test Google&rsquo;s own
+          crawler, so giving the same weight to the AI search crawlers is our judgement. The points:{" "}
+          {describeCheckWeights()}
         </p>
       </section>
 
@@ -220,7 +223,8 @@ export default async function CheckPage(props: Props) {
           <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em]">Show this result on your site</h2>
           <p className="mt-1 mb-3 text-[13px] text-ink-2">
             A small badge that reads <span className="font-mono text-[12px]">{badgeText(data)}</span> and links here. It shows
-            only what was measured, and updates when you re-run the check.
+            only what was measured, and updates when you re-run the check. A result is reused for six hours. After that the
+            badge shows no number until somebody opens this page and the check runs again.
           </p>
           <pre className="m-0 overflow-x-auto rounded-md border border-line-soft bg-panel p-3 font-mono text-[12px]">{snippet}</pre>
         </section>

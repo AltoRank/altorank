@@ -137,9 +137,14 @@ server.registerTool(
       "Run the nine agent-readiness checks against a domain: AI-crawler rules in " +
       "robots.txt, sitemap, structured data, Organization schema, machine-readable " +
       "content (llms.txt / markdown), title+meta, single h1, content signals. " +
-      "Returns a 0-100 score and a finding per check. The score weights each " +
-      "check by measured effect on AI visibility, so crawler access moves it " +
-      "far more than structured data or llms.txt do. Reads " +
+      "Returns a 0-100 score and a finding per check. The weights follow a 2026 " +
+      "survey in which search practitioners rated what affects Google's AI " +
+      "answers (opinion, not measurement). It put letting Google crawl a page " +
+      "first. Giving that weight to the AI search crawlers, which this checks " +
+      "instead, is our judgement; they move the score far more than structured " +
+      "data or llms.txt do. A blocked " +
+      "training crawler (GPTBot, ClaudeBot) is reported, not failed: ChatGPT " +
+      "search follows OAI-SearchBot. Reads " +
       "public site configuration only. Use this first; the other tools generate " +
       "fixes for what this reports as failing.",
     inputSchema: domainArg,
@@ -237,7 +242,7 @@ server.registerTool(
       "The whole loop in one call: run the checks, generate every artifact the " +
       "failures need (JSON-LD, llms.txt), and attach a placement instruction to " +
       "each, including instruction-only entries for things no artifact can fix " +
-      "(blocked crawlers, missing robots.txt). This is what the dashboard " +
+      "(blocked AI search crawlers, missing robots.txt). This is what the dashboard " +
       "/readiness page and the `npm run readiness` CLI produce; prefer it when " +
       "the goal is 'fix this site' rather than a single measurement.",
     inputSchema: domainArg,

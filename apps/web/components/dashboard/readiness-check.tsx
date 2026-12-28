@@ -103,7 +103,7 @@ export function ReadinessCheck({ initialDomain = "" }: { initialDomain?: string 
             stats={[
               { label: "Score", value: report.result.score, unit: "/100" },
               { label: "Checks passed", value: `${passed.length}/${report.result.findings.length}` },
-              { label: "Blocking", value: blocking.length },
+              { label: "To fix", value: blocking.length },
               { label: "Artifacts", value: report.artifacts.filter((a) => a.body).length },
             ]}
           />
@@ -116,7 +116,7 @@ export function ReadinessCheck({ initialDomain = "" }: { initialDomain?: string 
               {blocking.length > 0 && (
                 <div>
                   <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                    Blocking
+                    To fix
                   </h4>
                   <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
                     {blocking.map((f) => (

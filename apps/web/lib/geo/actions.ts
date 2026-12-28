@@ -145,7 +145,7 @@ export function deriveGeoActions(options: {
       kind: "fix_readiness",
       title: "Fix agent readiness before writing more",
       detail:
-        "The site is cited in no answer and scores poorly on agent readiness. More content will not help while an AI cannot reliably crawl, parse or attribute the pages that already exist. Fix the readiness failures first.",
+        "The site is cited in no answer and scores poorly on agent readiness. Fix the failed checks first. If robots.txt blocks an AI search crawler, new pages are blocked for it too.",
       evidence: `Agent readiness ${readinessScore}/100 and 0 citations across ${ok.length} answers`,
       priority: 120,
       automatable: true,

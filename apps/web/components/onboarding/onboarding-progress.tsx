@@ -466,11 +466,11 @@ export function ShopifyWallCta() {
  */
 export function reportLine(report: FirstLookReport, domain: string): string {
   const pages = report.existingPages?.withIssues ?? 0;
-  // Only what really stops an AI assistant reading the site; advice is in the report.
+  // Only what really stops an AI assistant using the site; advice is in the report.
   const blocked = readingBlockers(report) > 0;
   const parts = [
     pages > 0 ? `${pages} existing ${pages === 1 ? "page" : "pages"} with something to fix` : null,
-    blocked ? "some AI assistants are blocked from reading it" : null,
+    blocked ? "some AI assistants are blocked from using it" : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : `${domain || "Your site"}, as we read it`;
 }

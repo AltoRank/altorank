@@ -51,7 +51,7 @@ export const geoExplainer: Explainer = {
       bullets: [
         "A prompt where no answer names the brand becomes 'publish an answer to this question', with the brands named and the pages cited instead.",
         "A prompt named on some surfaces and never on others becomes 'close the gap on those surfaces': usually retrieval, since each grounds its answer in its own search.",
-        "Mentions without citations become 'turn mentions into citations'. A low readiness score alongside becomes 'fix readiness first', because an AI that cannot read the site cannot cite it.",
+        "Mentions without citations become 'turn mentions into citations'.",
         "Every action states its evidence in numbers, and the ones the product can carry out itself are labelled.",
       ],
     },

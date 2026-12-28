@@ -84,18 +84,20 @@ TIMEOUT = 12
 PER_HOST_DELAY = 1.0
 MAX_WORKERS = 6
 
-# The crawlers that actually matter for being read by an assistant. Checked
-# individually because a site can allow Googlebot and still be invisible here.
-AI_CRAWLERS = [
-    ("GPTBot", "OpenAI training + browsing"),
-    ("OAI-SearchBot", "ChatGPT search index"),
-    ("ChatGPT-User", "ChatGPT live fetch"),
-    ("ClaudeBot", "Claude"),
-    ("PerplexityBot", "Perplexity index"),
-    ("Google-Extended", "Gemini / AI Overviews grounding"),
-    ("CCBot", "Common Crawl, feeds many models"),
-    ("Applebot-Extended", "Apple Intelligence"),
-]
+# Mirrors apps/web/lib/audit/ai-crawlers.ts, which says where each entry comes
+# from: change both together. Blocking one of these takes a site out of that
+# assistant's answers, or lowers it in them, so it fails the check.
+AI_SEARCH_CRAWLERS = {
+    "OAI-SearchBot": "ChatGPT search",
+    "Claude-SearchBot": "Claude",
+    "Claude-User": "Claude",
+    "PerplexityBot": "Perplexity",
+    "Google-Extended": "the Gemini app, and Google's AI training",
+}
+# Training crawlers, and ChatGPT-User, which fetches for a person. Blocking
+# them is the owner's choice: reported, never failed.
+OTHER_AI_CRAWLERS = ["GPTBot", "ClaudeBot", "CCBot", "Applebot-Extended", "ChatGPT-User"]
+AI_CRAWLERS = [*AI_SEARCH_CRAWLERS, *OTHER_AI_CRAWLERS]
 
 # ── advanced tier ─────────────────────────────────────────────────────────────
 # Probed but deliberately NOT scored. Checking for these is cheap (one GET each);
@@ -118,7 +120,7 @@ HIGH, MEDIUM, LOW = "high", "medium", "low"
 # it actually costs you are different questions.
 WEIGHTS = {HIGH: 3, MEDIUM: 2, LOW: 1}
 
-# Score weight per check, 1-5, anchored to measured effect. Kept byte-for-byte
+# Score weight per check, 1-5, anchored to expert ratings. Kept byte-for-byte
 # in step with CHECK_IMPACT in apps/web/lib/audit/agent-readiness.ts so the two
 # implementations stay comparable.
 #
@@ -262,14 +264,16 @@ def parse_robots(body: str) -> list[dict]:
             if not last_was_agent or current is None:
                 current = {"agents": [], "rules": []}
                 groups.append(current)
-            agent = re.split(r"[\s/]", value)[0].lower()
+            m = re.match(r"\*(?=\s|$)|[A-Za-z_-]+", value)  # "GPTBot, CCBot" names GPTBot
+            agent = m.group(0).lower() if m else ""
             if agent:
                 current["agents"].append(agent)
             last_was_agent = True
             continue
-        last_was_agent = False
-        if name in ("allow", "disallow") and current is not None and value:
-            current["rules"].append((name == "allow", value))
+        if name in ("allow", "disallow"):  # only a rule ends the run of agents (2.2.4)
+            last_was_agent = False
+            if current is not None and value:
+                current["rules"].append((name == "allow", value))
     return groups
 
 
@@ -310,6 +314,18 @@ def blocked_crawlers(body: str, bots: list[str]) -> list[str]:
     return [bot for bot in bots if not robots_allows(groups, bot, "/")]
 
 
+def crawler_verdict(blocked: list[str]) -> tuple[bool, str]:
+    """Whether a robots.txt that blocks these bots passes, and the evidence line."""
+    search = [bot for bot in blocked if bot in AI_SEARCH_CRAWLERS]
+    other = ", ".join(bot for bot in blocked if bot not in AI_SEARCH_CRAWLERS)
+    if search:
+        named = ", ".join(f"{bot} ({AI_SEARCH_CRAWLERS[bot]})" for bot in search)
+        return False, f"blocked: {named}" + (f". Also blocked, but not used for AI search: {other}" if other else "")
+    if other:
+        return True, f"AI search crawlers allowed. Blocked, but not used for AI search: {other}"
+    return True, "all major AI crawlers allowed"
+
+
 def check_domain(domain: str) -> Run:
     domain = domain.strip().lower().removeprefix("http://").removeprefix("https://").strip("/")
     run = Run(domain=domain)
@@ -338,13 +354,9 @@ def check_domain(domain: str) -> Run:
     )
     add(Finding("robots_reachable", robots_ok, MEDIUM, robots_detail))
 
-    # 2. AI crawlers allowed. This is the finding that opens conversations.
-    blocked = blocked_crawlers(robots_body, [bot for bot, _ in AI_CRAWLERS]) if robots_ok else []
-    add(Finding(
-        "ai_crawlers_allowed", not blocked, HIGH,
-        "all major AI crawlers allowed" if not blocked
-        else f"blocked: {', '.join(blocked)}",
-    ))
+    # 2. AI search crawlers allowed. This is the finding that opens conversations.
+    crawlers_ok, crawlers_detail = crawler_verdict(blocked_crawlers(robots_body, AI_CRAWLERS) if robots_ok else [])
+    add(Finding("ai_crawlers_allowed", crawlers_ok, HIGH, crawlers_detail))
 
     # 3. sitemap declared or discoverable
     declared = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_body or "")
@@ -367,13 +379,13 @@ def check_domain(domain: str) -> Run:
         else "no JSON-LD on the homepage",
     ))
 
-    # 5. entity schema. Without this an assistant cannot resolve who the site is.
+    # 5. entity schema: the markup that says which business the site belongs to.
     entity = {"Organization", "LocalBusiness", "Corporation", "ProfessionalService"}
     has_entity = bool(entity & set(types))
     add(Finding(
         "entity_schema", has_entity, HIGH,
         "Organization-type schema present" if has_entity
-        else "no Organization schema, the site is not a resolvable entity",
+        else "no Organization schema on the homepage",
     ))
 
     # 6. machine-readable copy of the content
@@ -504,34 +516,74 @@ def store(conn: sqlite3.Connection, run: Run, meta: dict) -> int:
     return rid
 
 
+def blocked_in(detail: str) -> list[str]:
+    """The crawlers an evidence line names, in rows stored before 2026-12-28 too."""
+    return [bot for bot in AI_CRAWLERS if re.search(rf"(?<![\w-]){re.escape(bot)}(?![\w-])", detail)]
+
+
+def stored_run(conn: sqlite3.Connection, row: sqlite3.Row) -> Run:
+    """A stored run under today's crawler lists and weights.
+
+    Until 2026-12-28 a blocked training crawler failed the crawler check, so
+    that verdict is worked out again from the crawlers its evidence names.
+    """
+    run = Run(domain=row["domain"], error=row["error"])
+    for f in conn.execute("SELECT * FROM findings WHERE run_id = ?", (row["id"],)):
+        passed, detail = bool(f["passed"]), f["detail"]
+        if f["check_id"] == "ai_crawlers_allowed" and not passed:
+            passed, detail = crawler_verdict(blocked_in(detail))
+        run.findings.append(Finding(f["check_id"], passed, f["severity"], detail))
+    return run
+
+
 # ── reporting ─────────────────────────────────────────────────────────────────
 
 # The report goes to Italian agencies, so every line in it is Italian. The
 # operator-facing summary stays English. Keyed by (check, passed) so a pass and
 # a fail read as different sentences rather than a negated label.
 IT = {
-    ("ai_crawlers_allowed", False): "**I crawler AI sono bloccati.** {detail}. Gli assistenti non possono leggere il sito.",
-    ("ai_crawlers_allowed", True): "I principali crawler AI possono accedere al sito",
-    ("entity_schema", False): "**Nessuno schema Organization.** Un assistente non ha modo di capire di chi è il sito, quindi non lo cita per nome.",
-    ("entity_schema", True): "Schema Organization presente, il sito è identificabile come entità",
-    ("structured_data", False): "**Nessun dato strutturato (JSON-LD) in homepage.** I contenuti vanno interpretati a indovinare.",
+    ("entity_schema", False): "**Nessuno schema Organization.** Il markup non dice di quale azienda è il sito.",
+    ("entity_schema", True): "Schema Organization presente: il markup dice di quale azienda è il sito",
+    ("structured_data", False): "**Nessun dato strutturato (JSON-LD) in homepage.** La pagina non dichiara i suoi dati nel formato che i motori di ricerca leggono direttamente.",
     ("structured_data", True): "Dati strutturati presenti: {types}",
     ("machine_readable", False): "**Nessuna versione leggibile dalle macchine** (`/llms.txt` o markdown).",
     ("machine_readable", True): "Versione leggibile dalle macchine disponibile",
     ("sitemap", False): "**Nessuna sitemap** dichiarata in robots.txt né su `/sitemap.xml`.",
-    ("sitemap", True): "Sitemap dichiarata",
+    ("sitemap", True): "Sitemap dichiarata in robots.txt o raggiungibile su `/sitemap.xml`",
     ("robots_reachable", False): "**robots.txt assente.** I crawler non ricevono nessuna indicazione.",
     ("robots_reachable", True): "robots.txt presente",
     ("title_meta", False): "Manca il title o la meta description in homepage.",
     ("title_meta", True): "Title e meta description presenti",
-    ("single_h1", False): "L’intestazione principale (H1) non è unica.",
+    ("single_h1", False): "La homepage dovrebbe avere una sola intestazione principale (H1): manca, oppure ce n’è più di una.",
     ("single_h1", True): "Una sola intestazione H1",
     ("content_signals", False): "Nessuna direttiva `content-signal` (facoltativa, standard ancora giovane).",
     ("content_signals", True): "Direttiva content-signal presente",
 }
 
 
+IT_ASSISTANTS = {
+    "OAI-SearchBot": "ricerca di ChatGPT",
+    "Claude-SearchBot": "Claude",
+    "Claude-User": "Claude",
+    "PerplexityBot": "Perplexity",
+    "Google-Extended": "app Gemini e addestramento AI di Google",
+}
+
+
+def crawlers_it(passed: bool, detail: str) -> str:
+    """The crawler line: the evidence is English, so only its names are used."""
+    blocked = blocked_in(detail)
+    search = ", ".join(f"{bot} ({IT_ASSISTANTS[bot]})" for bot in blocked if bot in AI_SEARCH_CRAWLERS)
+    other = ", ".join(bot for bot in blocked if bot not in AI_SEARCH_CRAWLERS)
+    line = ("I crawler della ricerca AI possono accedere al sito" if passed else
+            f"**Crawler della ricerca AI bloccati:** {search}. "
+            "Il sito può restare fuori dalle risposte che ne dipendono o comparirci meno")
+    return line + (f". Bloccati, ma non usati per la ricerca AI: {other}" if other else "")
+
+
 def render_it(check: str, passed: bool, detail: str) -> str:
+    if check == "ai_crawlers_allowed":
+        return crawlers_it(passed, detail)
     tpl = IT.get((check, passed))
     if not tpl:
         return detail
@@ -545,44 +597,43 @@ def report(conn: sqlite3.Connection, domain: str) -> str:
     ).fetchone()
     if not row:
         return f"No run stored for {domain}. Run it first."
-    fs = conn.execute(
-        "SELECT * FROM findings WHERE run_id = ? ORDER BY passed, "
-        "CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END",
-        (row["id"],),
-    ).fetchall()
+    run = stored_run(conn, row)
+    fs = sorted(run.findings, key=lambda f: -WEIGHTS[f.severity])
 
     who = row["agency"] or domain
     out = [f"# Agent readiness: {who}", "", f"`{domain}` · {row['ran_at'][:10]}", ""]
     if row["error"]:
-        out += [f"**Non analizzabile:** {row['error']}", ""]
+        why = ("il sito non risponde in https" if row["error"] == "unreachable over https"
+               else row["error"].replace("homepage returned", "la homepage risponde con l’errore"))
+        out += [f"**Non analizzabile:** {why}", ""]
         return "\n".join(out)
 
-    out += [f"**Punteggio: {row['score']}/100** ({row['passed']} di {row['total']} controlli superati)", ""]
+    out += [f"**Punteggio: {run.score}/100** ({run.passed} di {len(fs)} controlli superati)", ""]
 
     # Split blocking from cosmetic. A missing content-signal directive listed
     # beside "assistants cannot read this site" makes the real finding cheaper.
-    blocking = [f for f in fs if not f["passed"] and f["severity"] in (HIGH, MEDIUM)]
-    minor = [f for f in fs if not f["passed"] and f["severity"] == LOW]
-    passed = [f for f in fs if f["passed"]]
+    blocking = [f for f in fs if not f.passed and f.severity in (HIGH, MEDIUM)]
+    minor = [f for f in fs if not f.passed and f.severity == LOW]
+    passed = [f for f in fs if f.passed]
 
     if blocking:
-        out += ["## Cosa blocca gli agenti", ""]
-        out += [f"- {render_it(f['check_id'], False, f['detail'])}" for f in blocking]
+        out += ["## Da sistemare", ""]
+        out += [f"- {render_it(f.check, False, f.detail)}" for f in blocking]
         out.append("")
     if minor:
         out += ["## Minori", ""]
-        out += [f"- {render_it(f['check_id'], False, f['detail'])}" for f in minor]
+        out += [f"- {render_it(f.check, False, f.detail)}" for f in minor]
         out.append("")
     if passed:
         out += ["## Già a posto", ""]
-        out += [f"- {render_it(f['check_id'], True, f['detail'])}" for f in passed]
+        out += [f"- {render_it(f.check, True, f.detail)}" for f in passed]
         out.append("")
 
     out += [
         "---",
         "",
         "Controlli basati sulle linee guida di agent-readiness pubblicate da Cloudflare.",
-        "Dati raccolti solo da configurazione pubblica del sito (robots.txt, sitemap, homepage).",
+        "Dati raccolti solo dalla configurazione pubblica del sito (robots.txt, sitemap, llms.txt, file in `/.well-known/`, homepage).",
     ]
     return "\n".join(out)
 
@@ -591,24 +642,20 @@ def summary(conn: sqlite3.Connection) -> str:
     rows = conn.execute(
         "SELECT * FROM runs r WHERE r.id IN (SELECT MAX(id) FROM runs GROUP BY domain)"
     ).fetchall()
-    ok = [r for r in rows if not r["error"]]
+    ok = [(r, stored_run(conn, r)) for r in rows if not r["error"]]
     if not ok:
         return "No successful runs yet."
     lines = [f"{len(rows)} domains, {len(ok)} analysed, {len(rows) - len(ok)} unreachable", ""]
-    for check, _ in [(c, None) for c in
-                     ["ai_crawlers_allowed", "entity_schema", "structured_data",
-                      "machine_readable", "sitemap", "robots_reachable"]]:
-        r = conn.execute(
-            "SELECT SUM(passed) p, COUNT(*) t FROM findings WHERE check_id = ?"
-            " AND run_id IN (SELECT MAX(id) FROM runs GROUP BY domain)", (check,)
-        ).fetchone()
-        if r and r["t"]:
-            lines.append(f"  {check:24s} {r['p']:>4}/{r['t']:<4} pass  ({100*r['p']//r['t']}%)")
-    avg = sum(r["score"] for r in ok) / len(ok)
+    for check in ["ai_crawlers_allowed", "entity_schema", "structured_data",
+                  "machine_readable", "sitemap", "robots_reachable"]:
+        got = [f.passed for _, run in ok for f in run.findings if f.check == check]
+        if got:
+            lines.append(f"  {check:24s} {sum(got):>4}/{len(got):<4} pass  ({100*sum(got)//len(got)}%)")
+    avg = sum(run.score for _, run in ok) / len(ok)
     lines += ["", f"mean score {avg:.0f}/100"]
-    worst = sorted(ok, key=lambda r: r["score"])[:10]
+    worst = sorted(ok, key=lambda x: x[1].score)[:10]
     lines += ["", "lowest scoring (best outreach targets):"]
-    lines += [f"  {r['score']:>3}  {r['domain']:<38} {r['agency'] or ''}" for r in worst]
+    lines += [f"  {run.score:>3}  {r['domain']:<38} {r['agency'] or ''}" for r, run in worst]
     return "\n".join(lines)
 
 
@@ -638,8 +685,8 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
 
     # Ordered by how useful the gap is to open a conversation with.
     GAP_PRIORITY = [
-        ("ai_crawlers_allowed", "AI crawlers blocked in robots.txt"),
-        ("entity_schema", "No Organization schema, not a resolvable entity"),
+        ("ai_crawlers_allowed", "AI search crawlers blocked in robots.txt"),
+        ("entity_schema", "No Organization schema"),
         ("structured_data", "No structured data on the homepage"),
         ("machine_readable", "No machine-readable version (llms.txt / markdown)"),
         ("sitemap", "No sitemap declared"),
@@ -648,8 +695,8 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
 
     rows = []
     for r in runs:
-        f = {x["check_id"]: bool(x["passed"])
-             for x in conn.execute("SELECT * FROM findings WHERE run_id=?", (r["id"],))}
+        run = stored_run(conn, r)
+        f = {x.check: x.passed for x in run.findings}
         a = {x["probe"]: bool(x["passed"])
              for x in conn.execute("SELECT * FROM advanced WHERE run_id=?", (r["id"],))}
         gap = next((label for key, label in GAP_PRIORITY if f.get(key) is False), "")
@@ -658,7 +705,7 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
             **({} if redact else {"CONTACT": r["contact"] or "", "EMAIL": r["email"] or ""}),
             "LOCALE": r["locale"] or "", "RAN_AT": r["ran_at"][:10],
             "ERROR": r["error"] or "",
-            "SCORE": r["score"], "PASSED": r["passed"], "TOTAL": r["total"],
+            "SCORE": run.score, "PASSED": run.passed, "TOTAL": r["total"],
             "AGENT_TIER": sum(1 for p in probes if a.get(p)),
             "AGENT_TIER_MAX": len(probes),
             "TOP_GAP": gap,

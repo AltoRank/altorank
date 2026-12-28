@@ -58,7 +58,7 @@ function fixInstruction(check: string): string | null {
     case "machine_readable":
       return "Serve at https://<domain>/llms.txt as text/plain. Static file, no build step needed.";
     case "ai_crawlers_allowed":
-      return "Edit robots.txt: remove the Disallow rules blocking the listed AI crawlers, or scope them to paths that genuinely should not be indexed.";
+      return "Edit robots.txt: remove the Disallow rules blocking the AI search crawlers named here, or scope them to paths that genuinely should not be read. Blocking training crawlers such as GPTBot is the owner's choice and does not affect this check.";
     case "content_signals":
       return "Add a Content-Signal line to robots.txt declaring ai-train / search / ai-input preferences.";
     case "sitemap":
@@ -116,7 +116,7 @@ function renderReport(
   const line = (f: ReadinessFinding) => `- **${f.check}** (${f.severity}): ${f.detail}`;
 
   if (blocking.length) {
-    out.push("## Blocking", "", ...blocking.map(line), "");
+    out.push("## To fix", "", ...blocking.map(line), "");
   }
   if (minor.length) {
     out.push("## Minor", "", ...minor.map(line), "");
@@ -157,7 +157,7 @@ function renderReport(
     "---",
     "",
     "Checks follow the stable tier of Cloudflare's agent-readiness guidance.",
-    "Read from public site configuration only: robots.txt, sitemap, homepage.",
+    "Read from public site configuration only: robots.txt, sitemap, llms.txt, homepage.",
     "",
     "This tool generates artifacts and says where they go. It does not publish to the site.",
   );
@@ -223,7 +223,7 @@ async function main(): Promise<void> {
       placement: fixInstruction(p.type === "Organization" ? "entity_schema" : "structured_data")!,
       reason:
         p.type === "Organization"
-          ? "The site has no Organization schema, so an assistant cannot resolve who it belongs to and will not name it."
+          ? "The homepage has no Organization schema, so the markup does not say which business the site belongs to."
           : `Adds ${p.type} markup built from content already on the page.`,
     });
   }

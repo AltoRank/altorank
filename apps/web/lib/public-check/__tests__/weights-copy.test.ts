@@ -6,7 +6,7 @@ import { readinessExplainer } from "@/lib/explainers/readiness";
 describe("describeCheckWeights", () => {
   it("states every check's weight from CHECK_IMPACT, highest first", () => {
     const text = describeCheckWeights();
-    expect(text.startsWith("AI crawlers allowed 5 points;")).toBe(true);
+    expect(text.startsWith("AI search crawlers allowed 5 points;")).toBe(true);
     expect(text).toContain("machine-readable copy and content signals 1 point each.");
     for (const id of Object.keys(CHECK_META) as (keyof typeof CHECK_META)[]) {
       expect(text).toContain(CHECK_META[id].label.slice(1));

@@ -4,7 +4,8 @@ import path from "path";
 // Two tiers, so the build job never needs a database and the database tier
 // cannot be skipped by accident:
 //
-// - `unit` (`npm run test`): mocks only, no services, runs anywhere.
+// - `unit` (`npm run test`): mocks only, no services. One file needs python3:
+//   lib/audit/__tests__/ai-crawlers.test.ts.
 //   lib/__tests__/support/unit-setup.ts refuses a production database URL in
 //   the shell, removes the rest so every machine sees what CI sees, and
 //   installs the network guard, which lets no connection out of the process

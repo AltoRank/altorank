@@ -58,7 +58,14 @@ export interface ParsedRobots {
 
 const KNOWN_OTHER_FIELDS = new Set(["host", "clean-param", "request-rate", "visit-time", "noindex", "content-signal"]);
 
-export function parseRobotsTxt(body: string): ParsedRobots {
+/**
+ * `onlyRulesEndAgents` is RFC 9309's reading (2.2.4) and Google's: a
+ * Crawl-delay or Sitemap line between two User-agent lines leaves them in one
+ * group. The site check asks for it, to agree with the robots.txt tester. The
+ * default ends the run at any other field, such as Crawl-delay or Sitemap,
+ * which our own site crawl still relies on.
+ */
+export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}): ParsedRobots {
   const groups: RobotsGroup[] = [];
   const sitemaps: string[] = [];
   const unknownLines: ParsedRobots["unknownLines"] = [];
@@ -83,13 +90,14 @@ export function parseRobotsTxt(body: string): ParsedRobots {
         current = { agents: [], rules: [], line, crawlDelay: null };
         groups.push(current);
       }
-      // "GPTBot/1.0" and "GPTBot" name the same crawler.
-      const agent = value.split(/[\s/]/)[0].toLowerCase();
+      // The name is the leading run of letters, "_" and "-", as in the robots.txt
+      // tester: "GPTBot/1.0", "GPTBot*" and "GPTBot, CCBot" all name GPTBot.
+      const agent = /^\*(\s|$)/.test(value) ? "*" : (value.match(/^[A-Za-z_-]+/)?.[0] ?? "").toLowerCase();
       if (agent) current.agents.push(agent);
       lastWasAgent = true;
       return;
     }
-    lastWasAgent = false;
+    if (!onlyRulesEndAgents || field === "allow" || field === "disallow") lastWasAgent = false;
 
     if (field === "sitemap") {
       if (value) sitemaps.push(value);
