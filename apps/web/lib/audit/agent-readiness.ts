@@ -94,6 +94,8 @@ export interface FetchedResource {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** The host had just refused us, so this was never requested: `status` repeats that refusal. */
+  notRequested?: boolean;
 }
 
 export type ResourceFetcher = (url: string) => Promise<FetchedResource>;
@@ -185,7 +187,7 @@ export async function fetchResource(
     // A host that has refused this run is not asked again (host-circuit.ts):
     // the readiness check has four resources to fetch and every one of them
     // would keep a sliding-window ban alive.
-    if (refusing(url)) return { status: 403, headers: {}, body: "" };
+    if (refusing(url)) return { status: 403, headers: {}, body: "", notRequested: true };
     const asReader = () => fetch(url, { signal: controller.signal, headers: { "User-Agent": FALLBACK_UA, Accept: "*/*" }, redirect: "follow" });
     // A connection dropped instead of answered is the same bot rule as a 403
     // (isDroppedConnection): the one more try below, made here.
@@ -297,6 +299,7 @@ const answered = (r: FetchedResource) => r.status >= 200 && r.status < 300;
  */
 function unreadable(path: string, r: FetchedResource): string | null {
   if (answered(r) || r.status === 404 || r.status === 410) return null;
+  if (r.notRequested) return `${path} was not requested after the server refused us, not conclusive`;
   return r.status === 0 ? `${path} did not answer, not conclusive` : `server returned ${r.status} for ${path}, not conclusive`;
 }
 

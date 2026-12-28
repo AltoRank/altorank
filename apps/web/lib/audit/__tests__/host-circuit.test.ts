@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { noteRefusal, refusing, clearRefusal, resetHostCircuit, refusalKind, refusalLine, refusalOf } from "../host-circuit";
 import { crawlSite, usablePages } from "../crawler";
-import { fetchResource } from "../agent-readiness";
+import { fetchResource, runAgentReadiness } from "../agent-readiness";
 
 /**
  * packhub.io, measured 2026-09-10: ~20 requests in 40s trips a 403 that lasts
@@ -58,6 +58,25 @@ describe("the readiness check behind a refusing host", () => {
     const c = await fetchResource("https://packhub.io/sitemap.xml", 1000);
     expect([a.status, b.status, c.status]).toEqual([403, 403, 403]);
     expect(n).toBe(2); // one resource, two agents; the other two never left
+    expect([a.notRequested, b.notRequested, c.notRequested]).toEqual([undefined, true, true]);
+  });
+});
+
+describe("the readiness report after a refused robots.txt", () => {
+  it("does not claim an answer for the files it never asked for", async () => {
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      asked.push(new URL(url).pathname);
+      return asked.length === 1 ? new Response(HTML) : new Response("no", { status: 403 });
+    }) as typeof fetch;
+    const { findings } = await runAgentReadiness("packhub.io");
+    expect(asked).toEqual(["/", "/robots.txt", "/robots.txt"]);
+    const said = Object.fromEntries(findings.filter((f) => f.inconclusive).map((f) => [f.check, f.detail]));
+    expect(said).toMatchObject({
+      robots_reachable: "server returned 403 for /robots.txt, not conclusive",
+      sitemap: "/sitemap.xml was not requested after the server refused us, not conclusive",
+      machine_readable: "/llms.txt was not requested after the server refused us, not conclusive",
+    });
   });
 });
 
