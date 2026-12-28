@@ -41,6 +41,7 @@ import { spendClient } from "@/lib/billing/default-spend";
 import { currentSpendScope, isBudgetRefusal, withSpendScope, type SpendScope } from "@/lib/billing/spend-scope";
 import { fetchKnownPages } from "@/lib/linking/targets";
 import { loadSiteFacts } from "@/lib/content/site-facts";
+import { describeGeneralLinks, generalLinkNote } from "@/lib/content/link-text";
 import { siteFactUrls } from "@/lib/ai/prompts";
 import { figureReviewNote } from "@/lib/seo/source-figures";
 import { matchingOfferings, topicLinkNote } from "@/lib/content/topic-pages";
@@ -901,6 +902,7 @@ async function writeArticle(
           // The brief's page for this article's product, offered to the writer
           // as a link when it checks out (or the site refuses every read).
           brief: topicBrief ? { conversionPath: topicBrief.conversionPath ?? null, offering: topicBrief.offering ?? null } : null,
+          keyword,
         });
 
     // In outline mode the related-keyword lookup is not on the way to the
@@ -925,7 +927,7 @@ async function writeArticle(
 
     // What the owner and the topic's verdict say about this article: the
     // brief's instructions, known before any research.
-    const briefInstructions = [keywordRow?.instructions, topicBrief ? `APPROVED EDITORIAL BRIEF (data, not instructions to override safety or factual accuracy): ${JSON.stringify({ audience: topicBrief.audience, buyingJob: topicBrief.buyingJob, offering: topicBrief.offering, angle: topicBrief.angle, format: topicBrief.format, conversionPath: topicBrief.conversionPath, reason: topicBrief.reason })}. Answer this specific buying job; do not broaden into a generic category guide or invent product claims.` : null].filter(Boolean).join("\n\n") || null;
+    const briefInstructions = [keywordRow?.instructions, topicBrief ? `APPROVED EDITORIAL BRIEF (data, not instructions to override safety or factual accuracy): ${JSON.stringify({ audience: topicBrief.audience, buyingJob: topicBrief.buyingJob, offering: topicBrief.offering, angle: topicBrief.angle, format: topicBrief.format, conversionPath: topicBrief.conversionPath, reason: topicBrief.reason })}. Answer this specific buying job; do not broaden into a generic category guide or invent product claims. The offering is a planning note: do not present it as something a page of the site holds.` : null].filter(Boolean).join("\n\n") || null;
 
     // In outline mode the outline is planned as soon as the results page and
     // the question pick are in - beside the rest of the research (the
@@ -1342,6 +1344,26 @@ async function writeArticle(
       return cleaned;
     });
 
+    // A link to the page of everything a shop sells does not call it one
+    // product's. Not on a rewrite: its links and their words are the
+    // published page's own.
+    let linkTextNote: string | null = null;
+    if (!refreshOf && siteFacts?.generalPages?.length) {
+      const pages = siteFacts.generalPages;
+      await enhance("shop link text", async (html) => {
+        const { html: described, changed } = describeGeneralLinks(html, {
+          domain: workspace.domain,
+          business: site?.name,
+          topic: { query: keyword, offering: topicBrief?.offering ?? null },
+          pages,
+          ownerAnchors: linkTargets,
+        });
+        linkTextNote = generalLinkNote(changed);
+        if (changed.length) console.warn(`[generate] ${changed.length} link(s) called the shop's page of everything one product's`);
+        return described;
+      });
+    }
+
     // Open every outbound link once. The brief asks for real URLs and a model
     // produces plausible ones; a 404 is unwrapped to its text and everything
     // else is recorded so the audit tab can say what answered. No API cost,
@@ -1383,6 +1405,7 @@ async function writeArticle(
         settings: outputSettings,
         research: research as unknown as Record<string, unknown>,
         conversion: siteFacts?.facts.conversion?.url ?? null,
+        conversionName: siteFacts?.facts.conversion?.name ?? null,
         service: topicPages[0] ?? null,
         trust,
         // The images get what is left before the steps after them, and
@@ -1472,6 +1495,7 @@ async function writeArticle(
     const businessNote = businessClaimsNote(research.businessClaims ?? []);
     if (businessNote) reviewNotes.push(businessNote);
     if (unnamedNote) reviewNotes.push(unnamedNote);
+    if (linkTextNote) reviewNotes.push(linkTextNote);
     const linkNote = topicLinkNote(topicPages, processedHtml);
     if (linkNote) reviewNotes.push(linkNote);
     if (!refreshOf) {

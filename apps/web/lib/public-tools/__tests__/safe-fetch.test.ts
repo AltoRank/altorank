@@ -159,6 +159,14 @@ describe("fetchChain (redirect policy)", () => {
     expect(out.redirects).toEqual([]);
   });
 
+  it("asks every hop for part of the page only when the caller did", async () => {
+    const hop = vi.fn<HopFn>(async (r) => (r.url === "https://example.org/" ? res(301, { location: "/shop" }) : res(200)));
+    await fetchChain("https://example.org/", { partial: true }, hop);
+    expect(hop.mock.calls.map(([r]) => r.partial)).toEqual([true, true]);
+    await fetchChain("https://example.org/shop", {}, hop);
+    expect(hop.mock.calls[2][0].partial).toBeUndefined();
+  });
+
   it("decodes a declared non-UTF-8 charset", async () => {
     const hop: HopFn = async () => ({
       ...res(200, { "content-type": "text/html; charset=iso-8859-1" }),
@@ -181,6 +189,10 @@ describe("the node hop against a real (loopback) server", () => {
         res.end(gzipSync("y".repeat(200_000)));
       } else if (req.url === "/slow") {
         setTimeout(() => res.end("late"), 2_000);
+      } else if (req.url === "/trickle") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.write("<title>first</title>");
+        setTimeout(() => res.end("<p>late</p>"), 2_000);
       } else {
         res.writeHead(200, { "content-type": "text/html", "set-cookie": "a=b" });
         res.end("<title>ok</title>");
@@ -218,6 +230,15 @@ describe("the node hop against a real (loopback) server", () => {
 
   it("times out", async () => {
     await expect(req("/slow", { deadline: Date.now() + 200 })).rejects.toThrow(FetchFailedError);
+    await expect(req("/trickle", { deadline: Date.now() + 200 })).rejects.toThrow("timed out");
+  });
+
+  it("answers with what had arrived by then, when asked for part of a page", async () => {
+    const r = await req("/trickle", { deadline: Date.now() + 200, partial: true });
+    expect(r).toMatchObject({ status: 200, truncated: true });
+    expect(r.body.toString()).toBe("<title>first</title>");
+    // Nothing had: still a failure, not an empty page.
+    await expect(req("/slow", { deadline: Date.now() + 200, partial: true })).rejects.toThrow("timed out");
   });
 
   // The test tier's own network guard (lib/__tests__/support/network-guard.ts)

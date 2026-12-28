@@ -279,21 +279,22 @@ export function businessClaimsNote(removed: RemovedBusinessClaim[]): string | nu
 const LEGAL_FORM = /[\s,]+(?:ltd|limited|inc|llc|plc|gmbh|ag|srl|s r l|spa|s p a|sa|sas|sarl|sl|lda|bv|b v|as)\.?$/;
 
 /**
- * Whether a text says the business's name. "A Loja Verde" is named by "na
- * Loja Verde": a leading article is swallowed by the grammar round it in
- * several languages, and a company form is not said at all.
+ * The ways a sentence says a business's name, folded. "A Loja Verde" is named
+ * by "na Loja Verde": a leading article is swallowed by the grammar round it
+ * in several languages, and a company form is not said at all.
  */
+export function spokenNames(name: string): string[] {
+  const whole = fold(name).replace(/[^\p{L}\p{N}&]+/gu, " ").trim().replace(LEGAL_FORM, "");
+  return [...new Set([whole, whole.replace(/^\p{L}{1,3} (?=.{4,}$)/u, "")])].filter((v) => v.length > 1);
+}
+
+/** Whether a text says the business's name. */
 export function namesBusiness(text: string, ev: Pick<BusinessEvidence, "names">): boolean {
   const t = fold(text).replace(/[^\p{L}\p{N}&]+/gu, " ");
-  return ev.names.some((n) => {
-    const name = fold(n).replace(/[^\p{L}\p{N}&]+/gu, " ").trim().replace(LEGAL_FORM, "");
-    const bare = name.replace(/^\p{L}{1,3} (?=.{4,}$)/u, "");
-    return [name, bare].some((v) => {
-      if (v.length < 2) return false;
-      // Scripts written without spaces have no word edge to look for.
-      if (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(v)) return t.includes(v);
-      return new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(t);
-    });
+  return ev.names.flatMap(spokenNames).some((v) => {
+    // Scripts written without spaces have no word edge to look for.
+    if (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(v)) return t.includes(v);
+    return new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(t);
   });
 }
 

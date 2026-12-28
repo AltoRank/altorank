@@ -40,8 +40,11 @@ import {
 
 /** What opening one URL on the site established. */
 export type SiteUrlCheck =
-  /** Answered 2xx. `url` is where it ended, which is what should be linked. */
-  | { state: "verified"; url: string; status: number }
+  /**
+   * Answered 2xx. `url` is where it ended, which is what should be linked.
+   * `html` only when asked for (`keep`), and `cut` when it is the first part of the page.
+   */
+  | { state: "verified"; url: string; status: number; html?: string; cut?: boolean }
   /** Definitively not there: 404/410, gone to the homepage, no such host. */
   | { state: "dead"; url: string; status: number | null; reason: string }
   /** Something stood in the way - a bot wall, a rate limit, a timeout. Unknown. */
@@ -59,6 +62,8 @@ export interface CheckOptions {
    * leave it.
    */
   anyHost?: boolean;
+  /** Return the page's HTML too, up to this many bytes, for a caller that reads what the page is. */
+  keep?: number;
 }
 
 const TIMEOUT_MS = 8_000;
@@ -107,7 +112,7 @@ export async function checkSiteUrl(url: string, domain: string, opts: CheckOptio
   const fetchImpl = opts.fetch ?? safeFetch;
   let res;
   try {
-    res = await fetchImpl(url, { method: "GET", userAgent: CRAWLER_UA, timeoutMs: opts.timeoutMs ?? TIMEOUT_MS, maxBytes: 64_000 });
+    res = await fetchImpl(url, { method: "GET", userAgent: CRAWLER_UA, timeoutMs: opts.timeoutMs ?? TIMEOUT_MS, maxBytes: opts.keep ?? 64_000, ...(opts.keep ? { partial: true } : {}) });
   } catch (err) {
     const { verdict, reason } = classifyLinkError(err);
     return verdict === "dead"
@@ -121,14 +126,15 @@ export async function checkSiteUrl(url: string, domain: string, opts: CheckOptio
     // A redirect the fetcher was not allowed to follow further.
     return { state: "unverified", url, status: res.status, reason: `HTTP ${res.status}, redirects on further than we follow` };
   }
-  if (opts.anyHost && classifyHref(url, domain) !== "internal") return { state: "verified", url: res.url, status: res.status };
+  const html = opts.keep ? { html: res.body, ...(res.truncated ? { cut: true } : {}) } : {};
+  if (opts.anyHost && classifyHref(url, domain) !== "internal") return { state: "verified", url: res.url, status: res.status, ...html };
   if (classifyHref(res.url, domain) !== "internal") {
     return { state: "rejected", url, reason: `${url} redirects off the site, to ${new URL(res.url).hostname}` };
   }
   if (res.redirects.length && isRoot(res.url) && !isRoot(url)) {
     return { state: "dead", url, status: res.status, reason: "redirects to the homepage, which is how a site answers for a page it does not have" };
   }
-  return { state: "verified", url: res.url, status: res.status };
+  return { state: "verified", url: res.url, status: res.status, ...html };
 }
 
 /** Why a check left the field empty, in words for the settings screen. */

@@ -213,6 +213,8 @@ export interface HopRequest {
   maxBytes: number;
   /** Absolute epoch ms by which this hop must have finished. */
   deadline: number;
+  /** At the deadline, answer with the body that has arrived, cut, instead of failing. */
+  partial?: boolean;
   signal?: AbortSignal;
 }
 
@@ -279,6 +281,8 @@ function requestOnce(req: HopRequest, verifyTls: boolean, guard: boolean): Promi
     if (req.signal?.aborted) return reject(new FetchFailedError("cancelled", req.url));
 
     let settled = false;
+    /** Answers with what has arrived so far; false when nothing has. */
+    let cut: (() => boolean) | null = null;
     const onAbort = () => client.destroy(new FetchFailedError("cancelled", req.url));
     const done = (fn: () => void) => {
       if (settled) return;
@@ -312,16 +316,21 @@ function requestOnce(req: HopRequest, verifyTls: boolean, guard: boolean): Promi
         let truncated = false;
         const finish = () =>
           done(() => resolve({ status, headers, body: Buffer.concat(chunks), truncated, tlsUnverified: !verifyTls }));
+        cut = () => {
+          if (!chunks.length) return false;
+          truncated = true;
+          finish();
+          res.destroy();
+          decoder?.destroy();
+          return true;
+        };
         stream.on("data", (c: Buffer) => {
           if (truncated) return;
           const room = req.maxBytes - size;
           if (c.length >= room) {
             chunks.push(c.subarray(0, room));
             size += room;
-            truncated = true;
-            finish();
-            res.destroy();
-            decoder?.destroy();
+            cut?.();
             return;
           }
           chunks.push(c);
@@ -340,7 +349,9 @@ function requestOnce(req: HopRequest, verifyTls: boolean, guard: boolean): Promi
       },
     );
 
-    const timer = setTimeout(() => client.destroy(new FetchFailedError("timed out", req.url)), remaining);
+    const timer = setTimeout(() => {
+      if (!(req.partial && cut?.())) client.destroy(new FetchFailedError("timed out", req.url));
+    }, remaining);
     req.signal?.addEventListener("abort", onAbort, { once: true });
 
     client.on("error", (err) => {
@@ -386,6 +397,8 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   /** One deadline for the whole redirect chain. Default 12s. */
   timeoutMs?: number;
+  /** At the deadline, return the part of the body that has arrived (`truncated`) instead of failing. */
+  partial?: boolean;
   /** Hop cap. Default 5. */
   maxRedirects?: number;
   /** false: return the first 3xx as-is, for a caller that wants to see it. */
@@ -464,6 +477,7 @@ export async function fetchChain(url: string, opts: SafeFetchOptions, hop: HopFn
       headers,
       maxBytes: opts.maxBytes ?? DEFAULT_MAX_BYTES,
       deadline,
+      ...(opts.partial ? { partial: true } : {}),
       signal: opts.signal,
     });
     tlsUnverified ||= res.tlsUnverified;
