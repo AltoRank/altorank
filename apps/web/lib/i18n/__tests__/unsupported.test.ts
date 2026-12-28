@@ -59,7 +59,7 @@ const ENGLISH = [
 ];
 
 describe("unsupported language: nothing English is written into the article", () => {
-  it("omits the table of contents, charts and call to action, and says so once", async () => {
+  it("omits the table of contents and charts, closes on the business's name alone, and says so once", async () => {
     const { html, report } = await enrichArticle(PT_ARTICLE, {
       workspaceId: "ws",
       keyword: "design de site",
@@ -73,11 +73,12 @@ describe("unsupported language: nothing English is written into the article", ()
       fetchTitle: async () => null,
     });
     for (const s of ENGLISH) expect(html, s).not.toContain(s);
-    expect(report).toMatchObject({ toc: false, cta: false, infographics: 0, video: true, images: 1 });
+    expect(report).toMatchObject({ toc: false, cta: true, infographics: 0, video: true, images: 1 });
+    expect(html).toContain('<h2 id="acme">Acme</h2><p><a href="https://acme-agency.example">acme-agency.example</a></p></section>');
     expect(report.language).toEqual({ code: "pt", name: "Portuguese", supported: false });
     expect(report.warnings).toEqual([
-      "Portuguese: table of contents, charts, call to action not added, and section images carry no style label. " +
-        "Their wording exists for English, Italian, Spanish, French, German and Turkish only.",
+      "Portuguese: table of contents, charts not added; the closing section is the business's name and links with no sentence; " +
+        "section images carry no style label. Their wording exists for English, Italian, Spanish, French, German and Turkish only.",
     ]);
     // The image alt is the article's own words: its heading and first sentence.
     expect(html).toMatch(/alt="Porque é que a escolha do software importa\?: As pequenas empresas/);
@@ -100,7 +101,8 @@ describe("unsupported language: nothing English is written into the article", ()
 
   it("each step, called directly, refuses rather than defaulting to English", async () => {
     expect(addTableOfContents(PT_ARTICLE, { language: "pt" })).toEqual({ html: PT_ARTICLE, added: false });
-    expect(addCallToAction("<p>x</p>", { domain: "acme-agency.example", language: "ja" }).added).toBe(false);
+    const closing = addCallToAction("<p>x</p>", { domain: "acme-agency.example", businessName: "Acme", language: "ja" }).html;
+    expect(closing.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).toBe("x Acme acme-agency.example");
     expect(addInfographics(PT_ARTICLE, { language: "pt" }).added).toBe(0);
     expect(renderVideoFigure({ videoId: "v", title: "T", channelTitle: "C" } as never, "ja")).toContain("<figcaption>T (C, YouTube)</figcaption>");
     const chart = renderBarChart({ unit: "%", source: "s", data: [{ label: "a", value: 1 }, { label: "b", value: 2 }] }, "ja");

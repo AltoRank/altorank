@@ -1,4 +1,4 @@
-import { businessEvidence, removeUnsupportedBusinessClaims, businessClaimsNote } from "@/lib/content/business-claims";
+import { businessEvidence, removeUnsupportedBusinessClaims, businessClaimsNote, unnamedBusinessNote } from "@/lib/content/business-claims";
 import { assertAutonomousTopic, type Opportunity } from "@/lib/keyword-research/opportunity";
 import { selectArticleQuestions } from "@/lib/ai/article-questions";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
@@ -1429,6 +1429,7 @@ async function writeArticle(
     // fact check reads the draft, and are listed for the reviewer
     // (lib/content/business-claims.ts). Not on a rewrite: the page it keeps
     // is the owner's own words.
+    let unnamedNote: string | null = null;
     if (!refreshOf) {
       const evidence = businessEvidence({
         domain: workspace.domain,
@@ -1447,6 +1448,7 @@ async function writeArticle(
         research.businessClaims = cleaned.removed;
         console.warn(`[generate] removed ${cleaned.removed.length} unsupported business claim(s): ${cleaned.removed.map((r) => r.kind).join(", ")}`);
       }
+      unnamedNote = unnamedBusinessNote(processedHtml, evidence);
     }
 
     // Two passes: the first asks whether each figure is attributed, the second
@@ -1469,6 +1471,7 @@ async function writeArticle(
     if (figureNote) reviewNotes.push(figureNote);
     const businessNote = businessClaimsNote(research.businessClaims ?? []);
     if (businessNote) reviewNotes.push(businessNote);
+    if (unnamedNote) reviewNotes.push(unnamedNote);
     const linkNote = topicLinkNote(topicPages, processedHtml);
     if (linkNote) reviewNotes.push(linkNote);
     if (!refreshOf) {

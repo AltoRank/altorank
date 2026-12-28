@@ -665,6 +665,15 @@ export function buildSystemPrompt(prompt: ArticlePrompt): string {
       facts
         ? "- The section below, from the business's own pages, says how to bring the business in."
         : "- Mention the site where it is genuinely relevant, at most a few times, never as a sales pitch.",
+      // A shop's first article never said whose it was: every rule here
+      // bounded what may be said of the business, and none asked for its name.
+      ...(site.name?.trim() && !prompt.refreshOf
+        ? [
+            `- Say the business's name, ${site.name.trim()}, in the article's own text at least once: in a sentence that`,
+            `  helps the reader decide what to do or buy next. "We" does not name it${prompt.output?.callToAction === false ? "." : ", and neither does the closing"}`,
+            ...(prompt.output?.callToAction === false ? [] : ["  section the site adds after you write."]),
+          ]
+        : []),
       `- State nothing about the business beyond what is written here${facts ? " and in the section below" : ""}: no features,`,
       "  prices, clients, results, history or comparisons the description does not",
       "  make. If the article needs a claim about the business that is not here,",

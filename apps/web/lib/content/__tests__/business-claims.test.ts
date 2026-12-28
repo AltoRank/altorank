@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   businessEvidence,
   businessClaimsNote,
+  namesBusiness,
   removeUnsupportedBusinessClaims,
+  unnamedBusinessNote,
   unsupportedClaim,
 } from "@/lib/content/business-claims";
 import type { SiteFacts } from "@/lib/ai/types";
@@ -111,5 +113,34 @@ describe("removeUnsupportedBusinessClaims", () => {
   it("tells the reviewer what was removed", () => {
     expect(businessClaimsNote([])).toBeNull();
     expect(businessClaimsNote([{ kind: "phone", claim: "01632 960 123", sentence: "Call us on 01632 960 123." }])).toMatch(/Removed 1 sentence .*"01632 960 123"/);
+  });
+});
+
+describe("whether the article names the business", () => {
+  const shop = businessEvidence({ domain: "a-loja-verde.example", profile: { name: "A Loja Verde" }, facts: null });
+
+  it("reads the name through accents, case, grammar and the company form", () => {
+    expect(namesBusiness("Na Loja Verde encontra as duas versões.", shop)).toBe(true);
+    expect(namesBusiness("Peça ajuda à LOJA VERDE antes de comprar.", shop)).toBe(true);
+    expect(namesBusiness("Acme Heating's engineers can check it.", { names: ["Acme Heating Ltd."] })).toBe(true);
+    expect(namesBusiness("Bei Müller finden Sie beide.", { names: ["Muller GmbH"] })).toBe(true);
+    expect(namesBusiness("緑の店では両方を扱っています。", { names: ["緑の店"] })).toBe(true);
+  });
+
+  it("does not take a word inside another, or \"we\", for the name", () => {
+    expect(namesBusiness("Uma loja com chá verde.", shop)).toBe(false);
+    expect(namesBusiness("We can help you choose.", { names: ["Acme"] })).toBe(false);
+    expect(namesBusiness("The acmeist poets wrote plainly.", { names: ["Meist"] })).toBe(false);
+  });
+
+  it("tells the reviewer when only the closing section names it", () => {
+    const body = "<p>O chá escolhe-se pelo sabor.</p>";
+    const closing = '<section class="cta"><h2>A Loja Verde</h2><p>a-loja-verde.example</p></section>';
+    expect(unnamedBusinessNote(body + closing, shop)).toBe(
+      "The article's own text never names A Loja Verde; only its closing section does. Name it where the reader decides what to do next.",
+    );
+    expect(unnamedBusinessNote(body, shop)).toMatch(/never names A Loja Verde\. /);
+    expect(unnamedBusinessNote(`<p>Na Loja Verde há dois tipos.</p>${closing}`, shop)).toBeNull();
+    expect(unnamedBusinessNote(body, { names: [] })).toBeNull();
   });
 });

@@ -274,3 +274,39 @@ export function businessClaimsNote(removed: RemovedBusinessClaim[]): string | nu
   const list = removed.slice(0, 5).map((r) => `"${r.claim}"`).join(", ");
   return `Removed ${removed.length} sentence${removed.length === 1 ? "" : "s"} stating something about the business that its own pages and profile do not say (${list}${removed.length > 5 ? ", …" : ""}). Add it back only if it is true.`;
 }
+
+/** The company form after a name ("Acme Ltd"), which a sentence leaves out. */
+const LEGAL_FORM = /[\s,]+(?:ltd|limited|inc|llc|plc|gmbh|ag|srl|s r l|spa|s p a|sa|sas|sarl|sl|lda|bv|b v|as)\.?$/;
+
+/**
+ * Whether a text says the business's name. "A Loja Verde" is named by "na
+ * Loja Verde": a leading article is swallowed by the grammar round it in
+ * several languages, and a company form is not said at all.
+ */
+export function namesBusiness(text: string, ev: Pick<BusinessEvidence, "names">): boolean {
+  const t = fold(text).replace(/[^\p{L}\p{N}&]+/gu, " ");
+  return ev.names.some((n) => {
+    const name = fold(n).replace(/[^\p{L}\p{N}&]+/gu, " ").trim().replace(LEGAL_FORM, "");
+    const bare = name.replace(/^\p{L}{1,3} (?=.{4,}$)/u, "");
+    return [name, bare].some((v) => {
+      if (v.length < 2) return false;
+      // Scripts written without spaces have no word edge to look for.
+      if (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(v)) return t.includes(v);
+      return new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(t);
+    });
+  });
+}
+
+/**
+ * The review note when the article's own text never says who it is for, or
+ * null. The closing section names the business whatever the writer did, so
+ * it is left out of the reading: a reader who stops before it was never told
+ * whose article this is.
+ */
+export function unnamedBusinessNote(html: string, ev: Pick<BusinessEvidence, "names">): string | null {
+  const name = ev.names[0];
+  if (!name) return null;
+  const closing = html.search(/<section\b[^>]*class=["'][^"']*\bcta\b/i);
+  if (namesBusiness(stripTags(closing === -1 ? html : html.slice(0, closing)), ev)) return null;
+  return `The article's own text never names ${name}${closing === -1 ? "" : "; only its closing section does"}. Name it where the reader decides what to do next.`;
+}

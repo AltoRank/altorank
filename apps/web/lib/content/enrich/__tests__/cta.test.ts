@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addCallToAction } from "../cta";
+import { addCallToAction, closingHeading } from "../cta";
 
 describe("cta", () => {
   it("appends a section with a heading, one sentence and a link to the domain", () => {
@@ -25,5 +25,54 @@ describe("cta", () => {
   it("never states an offer or a price", () => {
     const { html } = addCallToAction("<p>x</p>", { domain: "a.com", businessName: "Acme" });
     expect(html).not.toMatch(/free|trial|demo|€|\$|discount|book/i);
+  });
+
+  // A shop's first article closed on nothing: the section was left out with
+  // its sentences, and the shop's name went with it.
+  describe("in a language the locale contract does not describe", () => {
+    it("closes on the business's name and links, with no sentence", () => {
+      const { html, added } = addCallToAction("<p>Corpo.</p>", {
+        domain: "https://www.loja-verde.example/",
+        businessName: "Loja Verde",
+        language: "pt",
+        service: { name: "Chás e infusões", url: "https://loja-verde.example/catalogo/chas" },
+        conversion: "https://loja-verde.example/catalogo",
+        conversionName: "Catálogo",
+      });
+      expect(added).toBe(true);
+      expect(html).toBe(
+        '<p>Corpo.</p>\n<section class="cta"><h2 id="loja-verde">Loja Verde</h2><p>' +
+          '<a href="https://loja-verde.example/catalogo/chas">Chás e infusões</a> · ' +
+          '<a href="https://loja-verde.example/catalogo">Catálogo</a> · ' +
+          '<a href="https://loja-verde.example">loja-verde.example</a></p></section>\n',
+      );
+    });
+
+    it("links each page once, and falls back to the address where a page has no name", () => {
+      const { html } = addCallToAction("<p>x</p>", {
+        domain: "loja-verde.example",
+        businessName: "Loja Verde",
+        language: "pt",
+        service: { name: "Catálogo", url: "https://loja-verde.example/catalogo" },
+        conversion: "https://www.loja-verde.example/catalogo/",
+      });
+      expect(html.match(/<a /g)).toHaveLength(2);
+      expect(addCallToAction("<p>x</p>", { domain: "loja-verde.example", language: "pt", conversion: "tel:+351 210 000 000" }).html).toContain(
+        '<h2 id="loja-verde-example">loja-verde.example</h2><p><a href="tel:+351 210 000 000">+351 210 000 000</a> · ',
+      );
+    });
+
+    it("is still off when the owner turned it off", () => {
+      expect(addCallToAction("<p>x</p>", { enabled: false, domain: "loja-verde.example", businessName: "Loja Verde", language: "pt" }).added).toBe(false);
+    });
+  });
+
+  it("writes the heading the outline was told, in every language", () => {
+    for (const language of ["en", "it", "tr", "pt", "ja", null]) {
+      const opts = { domain: "acme.example", businessName: " Acme &  Sons ", language };
+      const heading = closingHeading(opts)!;
+      expect(heading, String(language)).toContain("Acme & Sons");
+      expect(addCallToAction("<p>x</p>", opts).html, String(language)).toContain(`>${heading.replace("&", "&amp;")}</h2>`);
+    }
   });
 });
