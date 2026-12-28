@@ -58,7 +58,14 @@ export interface ParsedRobots {
 
 const KNOWN_OTHER_FIELDS = new Set(["host", "clean-param", "request-rate", "visit-time", "noindex", "content-signal"]);
 
-export function parseRobotsTxt(body: string): ParsedRobots {
+/**
+ * `onlyRulesEndAgents` is RFC 9309's reading (2.2.4) and Google's: a
+ * Crawl-delay or Sitemap line between two User-agent lines leaves them in one
+ * group. The site check asks for it, to agree with the robots.txt tester. The
+ * default ends the run at any other line, which our own site crawl still
+ * relies on.
+ */
+export function parseRobotsTxt(body: string, { onlyRulesEndAgents = false } = {}): ParsedRobots {
   const groups: RobotsGroup[] = [];
   const sitemaps: string[] = [];
   const unknownLines: ParsedRobots["unknownLines"] = [];
@@ -89,7 +96,7 @@ export function parseRobotsTxt(body: string): ParsedRobots {
       lastWasAgent = true;
       return;
     }
-    lastWasAgent = false;
+    if (!onlyRulesEndAgents || field === "allow" || field === "disallow") lastWasAgent = false;
 
     if (field === "sitemap") {
       if (value) sitemaps.push(value);

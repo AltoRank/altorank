@@ -35,6 +35,8 @@ export interface CrawlerSpec {
   purpose: string;
   /** Set when a robots.txt block does not keep the page out of AI search: why. Source: the operator's own crawler page. */
   blockNote?: string;
+  /** robots.txt may not stop it, so a refusal by the server is what counts. */
+  mayIgnoreRobots?: true;
 }
 
 export const CRAWLERS: CrawlerSpec[] = [
@@ -74,6 +76,7 @@ export const CRAWLERS: CrawlerSpec[] = [
     operator: "OpenAI",
     purpose: "Fetches a page when a ChatGPT user asks about it",
     blockNote: "fetches for a person, so robots.txt may not apply",
+    mayIgnoreRobots: true,
   },
   {
     name: "ClaudeBot",
@@ -91,6 +94,14 @@ export const CRAWLERS: CrawlerSpec[] = [
     purpose: "Claude search results",
   },
   {
+    // Anthropic documents only the name. The string is the one public bot directories list.
+    name: "Claude-User",
+    token: "Claude-User",
+    userAgent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)",
+    operator: "Anthropic",
+    purpose: "Fetches a page when a Claude user asks about it",
+  },
+  {
     name: "PerplexityBot",
     token: "PerplexityBot",
     userAgent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
@@ -104,6 +115,7 @@ export const CRAWLERS: CrawlerSpec[] = [
     operator: "Perplexity",
     purpose: "Fetches a page when a Perplexity user asks about it",
     blockNote: "fetches for a person and generally ignores robots.txt",
+    mayIgnoreRobots: true,
   },
   {
     name: "Google-Extended",
@@ -256,8 +268,9 @@ export const aiCrawlerSimulator = defineTool({
         p.jsDependent,
         diff ?? (p.challenge ? "bot challenge page" : ""),
       ]);
-      const status = !verdict.allowed ? (c.blockNote ? "info" : "fail") : serverBlocks ? "fail" : diff || p.jsDependent !== "no" ? "warn" : "pass";
-      const value = !verdict.allowed
+      const robotsDecides = !verdict.allowed && !(c.mayIgnoreRobots && serverBlocks);
+      const status = robotsDecides ? (c.blockNote ? "info" : "fail") : serverBlocks ? "fail" : diff || p.jsDependent !== "no" ? "warn" : "pass";
+      const value = robotsDecides
         ? `blocked by robots.txt${c.blockNote ? ` (${c.blockNote})` : ""}`
         : serverBlocks
           ? `server answers ${p.status}${p.challenge ? " (bot challenge)" : ""}`

@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import type { Block, KvBlock, TableBlock } from "../blocks";
 import { ToolError } from "../errors";
 import { UnsafeUrlError } from "../safe-fetch";
+import { AI_SEARCH_CRAWLERS } from "@/lib/audit/ai-crawlers";
 import { fakeFetch, ctxWith, page } from "./fake-fetch";
 import { aiCrawlerSimulator, jsDependence, looksLikeChallenge, CRAWLERS } from "../tools/ai-crawler-simulator";
 import { websiteMetadataChecker, analyseMetadata, readJsonLd } from "../tools/website-metadata-checker";
@@ -44,6 +45,7 @@ describe("ai-crawler-simulator", () => {
     expect(fetch).toHaveBeenCalledTimes(2 + fetchable);
     expect(fetch.mock.calls.some(([, o]) => o?.userAgent?.includes("Google-Extended"))).toBe(false);
 
+    expect(item(kvOf(blocks, "Summary"), "Blocked by robots.txt")).toMatchObject({ value: `3 of ${CRAWLERS.length}`, status: "warn" });
     const per = kvOf(blocks, "Per crawler");
     // Blocking a training crawler is a choice; blocking the search crawler is what costs answers.
     expect(item(per, "OAI-SearchBot")).toMatchObject({ value: "blocked by robots.txt", status: "fail" });
@@ -59,6 +61,28 @@ describe("ai-crawler-simulator", () => {
     const googleRow = details.rows.find((r) => r[0] === "Googlebot")!;
     expect(googleRow[3]).toBe(200);
     expect(googleRow[6]).toBeGreaterThan(250);
+  });
+
+  it("warns about the crawlers that fail the site check, and only about those", async () => {
+    const summaryFor = async (robots: string) => {
+      const fetch = fakeFetch((url) => ({ body: url.endsWith("robots.txt") ? robots : ARTICLE }));
+      const blocks = await aiCrawlerSimulator.run({ url: "https://x.com/" }, ctxWith(fetch));
+      return item(kvOf(blocks, "Summary"), "Blocked by robots.txt");
+    };
+    for (const bot of Object.keys(AI_SEARCH_CRAWLERS)) {
+      expect(await summaryFor(`User-agent: ${bot}\nDisallow: /\n`), bot).toMatchObject({ value: `1 of ${CRAWLERS.length}`, status: "warn" });
+    }
+    expect(await summaryFor("User-agent: GPTBot\nDisallow: /\n")).toMatchObject({ value: `1 of ${CRAWLERS.length}`, status: "info" });
+  });
+
+  it("reports the server's refusal for a crawler robots.txt may not stop", async () => {
+    const fetch = fakeFetch((url, opts) => {
+      if (url.endsWith("robots.txt")) return { body: "User-agent: ChatGPT-User\nUser-agent: Perplexity-User\nDisallow: /\n" };
+      return opts.userAgent?.includes("ChatGPT-User") ? { status: 403, body: "no" } : { body: ARTICLE };
+    });
+    const per = kvOf(await aiCrawlerSimulator.run({ url: "https://x.com/" }, ctxWith(fetch)), "Per crawler");
+    expect(item(per, "ChatGPT-User")).toMatchObject({ value: "server answers 403", status: "fail" });
+    expect(item(per, "Perplexity-User")).toMatchObject({ status: "info" });
   });
 
   it("says what an unreachable robots.txt means without overstating it", async () => {

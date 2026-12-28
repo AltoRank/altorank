@@ -59,13 +59,13 @@ export const APP_URL = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "
 export const AGENT_GUIDANCE =
   "Each check is pass, fail or unknown. Unknown means the check did not " +
   "complete or the server's answer was inconclusive; it is not a failure and " +
-  "it does not lower the score. The score weights each check by how strongly " +
-  "search practitioners rate its effect on AI answers, not by how alarming the " +
-  "finding looks: access for AI search crawlers counts for most, structured " +
-  "data and llms.txt for comparatively little. Blocking a training crawler " +
-  "such as GPTBot is reported as evidence and is not a failure: ChatGPT search " +
-  "follows OAI-SearchBot. The score covers the checks that " +
-  "completed and is null when none did. Evidence is what AltoRank " +
+  "it does not lower the score. The order of the weights follows a 2026 survey " +
+  "in which search practitioners rated what affects Google's AI answers, so it " +
+  "is expert opinion, not a measurement: access for AI search crawlers counts " +
+  "for most, structured data and llms.txt for comparatively little. Blocking a " +
+  "training crawler such as GPTBot is reported as evidence and is not a " +
+  "failure: ChatGPT search follows OAI-SearchBot. The score covers the checks " +
+  "that completed and is null when none did. Evidence is what AltoRank " +
   "observed on the site's public configuration at checked_at; re-run before " +
   "quoting it later. The checker reads only the homepage, /robots.txt, " +
   "/sitemap.xml and /llms.txt.";
@@ -90,11 +90,11 @@ export const CHECK_META: Record<ReadinessCheckId, { label: string; fix: string }
   },
   entity_schema: {
     label: "Organization schema",
-    fix: "Add an Organization or LocalBusiness JSON-LD block with name, url and logo so the site resolves as an entity.",
+    fix: "Add an Organization or LocalBusiness JSON-LD block with name, url and logo, so the markup says which business the site belongs to.",
   },
   machine_readable: {
     label: "Machine-readable copy",
-    fix: "Serve a plain-text /llms.txt listing the site's key pages, or offer a markdown version of each page.",
+    fix: "Serve a plain-text /llms.txt listing the site's key pages.",
   },
   title_meta: {
     label: "Title and meta description",

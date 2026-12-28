@@ -39,9 +39,11 @@ export const AI_SEARCH_CRAWLERS: Readonly<Record<string, string>> = {
 
 /**
  * Blocking these is the owner's choice and never fails the check. The first
- * four collect pages for training. ChatGPT-User opens a page because someone
- * in ChatGPT asked about it; OpenAI says robots.txt may not apply to it and
- * that it does not decide what search shows.
+ * four are about training: GPTBot, ClaudeBot and CCBot collect pages, and
+ * Applebot-Extended only says whether Apple may train on what Applebot already
+ * read. ChatGPT-User opens a page because someone in ChatGPT asked about it;
+ * OpenAI says robots.txt may not apply to it and that it does not decide what
+ * search shows.
  */
 export const OTHER_AI_CRAWLERS = ["GPTBot", "ClaudeBot", "CCBot", "Applebot-Extended", "ChatGPT-User"] as const;
 

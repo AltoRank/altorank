@@ -137,11 +137,12 @@ server.registerTool(
       "Run the nine agent-readiness checks against a domain: AI-crawler rules in " +
       "robots.txt, sitemap, structured data, Organization schema, machine-readable " +
       "content (llms.txt / markdown), title+meta, single h1, content signals. " +
-      "Returns a 0-100 score and a finding per check. The score weights each " +
-      "check by how strongly search practitioners rate its effect on AI answers, " +
-      "so access for AI search crawlers moves it far more than structured data " +
-      "or llms.txt do. A blocked training crawler (GPTBot, ClaudeBot) is " +
-      "reported, not failed: ChatGPT search follows OAI-SearchBot. Reads " +
+      "Returns a 0-100 score and a finding per check. The weights follow a 2026 " +
+      "survey in which search practitioners rated what affects Google's AI " +
+      "answers (opinion, not measurement), so access for AI search crawlers " +
+      "moves the score far more than structured data or llms.txt do. A blocked " +
+      "training crawler (GPTBot, ClaudeBot) is reported, not failed: ChatGPT " +
+      "search follows OAI-SearchBot. Reads " +
       "public site configuration only. Use this first; the other tools generate " +
       "fixes for what this reports as failing.",
     inputSchema: domainArg,

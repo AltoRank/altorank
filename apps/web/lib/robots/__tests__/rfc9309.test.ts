@@ -115,6 +115,14 @@ describe("group selection: exact product token, never substring", () => {
     expect(p.groups.map((g) => g.crawlDelay)).toEqual([5, null]);
     expect(p.unknownLines).toEqual([]);
   });
+
+  it("joins User-agent lines across a Crawl-delay only when asked for the RFC's reading", () => {
+    const f = "User-agent: a\nCrawl-delay: 5\nUser-agent: b\nDisallow: /\n";
+    expect(parseRobotsTxt(f).groups.map((g) => g.agents)).toEqual([["a"], ["b"]]);
+    expect(parseRobotsTxt(f, { onlyRulesEndAgents: true }).groups.map((g) => g.agents)).toEqual([["a", "b"]]);
+    const rules = "User-agent: a\nDisallow: /x\nUser-agent: b\nDisallow: /\n";
+    expect(parseRobotsTxt(rules, { onlyRulesEndAgents: true }).groups.map((g) => g.agents)).toEqual([["a"], ["b"]]);
+  });
 });
 
 describe("decidingRule", () => {

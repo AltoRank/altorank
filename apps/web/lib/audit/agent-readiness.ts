@@ -134,7 +134,7 @@ export const CHECK_IMPACT: Readonly<Record<ReadinessCheckId, number>> = {
   content_signals: 1, // not surveyed; emerging proposal
 };
 
-/** Schema types that make the site a resolvable entity, not just a document. */
+/** Schema types that say which business the site belongs to. */
 const ENTITY_TYPES = new Set([
   "Organization",
   "LocalBusiness",
@@ -242,13 +242,14 @@ export async function fetchResource(
  * nothing about Applebot-Extended and `User-agent: Google` nothing about
  * Google-Extended. Full path semantics apply to "/" (longest match wins,
  * Allow wins a tie), so `Allow: /$` carves the homepage out of `Disallow: /`.
+ * Only a rule ends a run of User-agent lines, as in the robots.txt tester.
  * `tools/agent-readiness/agent_readiness.py` mirrors this; change both.
  */
 export function blockedCrawlers(
   robotsBody: string,
   bots: readonly string[] = AI_CRAWLERS,
 ): string[] {
-  const parsed = parseRobotsTxt(robotsBody);
+  const parsed = parseRobotsTxt(robotsBody, { onlyRulesEndAgents: true });
   return bots.filter((bot) => !evaluateRobots(parsed, bot, "/").allowed);
 }
 
@@ -413,7 +414,7 @@ async function runChecks(
     severity: "high",
     detail: hasEntity
       ? "Organization-type schema present"
-      : "no Organization schema, the site is not a resolvable entity",
+      : "no Organization schema on the homepage",
   });
 
   // 6. machine-readable copy of the content

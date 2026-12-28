@@ -35,7 +35,7 @@ export const readinessExplainer: Explainer = {
       lead: "Does the homepage tell a machine what the business is, in a form it can parse?",
       bullets: [
         `${w("structured_data")}: any JSON-LD on the homepage, walking into @graph and nested nodes, because Yoast and most WordPress plugins emit one block with everything inside it. Fix: a generated JSON-LD block for the head.`,
-        `${w("entity_schema")}: an Organization, LocalBusiness, Corporation or ProfessionalService type among them, which is what makes the site a resolvable entity rather than a document. Fix: a generated Organization block with placement notes for WordPress and Shopify.`,
+        `${w("entity_schema")}: an Organization, LocalBusiness, Corporation or ProfessionalService type among them, which is what says in the markup whose site it is. Fix: a generated Organization block with placement notes for WordPress and Shopify.`,
         `${w("machine_readable")}: /llms.txt served as non-HTML text, or a markdown content type on the homepage. A redirect to the homepage does not count, which is how two sites were once recorded as having a file they do not have. Fix: an llms.txt built from the homepage's own content.`,
       ],
     },
@@ -50,7 +50,7 @@ export const readinessExplainer: Explainer = {
     },
     {
       title: "The score, and the fixes",
-      lead: "Weighted by how strongly search practitioners rate each check's effect on AI answers, and identical to the Python checker in tools/agent-readiness.",
+      lead: "The order of the weights follows a 2026 survey in which search practitioners rated what affects Google's AI answers, so it is expert opinion, not a measurement. The Python checker in tools/agent-readiness uses the same weights.",
       bullets: [
         `Each check carries points: ${describeCheckWeights()} The score is the points that passed as a percentage of the points checked, so a blocked AI search crawler costs the most and a missing llms.txt the least.`,
         "Failed checks produce artifacts you can copy: JSON-LD blocks, an llms.txt, robots.txt edits, each with a note saying where on the site it goes.",

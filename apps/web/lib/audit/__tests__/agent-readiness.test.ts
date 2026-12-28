@@ -9,6 +9,7 @@ import {
   type ResourceFetcher,
 } from "../agent-readiness";
 import { AI_CRAWLERS } from "../ai-crawlers";
+import { evaluateRobots as evaluateForTester, parseRobotsTxt as parseForTester } from "@/lib/public-tools/robots";
 
 /** Fake fetcher: exact-URL map, anything else is unreachable. */
 function fakeFetcher(routes: Record<string, Partial<FetchedResource>>): ResourceFetcher {
@@ -98,6 +99,15 @@ describe("blockedCrawlers", () => {
   it("is case-insensitive on agent names and shares rules across consecutive User-agent lines", () => {
     const robots = "User-agent: gptbot\nUser-agent: claudebot\nDisallow: /\n";
     expect(blockedCrawlers(robots)).toEqual(["GPTBot", "ClaudeBot"]);
+  });
+
+  it("keeps User-agent lines in one group across a Crawl-delay or Sitemap line, as the robots.txt tester does", () => {
+    for (const between of ["Crawl-delay: 5", "Sitemap: https://x.com/sitemap.xml"]) {
+      const file = `User-agent: OAI-SearchBot\n${between}\nUser-agent: GPTBot\nDisallow: /\n`;
+      expect(blockedCrawlers(file)).toEqual(["OAI-SearchBot", "GPTBot"]);
+      const tester = parseForTester(file);
+      expect(AI_CRAWLERS.filter((bot) => !evaluateForTester(tester, bot, "/").allowed)).toEqual(["OAI-SearchBot", "GPTBot"]);
+    }
   });
 
   it("ignores path-specific rules that do not affect the homepage", () => {

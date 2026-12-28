@@ -158,7 +158,7 @@ export async function buildReadinessReport(rawDomain: string): Promise<Readiness
     artifacts.push({
       name: check,
       body: "",
-      placement: `${finding?.detail ?? ""} ${PLACEMENT[check]}`.trim(),
+      placement: [finding?.detail, PLACEMENT[check]].filter(Boolean).join(". "),
     });
   }
 

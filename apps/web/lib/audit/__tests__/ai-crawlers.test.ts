@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHECK_IMPACT } from "../agent-readiness";
+import { blockedCrawlers, CHECK_IMPACT } from "../agent-readiness";
 import { AI_CRAWLERS, AI_SEARCH_CRAWLERS, OTHER_AI_CRAWLERS, crawlerVerdict } from "../ai-crawlers";
 
 describe("crawlerVerdict", () => {
@@ -35,7 +36,8 @@ describe("crawlerVerdict", () => {
 
 /** The two checkers publish one score. Until this test nothing compared them. */
 describe("the Python checker", () => {
-  const python = readFileSync(join(__dirname, "../../../../../tools/agent-readiness/agent_readiness.py"), "utf8");
+  const folder = join(__dirname, "../../../../../tools/agent-readiness");
+  const python = readFileSync(join(folder, "agent_readiness.py"), "utf8");
   const block = (name: string, close: string) => {
     const start = python.indexOf(`\n${name} = `);
     expect(start, name).toBeGreaterThan(-1);
@@ -48,6 +50,26 @@ describe("the Python checker", () => {
     const other = [...block("OTHER_AI_CRAWLERS", "]").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(other).toEqual([...OTHER_AI_CRAWLERS]);
     expect(AI_CRAWLERS).toEqual([...search.map(([bot]) => bot), ...other]);
+  });
+
+  // Needs python3 and fails without it: a skip would hide the day the two drift.
+  it("reads the same files the same way, in the same words", () => {
+    const files = [
+      "",
+      "User-agent: GPTBot\nUser-agent: CCBot\nDisallow: /\n",
+      "User-agent: OAI-SearchBot\nDisallow: /\n",
+      "User-agent: Claude-User\nUser-agent: GPTBot\nDisallow: /\n",
+      "User-agent: Google-Extended\nUser-agent: ChatGPT-User\nDisallow: /\n",
+      "User-agent: OAI-SearchBot\nCrawl-delay: 5\nUser-agent: GPTBot\nDisallow: /\n",
+      "User-agent: *\nDisallow: /\n",
+    ];
+    const run =
+      "import json,sys; sys.path.insert(0, sys.argv[1]); import agent_readiness as a; " +
+      "print(json.dumps([a.crawler_verdict(a.blocked_crawlers(f, a.AI_CRAWLERS)) for f in json.loads(sys.argv[2])]))";
+    const out = execFileSync("python3", ["-B", "-c", run, folder, JSON.stringify(files)], { encoding: "utf8" });
+    const ours = files.map((f) => crawlerVerdict(blockedCrawlers(f)));
+    expect(JSON.parse(out)).toEqual(ours.map((v) => [v.passed, v.detail]));
+    expect(ours.map((v) => v.passed)).toEqual([true, true, false, false, false, false, false]);
   });
 
   it("weighs every check the same", () => {

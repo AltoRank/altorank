@@ -37,6 +37,10 @@ The crawler check fails only for a crawler that AI answers depend on
 PerplexityBot, Google-Extended). Blocking a training crawler such as GPTBot is
 reported and passes: OpenAI says it has no bearing on ChatGPT search.
 
+`--report`, `--summary` and `--csv` read stored runs with today's crawler lists
+and weights. Until 2026-12-28 a blocked training crawler failed the check, and a
+run stored before then is not reported that way any more.
+
 **Advanced tier (probed, never scored).** MCP server card, agent-skills index,
 api-catalog, OAuth protected-resource, markdown negotiation.
 
@@ -75,7 +79,7 @@ story; the advanced tier is.
 
 `TOP_GAP` names the most useful single thing to say to each agency, ordered by
 conversational usefulness rather than raw severity. Across the run: 96 have no
-machine-readable version, 35 are not resolvable entities, 6 block a crawler that
+machine-readable version, 35 have no Organization schema, 6 block a crawler that
 AI answers depend on (Google-Extended on 5, OAI-SearchBot on 1). Another 8 block
 only training crawlers.
 
