@@ -6,7 +6,8 @@ import { sortFindings } from "@/lib/audit/readiness-findings";
 import type { ReadinessReport } from "@/lib/audit/readiness-report";
 import { Button, Card, Icons, StatStrip, StatusPill } from "@/components/ui";
 
-function scoreLabel(score: number): { status: string; label: string } {
+function scoreLabel(score: number | null): { status: string; label: string } {
+  if (score === null) return { status: "draft", label: "Not scored" };
   if (score >= 85) return { status: "on", label: "Good" };
   if (score >= 70) return { status: "on", label: "Workable" };
   if (score >= 50) return { status: "warn", label: "Weak" };
@@ -175,7 +176,9 @@ export function ReadinessSummary({ report }: { report: ReadinessReport }) {
       <StatStrip
         cols={4}
         stats={[
-          { label: "Score", value: report.result.score, unit: "/100" },
+          report.result.score === null
+            ? { label: "Score", value: "—", hint: "We could not read enough of the site for a score." }
+            : { label: "Score", value: report.result.score, unit: "/100" },
           { label: "Checks passed", value: `${passed.length}/${passed.length + failed.length}` },
           { label: "To fix", value: blocking.length },
           { label: "Artifacts", value: report.artifacts.filter((a) => a.body).length },

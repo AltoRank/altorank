@@ -29,6 +29,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  recordingFetcher,
   runAgentReadiness,
   type ReadinessCheckId,
   type ReadinessFinding,
@@ -37,10 +38,6 @@ import {
 import { sortFindings } from "../lib/audit/readiness-findings";
 import { proposeSchema, renderJsonLd, type ProposalSet } from "../lib/audit/schema-generator";
 import { htmlToMarkdown, buildLlmsTxt, type MarkdownResult } from "../lib/audit/markdown";
-
-const UA =
-  "Mozilla/5.0 (compatible; AltoRank-AgentReadiness/1.0; " +
-  "+https://altorank.co; site readiness audit)";
 
 interface Artifact {
   /** Path written on disk, relative to the run directory. */
@@ -78,23 +75,6 @@ function scoreLabel(score: number): string {
   return "poor";
 }
 
-async function fetchPage(url: string): Promise<{ status: number; html: string }> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { "User-Agent": UA },
-      redirect: "follow",
-    });
-    return { status: res.status, html: await res.text() };
-  } catch {
-    return { status: 0, html: "" };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 function renderReport(
   domain: string,
   readiness: ReadinessResult,
@@ -109,7 +89,9 @@ function renderReport(
   const out: string[] = [
     `# Agent readiness: ${domain}`,
     "",
-    `**Score ${readiness.score}/100** (${scoreLabel(readiness.score)}), ` +
+    (readiness.score === null
+      ? "**No score** (not enough could be read), "
+      : `**Score ${readiness.score}/100** (${scoreLabel(readiness.score)}), `) +
       `${passed.length} of ${passed.length + failed.length} checks passed` +
       (unread.length ? `, ${unread.length} could not be read.` : "."),
     "",
@@ -180,39 +162,30 @@ async function main(): Promise<void> {
   const outRoot = outFlag !== -1 ? args[outFlag + 1] : "./readiness-runs";
   const asJson = args.includes("--json");
 
-  const clean = domain.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const url = `https://${clean}/`;
 
   // 1. check
-  const readiness = await runAgentReadiness(clean);
-  if (readiness.error) {
+  const fetcher = recordingFetcher();
+  const readiness = await runAgentReadiness(clean, fetcher);
+  const html = fetcher.resources.get(url)?.body;
+  if (readiness.error || !html) {
+    const error = readiness.error ?? "the homepage is empty";
     // Under --json the caller is parsing stdout, so a bare stderr string leaves
     // it with nothing to read. The score is deliberately absent rather than 0:
     // an unreachable site has no readiness, which is not the same as bad
     // readiness.
     if (asJson) {
-      console.log(JSON.stringify({ domain: clean, error: readiness.error }, null, 2));
+      console.log(JSON.stringify({ domain: clean, error }, null, 2));
     } else {
-      console.error(`${clean}: ${readiness.error}`);
+      console.error(`${clean}: ${error}`);
     }
     process.exit(2);
   }
 
-  // 2. fetch once more for the generators (the checker does not return HTML)
-  const page = await fetchPage(url);
-  if (!page.html) {
-    const detail = "homepage fetch failed after checks passed; aborting";
-    if (asJson) {
-      console.log(JSON.stringify({ domain: clean, error: detail }, null, 2));
-    } else {
-      console.error(`${clean}: ${detail}`);
-    }
-    process.exit(2);
-  }
-
-  // 3. generate
-  const proposals = proposeSchema(page.html, url);
-  const md = htmlToMarkdown(page.html, url);
+  // 2. generate, from the homepage the checks read
+  const proposals = proposeSchema(html, url);
+  const md = htmlToMarkdown(html, url);
 
   const runDir = join(outRoot, clean);
   await mkdir(join(runDir, "schema"), { recursive: true });
@@ -229,7 +202,7 @@ async function main(): Promise<void> {
       placement: fixInstruction(p.type === "Organization" ? "entity_schema" : "structured_data")!,
       reason:
         p.type === "Organization"
-          ? "The homepage has no Organization schema, so the markup does not say which business the site belongs to."
+          ? "The homepage has no Organization schema for the site itself, so the markup does not say which business the site belongs to."
           : `Adds ${p.type} markup built from content already on the page.`,
     });
   }
@@ -254,7 +227,7 @@ async function main(): Promise<void> {
     }
   }
 
-  // 4. instructions for the checks no artifact can fix
+  // 3. instructions for the checks no artifact can fix
   const INSTRUCTION_ONLY: ReadinessCheckId[] = [
     "ai_crawlers_allowed",
     "robots_reachable",
@@ -289,7 +262,8 @@ async function main(): Promise<void> {
       JSON.stringify(
         {
           domain: clean,
-          score: readiness.score,
+          // Absent, as with an error, when not enough could be read.
+          score: readiness.score ?? undefined,
           findings: readiness.findings,
           passed: sorted.passed.length,
           failed: sorted.failed.length,

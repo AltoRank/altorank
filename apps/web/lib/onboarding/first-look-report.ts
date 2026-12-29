@@ -77,7 +77,7 @@ export interface FirstLookReport {
   pagesCrawled: number;
   /** The crawl's on-page score, 0-100, or null when nothing was crawled. */
   onPageScore: number | null;
-  readiness: { score: number; partial: boolean; error: string | null; findings: ReportFinding[] } | null;
+  readiness: { score: number | null; partial: boolean; error: string | null; findings: ReportFinding[] } | null;
   speed: ReportSpeed | null;
   page: PageFacts | null;
   issues: ReportIssueGroup[];
@@ -135,7 +135,7 @@ function readinessFrom(raw: unknown): FirstLookReport["readiness"] {
   const r = raw as Partial<ReadinessResult>;
   const findings = Array.isArray(r.findings) ? r.findings : [];
   return {
-    score: typeof r.score === "number" ? r.score : 0,
+    score: typeof r.score === "number" ? r.score : null,
     partial: Boolean(r.partial),
     error: typeof r.error === "string" ? r.error : null,
     findings: findings

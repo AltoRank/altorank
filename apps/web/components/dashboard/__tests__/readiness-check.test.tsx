@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("@/app/actions/readiness", () => ({ checkReadiness: vi.fn() }));
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { ReadinessSummary } from "../readiness-check";
 import type { ReadinessReport } from "@/lib/audit/readiness-report";
 
@@ -46,5 +47,15 @@ describe("the result of a readiness check", () => {
   it("counts only the checks it could decide", () => {
     expect(html).toContain("1/3");
     expect(html).not.toContain("1/5");
+  });
+
+  it("shows no number and no verdict when there is no score", () => {
+    const unscored = renderToStaticMarkup(
+      <TooltipProvider>
+        <ReadinessSummary report={{ ...report, result: { ...report.result, score: null } }} />
+      </TooltipProvider>,
+    );
+    expect(unscored).toContain("Not scored");
+    expect(unscored).not.toMatch(/\/100|Good|Poor|null/);
   });
 });

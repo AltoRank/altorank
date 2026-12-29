@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { noteRefusal, refusing, clearRefusal, resetHostCircuit, refusalKind, refusalLine, refusalOf } from "../host-circuit";
 import { crawlSite, usablePages } from "../crawler";
-import { fetchResource, runAgentReadiness } from "../agent-readiness";
+import { fetchResource, recordingFetcher, runAgentReadiness } from "../agent-readiness";
+import { buildReadinessReport } from "../readiness-report";
 
 /**
  * packhub.io, measured 2026-09-10: ~20 requests in 40s trips a 403 that lasts
@@ -58,6 +59,9 @@ describe("the readiness check behind a refusing host", () => {
     const c = await fetchResource("https://packhub.io/sitemap.xml", 1000);
     expect([a.status, b.status, c.status]).toEqual([403, 403, 403]);
     expect(n).toBe(2); // one resource, two agents; the other two never left
+    await fetchResource("https://b\u00fccher.example/", 1000);
+    await fetchResource("https://acme.example:443/", 1000);
+    expect(n).toBe(6); // a homepage however it is written, and not a third time
     expect([a.notRequested, b.notRequested, c.notRequested]).toEqual([undefined, true, true]);
   });
 });
@@ -70,13 +74,118 @@ describe("the readiness report after a refused robots.txt", () => {
       return asked.length === 1 ? new Response(HTML) : new Response("no", { status: 403 });
     }) as typeof fetch;
     const { findings } = await runAgentReadiness("acme.example");
-    expect(asked).toEqual(["/", "/robots.txt", "/robots.txt"]);
+    expect(asked).toEqual(["/", "/robots.txt", "/robots.txt", "/"]);
     const said = Object.fromEntries(findings.filter((f) => f.inconclusive).map((f) => [f.check, f.detail]));
     expect(said).toMatchObject({
       robots_reachable: "server returned 403 for /robots.txt, not conclusive",
       sitemap: "/sitemap.xml was not requested after the server refused us, not conclusive",
       machine_readable: "/llms.txt was not requested after the server refused us, not conclusive",
     });
+  });
+});
+
+/**
+ * Storage such as S3 answers 403, not 404, for a file that does not exist. A
+ * missing llms.txt closed the whole host for a minute: the first look read one
+ * page of four, and a second check blamed the homepage.
+ */
+describe("a site that refuses only one file", () => {
+  const PAGE = (links = "") => `<html><head><title>Acme</title></head><body><h1>Acme</h1><p>${"words ".repeat(120)}</p>${links}</body></html>`;
+  const HOME = PAGE(["/services", "/about", "/contact"].map((p) => `<a href="https://acme.example${p}">${p}</a>`).join(""));
+
+  /** `refuse` answers for the paths it knows; every other page is there. */
+  function site(refuse: Record<string, () => Response>) {
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      const { pathname } = new URL(url);
+      asked.push(pathname);
+      return refuse[pathname]?.() ?? new Response(pathname === "/" ? HOME : PAGE(), { headers: { "content-type": "text/html" } });
+    }) as typeof fetch;
+    return asked;
+  }
+  const no = (status: number, headers: Record<string, string> = {}) => () => new Response("no", { status, headers });
+
+  it("is crawled all the same", async () => {
+    for (const file of ["/llms.txt", "/sitemap.xml", "/robots.txt"]) {
+      site({ [file]: no(403) });
+      const fetcher = recordingFetcher();
+      await runAgentReadiness("acme.example", fetcher);
+      expect(refusing("https://acme.example/"), file).toBe(false);
+      const pages = await crawlSite("https://acme.example", 10, 2, 0, { seedHtml: fetcher.resources.get("https://acme.example/")!.body });
+      expect(usablePages(pages), file).toHaveLength(4);
+    }
+  });
+
+  it("is left alone when the answer is a rate limit or a bot check", async () => {
+    const challenge = no(403, { "cf-mitigated": "challenge" });
+    for (const [kind, first, second] of [["rate", no(429), no(429)], ["rate", no(429), no(403)], ["challenge", challenge, no(403)], ["challenge", no(429), challenge]] as const) {
+      resetHostCircuit();
+      let n = 0;
+      const asked = site({ "/llms.txt": () => (n++ ? second : first)() });
+      await runAgentReadiness("acme.example");
+      expect(refusalKind("https://acme.example/")).toBe(kind);
+      expect(asked.filter((path) => path === "/")).toHaveLength(1);
+    }
+  });
+
+  it("is left alone when the homepage is refused too", async () => {
+    let banned = false;
+    const rules: Array<(path: string, agent: string) => boolean> = [
+      (path) => (banned ||= path === "/llms.txt"), // a ban that starts there
+      (_, agent) => agent.includes("compatible;"), // a site that admits only the reader's agent
+    ];
+    for (const refuses of rules) {
+      resetHostCircuit();
+      const asked: string[] = [];
+      globalThis.fetch = (async (url: string, init: { headers: Record<string, string> }) => {
+        const { pathname } = new URL(url);
+        asked.push(pathname);
+        if (refuses(pathname, init.headers["User-Agent"])) return no(403)();
+        return pathname === "/llms.txt" ? no(404)() : new Response(HOME, { headers: { "content-type": "text/html" } });
+      }) as typeof fetch;
+      await runAgentReadiness("acme.example");
+      expect(refusalKind("https://acme.example/")).toBe("refused");
+      expect(asked.slice(-3)).toEqual(["/llms.txt", "/llms.txt", "/"]);
+    }
+  });
+
+  // A firewall answered 403 and then nothing: the check said that the file
+  // "did not answer", and that the next was not requested "after the server
+  // refused us".
+  it("stays refused when the requests after it get no answer", async () => {
+    for (const answered of [1, 2, 3]) {
+      resetHostCircuit();
+      const signals: AbortSignal[] = [];
+      globalThis.fetch = (async (_: string, { signal }: { signal: AbortSignal }) => {
+        const asked = signals.push(signal);
+        signal.throwIfAborted();
+        const cut = (fail: (why: unknown) => void) => signal.addEventListener("abort", () => fail(signal.reason));
+        if (asked > answered) return new Promise<Response>((_, fail) => cut(fail));
+        // Like a real connection: what nobody has read is gone when time is up.
+        const body = new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode("no")), c.close(), cut((why) => c.error(why))) });
+        return new Response(body, { status: asked === 3 ? 200 : 403 });
+      }) as typeof fetch;
+      expect(await fetchResource("https://acme.example/robots.txt", 50)).toMatchObject({ status: 403, body: "no" });
+      expect(refusing("https://acme.example/")).toBe(answered < 3);
+      expect(signals.map((s) => s.aborted)).toEqual([true, true, true]); // no answer keeps its connection
+    }
+  });
+
+  it("can be checked again at once", async () => {
+    const asked = site({ "/llms.txt": no(403) });
+    const first = await runAgentReadiness("acme.example");
+    expect((await buildReadinessReport("acme.example")).result).toEqual(first);
+    expect(asked.filter((path) => path === "/")).toHaveLength(4); // each check asks it, and again after the refusal
+  });
+});
+
+describe("a second check while the host is refusing us", () => {
+  it("says that the homepage was not requested, not that it was refused", async () => {
+    let n = 0;
+    globalThis.fetch = (async () => { n += 1; return new Response("no", { status: 403 }); }) as typeof fetch;
+    expect((await runAgentReadiness("acme.example")).error).toBe("homepage returned 403");
+    expect((await runAgentReadiness("acme.example")).error).toBe("the server had just refused us, so the homepage was not requested again");
+    expect(n).toBe(2);
   });
 });
 

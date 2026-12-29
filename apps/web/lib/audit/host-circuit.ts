@@ -46,10 +46,10 @@ export function refusalLine(kind: RefusalKind | null): string {
   return "The site turned our reader away (HTTP 403). If it was a rate limit, the nightly pass reads your pages; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
 }
 
-/** Classify a refused response. */
-export function refusalOf(res: { status: number; headers: { get(name: string): string | null } }): RefusalKind {
-  if (res.headers.get("cf-mitigated") === "challenge") return "challenge";
-  return res.status === 429 ? "rate" : "refused";
+/** Classify the answers to one request: a bot check outranks a rate limit, which outranks a plain 403. */
+export function refusalOf(...answers: Array<{ status: number; headers: { get(name: string): string | null } }>): RefusalKind {
+  if (answers.some((res) => res.headers.get("cf-mitigated") === "challenge")) return "challenge";
+  return answers.some((res) => res.status === 429) ? "rate" : "refused";
 }
 
 function hostOf(url: string): string | null {

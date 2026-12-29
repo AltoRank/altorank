@@ -115,6 +115,17 @@ describe("a site with no readable text", () => {
     expect(a.headline).toMatch(/^Agent readiness 100\/100, 1 of the checks could not be read\./);
   });
 
+  it("gives no score where the check gives none", async () => {
+    readiness.mockResolvedValueOnce({
+      domain: "example.com",
+      score: null,
+      findings: [{ check: "ai_crawlers_allowed", passed: false, inconclusive: true, severity: "high", detail: "" }],
+    });
+    const a = await analyseDomain({ domain: "example.com", supabase: supabase(), workspaceId: "w" });
+    expect(a.layers.find((l) => l.id === "readiness")?.detail).toBe("no score, 0 of 0 checks failing, 1 could not be read");
+    expect(a.headline).toMatch(/^Agent readiness not scored, 1 of the checks could not be read\./);
+  });
+
   it("counts the run as an attempt, and settles it: nothing fetched is not a blip", async () => {
     // This file's crawler returns no pages at all, which the crawl layer
     // reports as "blocked, redirected off-domain, or JavaScript-rendered" -

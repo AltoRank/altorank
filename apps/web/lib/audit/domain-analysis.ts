@@ -490,7 +490,7 @@ export async function analyseDomain(options: {
         id: "readiness",
         status: "ok",
         detail:
-          `score ${result.score}/100, ${failed.length} of ${result.findings.length - unread.length} checks failing` +
+          `${result.score === null ? "no score" : `score ${result.score}/100`}, ${failed.length} of ${result.findings.length - unread.length} checks failing` +
           (unread.length ? `, ${unread.length} could not be read` : ""),
       });
     }
@@ -1299,7 +1299,7 @@ export async function analyseDomain(options: {
       : "";
 
   const headline = readiness
-    ? `Agent readiness ${readiness.score}/100` +
+    ? `Agent readiness ${readiness.score === null ? "not scored" : `${readiness.score}/100`}` +
       (failingChecks.length ? `, ${failingChecks.length} checks failing` : unreadChecks.length ? "" : ", all checks passing") +
       (unreadChecks.length ? `, ${unreadChecks.length} of the checks could not be read` : "") +
       (pagesCrawled ? `. ${issues.length} on-page issues across ${pagesCrawled} pages.` : ".") +

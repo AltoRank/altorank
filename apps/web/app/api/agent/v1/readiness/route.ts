@@ -1,7 +1,7 @@
 import { withAgent } from "@/lib/agent/http";
 import { fail, ok } from "@/lib/agent/envelope";
 import { workspaceInAccount } from "@/lib/agent/data";
-import { sortFindings, unreadNote } from "@/lib/audit/readiness-findings";
+import { scoreText, sortFindings, unreadNote } from "@/lib/audit/readiness-findings";
 import { buildReadinessReport } from "@/lib/audit/readiness-report";
 
 // Several fetches against a third-party site; the dashboard gives it the same.
@@ -34,15 +34,19 @@ export const GET = withAgent(async (request, ctx) => {
 
   const report = await buildReadinessReport(domain);
   if (report.error) {
-    return fail("upstream_error", `${domain}: ${report.error}`, "The site could not be read. Confirm the domain resolves over https, then retry once.");
+    return fail("upstream_error", `${domain}: ${report.error}`, "The site could not be read. Confirm the domain resolves over https, then retry once after a minute.");
   }
 
   const { failed, unread } = sortFindings(report.result.findings);
   const high = failed.filter((f) => f.severity === "high").length;
   return ok(
     { workspace_id: workspaceId ?? null, report },
-    (failed.length
-      ? `Score ${report.result.score}/100 with ${failed.length} failing check(s), ${high} high severity. Walk the human through the high ones first; each artifact carries a placement instruction. You cannot change their site from here.`
-      : `Score ${report.result.score}/100 with no failing check. Nothing to fix; say so plainly.`) + unreadNote(unread),
+    `${scoreText(report.result.score)}, ` +
+      (failed.length
+        ? `${failed.length} failing check(s), ${high} high severity. Walk the human through the high ones first; each artifact carries a placement instruction. You cannot change their site from here.`
+        : unread.length
+          ? "no failing check."
+          : "no failing check. Nothing to fix; say so plainly.") +
+      unreadNote(unread),
   );
 });

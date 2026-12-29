@@ -112,6 +112,11 @@ describe("reportFromAudit", () => {
     });
   });
 
+  it("keeps a missing score missing", () => {
+    const row = { completed_at: null, pages_crawled: null, overall_score: null, issues: null, pagespeed: null };
+    expect(reportFromAudit({ ...row, readiness: { score: null, findings: [] } }).readiness?.score).toBeNull();
+  });
+
   it("is honest about what was never measured", () => {
     const bare = reportFromAudit({ completed_at: null, pages_crawled: null, overall_score: null, issues: null, pagespeed: null, readiness: null });
     expect(bare.readiness).toBeNull();

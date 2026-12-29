@@ -1,4 +1,5 @@
 import {
+  recordingFetcher,
   runAgentReadiness,
   type ReadinessCheckId,
   type ReadinessResult,
@@ -6,7 +7,6 @@ import {
 import { sortFindings } from "./readiness-findings";
 import { proposeSchema, renderJsonLd, type SchemaProposal } from "./schema-generator";
 import { htmlToMarkdown, buildLlmsTxt } from "./markdown";
-import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 
 /**
  * Agent-readiness report for an arbitrary domain: check, then generate the
@@ -49,10 +49,6 @@ export interface ReadinessReport {
   error?: string;
 }
 
-const UA =
-  "Mozilla/5.0 (compatible; AltoRank-AgentReadiness/1.0; " +
-  "+https://altorank.co; site readiness audit)";
-
 /** Placement instructions, keyed by the check the artifact fixes. */
 const PLACEMENT: Record<string, string> = {
   entity_schema:
@@ -81,7 +77,7 @@ export async function buildReadinessReport(rawDomain: string): Promise<Readiness
   if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
     return {
       domain: rawDomain,
-      result: { domain, findings: [], score: 0 },
+      result: { domain, findings: [], score: null },
       proposals: [],
       notes: [],
       artifacts: [],
@@ -89,39 +85,17 @@ export async function buildReadinessReport(rawDomain: string): Promise<Readiness
     };
   }
 
-  const result = await runAgentReadiness(domain);
+  const fetcher = recordingFetcher();
+  const result = await runAgentReadiness(domain, fetcher);
   if (result.error) {
     return { domain, result, proposals: [], notes: [], artifacts: [], error: result.error };
   }
 
-  // The checker does not hand back HTML, so fetch once more for the generators.
+  // The homepage the checks read, not a second request for it: a site that
+  // turned that one away handed the generators its error page, and the report
+  // proposed markup for a business called "403 Forbidden".
   const url = `https://${domain}/`;
-  let html = "";
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15_000);
-    try {
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { "User-Agent": UA },
-        redirect: "follow",
-      });
-      html = await res.text();
-    } catch (err) {
-      if (!isTlsChainError(err)) throw err;
-      html = (await fetchLenient(url, { userAgent: UA, timeoutMs: 15_000 })).body;
-    }
-    clearTimeout(timeout);
-  } catch {
-    return {
-      domain,
-      result,
-      proposals: [],
-      notes: [],
-      artifacts: [],
-      error: "Checks ran, but the homepage could not be fetched for artifact generation.",
-    };
-  }
+  const html = fetcher.resources.get(url)?.body ?? "";
 
   const { proposals, notes } = proposeSchema(html, url);
   const md = htmlToMarkdown(html, url);

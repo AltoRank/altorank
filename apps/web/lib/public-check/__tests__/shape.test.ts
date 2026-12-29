@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { ReadinessFinding, ReadinessResult } from "@/lib/audit/agent-readiness";
-import { shapePublicCheck, badgeText, CHECK_ORDER, shareUrlFor, signupHrefFor, scoreLabel } from "../shape";
+import { shapePublicCheck, badgeText, countsText, CHECK_ORDER, shareUrlFor, signupHrefFor, scoreLabel } from "../shape";
+import { renderCheckEmail, checkEmailSubject } from "../email";
 import { parseSignupSource } from "@/lib/auth/signup-source";
 
 const AT = new Date("2026-09-04T10:00:00Z");
@@ -63,7 +64,7 @@ describe("shapePublicCheck", () => {
     expect(data.score).toBe(91);
   });
 
-  it("marks checks the run never reached as unknown and scores only the rest (rule 5)", () => {
+  it("marks checks the run never reached as unknown, and three of nine are no score (rule 5)", () => {
     // Deadline after the first three findings.
     const partial = result(ALL_PASS.slice(0, 3), { partial: true });
     const data = shapePublicCheck(partial, AT);
@@ -75,7 +76,7 @@ describe("shapePublicCheck", () => {
       evidence: "",
       fix_summary: "",
     });
-    expect(data.score).toBe(100);
+    expect(data.score).toBeNull();
   });
 
   it("treats an inconclusive finding as unknown regardless of its passed flag", () => {
@@ -94,8 +95,13 @@ describe("shapePublicCheck", () => {
     expect(data.checks.find((c) => c.id === "ai_crawlers_allowed")?.status).toBe("unknown");
     expect(data.known).toBe(7);
     expect(data.passed).toBe(7);
-    // The unknown ones are excluded from the score rather than counted as 0.
-    expect(data.score).toBe(100);
+    // Everything we could decide passes, and the check that counts most is not in it.
+    expect(data.score).toBeNull();
+  });
+
+  it("leaves a smaller unknown out of the score rather than counting it as 0", () => {
+    const findings = ALL_PASS.map((x) => (x.check === "sitemap" ? { ...x, passed: false, inconclusive: true } : x));
+    expect(shapePublicCheck(result(findings), AT)).toMatchObject({ known: 8, passed: 8, score: 100 });
   });
 
   it("has a null score, not zero, when nothing completed", () => {
@@ -124,13 +130,29 @@ describe("badgeText", () => {
   });
 });
 
+describe("a result without a score", () => {
+  const unread = new Set(["robots_reachable", "ai_crawlers_allowed", "sitemap", "machine_readable", "content_signals"]);
+  const data = shapePublicCheck(result(ALL_PASS.map((x) => (unread.has(x.check) ? { ...x, passed: false, inconclusive: true } : x))), AT);
+
+  it("never gives the checks that pass without the ones nobody could decide", () => {
+    expect(countsText(data)).toBe("4 of 4 completed checks pass, 5 could not be decided");
+    expect(countsText({ passed: 7, known: 9, total: 9 })).toBe("7 of 9 completed checks pass");
+  });
+
+  it("goes out by email as not scored", () => {
+    expect(checkEmailSubject(data)).toBe("AI-readiness check for acme.example");
+    expect(renderCheckEmail(data)).toContain("Not scored. 4 of 4 completed checks pass, 5 could not be decided.");
+    expect(renderCheckEmail(data)).not.toContain("/100");
+  });
+});
+
 describe("helpers", () => {
   it("encodes the domain in the share url", () => {
     expect(shareUrlFor("bücher.example", "http://localhost:3109")).toBe("http://localhost:3109/check/b%C3%BCcher.example");
   });
 
-  it("labels a null score as not measured", () => {
-    expect(scoreLabel(null)).toBe("Not measured");
+  it("labels a null score as not scored", () => {
+    expect(scoreLabel(null)).toBe("Not scored");
     expect(scoreLabel(100)).toBe("Readable");
     expect(scoreLabel(10)).toBe("Hard to read");
   });

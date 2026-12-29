@@ -8,7 +8,8 @@
  * until then, so a shop marked up as Restaurant, as Google's local business
  * guide asks for, was told that it names no business.
  *
- * `tools/agent-readiness/agent_readiness.py` has the same list; change both.
+ * `tools/agent-readiness/agent_readiness.py` has both lists of this file;
+ * change them together.
  */
 export const ENTITY_TYPES: ReadonlySet<string> = new Set(
   `
@@ -40,5 +41,20 @@ export const ENTITY_TYPES: ReadonlySet<string> = new Set(
   SportsClub SportsOrganization SportsTeam StadiumOrArena Store TattooParlor TelevisionStation
   TennisComplex TheaterGroup TireShop TouristInformationCenter ToyStore TravelAgency
   VacationRental VeterinaryCare WholesaleStore Winery WorkersUnion
+  `.trim().split(/\s+/),
+);
+
+/**
+ * Properties whose value is usually somebody else: the school a consultant
+ * went to, the band at an event and the place it plays, the brand of a
+ * product, the restaurants in a guide. An organisation named only there does
+ * not say whose site it is. One named as the publisher, the provider or the
+ * employer does, and so does one under any property not in this list.
+ */
+export const SOMEONE_ELSE: ReadonlySet<string> = new Set(
+  `
+  affiliation alumniOf awayTeam brand byArtist competitor containedInPlace containsPlace funder
+  hasCredential homeTeam itemListElement location manufacturer memberOf mentions performer review
+  sponsor subjectOf
   `.trim().split(/\s+/),
 );

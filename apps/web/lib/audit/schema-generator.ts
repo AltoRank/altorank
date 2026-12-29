@@ -20,7 +20,7 @@
  * lifts into packages/core alongside agent-readiness.ts.
  */
 
-import { collectJsonLdTypes } from "./agent-readiness";
+import { collectJsonLdTypes, siteEntityTypes } from "./agent-readiness";
 import { ENTITY_TYPES } from "./entity-types";
 import { decode, stripTags } from "./html-utils";
 import { jsonLdBlocks } from "../public-tools/html";
@@ -414,13 +414,15 @@ function proposeProduct(html: string, url: string): SchemaProposal | null {
 export function proposeSchema(html: string, url: string): ProposalSet {
   const existingTypes = [...new Set(collectJsonLdTypes(html))];
   const has = (t: string) => existingTypes.includes(t);
-  const entities = existingTypes.filter((t) => ENTITY_TYPES.has(t));
+  const entities = siteEntityTypes(html);
   const proposals: SchemaProposal[] = [];
   const notes: string[] = [];
 
   if (entities.length) {
     notes.push(`entity schema already present (${entities.join(", ")}); not proposing another Organization node`);
   } else {
+    const others = existingTypes.filter((t) => ENTITY_TYPES.has(t));
+    if (others.length) notes.push(`${others.join(", ")} found only inside other markup; proposing an Organization node for the site itself`);
     proposals.push(proposeOrganization(html, url));
   }
 

@@ -33,7 +33,7 @@ export interface PublicCheck {
 
 export interface PublicCheckData {
   domain: string;
-  /** Impact-weighted 0-100 (CHECK_IMPACT) over the checks that completed. Null when none did. */
+  /** Impact-weighted 0-100 (CHECK_IMPACT) over the checks that completed. Null when that was not enough for a number (`scoreFindings`). */
   score: number | null;
   checks: PublicCheck[];
   passed: number;
@@ -67,7 +67,8 @@ export const AGENT_GUIDANCE =
   "llms.txt count for comparatively little. Blocking a " +
   "training crawler such as GPTBot is reported as evidence and is not a " +
   "failure: ChatGPT search follows OAI-SearchBot. The score covers the checks " +
-  "that completed and is null when none did. Evidence is what AltoRank " +
+  "that completed. It is null when the AI search crawler check is unknown or " +
+  "most of the points are: report that as not scored. Evidence is what AltoRank " +
   "observed on the site's public configuration at checked_at; re-run before " +
   "quoting it later. The checker reads only the homepage, /robots.txt, " +
   "/sitemap.xml and /llms.txt.";
@@ -169,9 +170,8 @@ function statusOf(finding: ReadinessFinding | undefined): PublicCheckStatus {
 
 /**
  * Nine checks out, whatever came in. A finding the checker never produced
- * (deadline) or flagged inconclusive (server refused) is unknown; the score
- * is computed over the rest with the checker's own weights, so a complete
- * run scores exactly what the dashboard and the CLI would say.
+ * (deadline) or flagged inconclusive (server refused) is unknown, and the
+ * score is the checker's own, so it is what the dashboard and the CLI say.
  */
 export function shapePublicCheck(
   result: ReadinessResult,
@@ -196,7 +196,7 @@ export function shapePublicCheck(
 
   return {
     domain: result.domain,
-    score: known.length ? scoreFindings(known) : null,
+    score: scoreFindings(known),
     checks,
     passed,
     known: known.length,
@@ -234,9 +234,15 @@ export function badgeText(data: Pick<PublicCheckData, "passed" | "known" | "tota
   return when ? `AI-readiness: ${ratio} · checked ${when}` : `AI-readiness: ${ratio}`;
 }
 
+/** "7 of 8 completed checks pass, 1 could not be decided": never the first half alone. */
+export function countsText(data: Pick<PublicCheckData, "passed" | "known" | "total">): string {
+  const undecided = data.total - data.known;
+  return `${data.passed} of ${data.known} completed checks pass${undecided ? `, ${undecided} could not be decided` : ""}`;
+}
+
 /** Wording for the score tier. Descriptive, not a promise. */
 export function scoreLabel(score: number | null): string {
-  if (score === null) return "Not measured";
+  if (score === null) return "Not scored";
   if (score >= 85) return "Readable";
   if (score >= 70) return "Mostly readable";
   if (score >= 50) return "Partly readable";

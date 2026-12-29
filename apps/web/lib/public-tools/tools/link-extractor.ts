@@ -11,7 +11,7 @@ import { publicUrl } from "../url";
 import { kv, table, text, type Block } from "../blocks";
 import { ToolError } from "../errors";
 import { FetchFailedError, UnsafeUrlError } from "../safe-fetch";
-import { decode, findElements, findTags, headOf, parseAttributes, relTokens, stripComments, clip } from "../html";
+import { decode, findElements, findTags, headOf, parseAttributes, relTokens, stripScripts, clip } from "../html";
 
 export const MAX_ROWS = 500;
 
@@ -44,7 +44,7 @@ function anchorText(inner: string): string {
 }
 
 export function extractLinks(html: string, pageUrl: string): ExtractedLink[] {
-  const clean = stripComments(html);
+  const clean = stripScripts(html);
   const baseHref = findTags(headOf(clean), "base")[0]?.attrs.href;
   let base: URL;
   try {

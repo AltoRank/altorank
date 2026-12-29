@@ -25,6 +25,7 @@
 //   - Groups: consecutive `User-agent` lines share the rules that follow,
 //     and only a rule ends the run: a Sitemap or Crawl-delay line between
 //     two User-agent lines does not split them (§2.2.4, and Google's docs).
+//     A misspelled rule ends it in both readings.
 //     A User-agent value names its leading run of letters, "_" and "-", so
 //     "googlebot/1.2" and "googlebot*" both name googlebot; `*` alone is the
 //     wildcard. A group applies when one of its agents equals the crawler's
@@ -55,6 +56,7 @@ import type { SafeFetch, SafeFetchResult } from "./safe-fetch";
 import { decodeBody, FetchFailedError, UnsafeUrlError } from "./safe-fetch";
 import { clip } from "./html";
 import { isHtmlPage } from "@/lib/audit/html-utils";
+import { DISALLOW_SPELLINGS } from "@/lib/robots/rfc9309";
 
 export const ROBOTS_MAX_BYTES = 500 * 1024;
 
@@ -104,7 +106,7 @@ const FIELD_NAMES: Record<Field, string> = { "user-agent": "User-agent", allow: 
 const GOOGLE_FIELD_PREFIXES: ReadonlyArray<readonly [Field, readonly string[]]> = [
   ["user-agent", ["user-agent", "useragent", "user agent"]],
   ["allow", ["allow"]],
-  ["disallow", ["disallow", "dissallow", "dissalow", "disalow", "diasllow", "disallaw"]],
+  ["disallow", DISALLOW_SPELLINGS],
   ["sitemap", ["sitemap", "site-map"]],
 ];
 
@@ -248,6 +250,8 @@ function buildGroups(lines: ReadLine[], reading: "google" | "standard"): { group
       if (reading === "google" && rule.allow && slash >= 0 && value.startsWith("/index.htm", slash)) {
         current.rules.push({ allow: true, pattern: `${value.slice(0, slash + 1)}$`, line: l.line, googleOnly: true, asWritten: value });
       }
+    } else if (l.directive?.colon && (l.google === "allow" || l.google === "disallow")) {
+      inAgents = false; // misspelled: no rule here, but the agents above it do not get the next group's
     }
   }
   return { groups, orphans };

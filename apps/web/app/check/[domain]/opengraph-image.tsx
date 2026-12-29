@@ -2,7 +2,7 @@ import { ImageResponse } from "next/og";
 import { createServiceClient } from "@/lib/supabase/server";
 import { parsePublicDomain } from "@/lib/public-check/domain";
 import { loadCachedCheck } from "@/lib/public-check/run";
-import { scoreLabel, shortDate } from "@/lib/public-check/shape";
+import { countsText, scoreLabel, shortDate } from "@/lib/public-check/shape";
 
 /**
  * Social card for a shared result. Reads the cache only and never crawls:
@@ -26,13 +26,11 @@ export default async function Image({ params }: { params: Promise<{ domain: stri
   const domain = parsed.ok ? parsed.domain : "";
   const data = domain ? await loadCachedCheck(createServiceClient(), domain) : null;
 
-  const measured = data && !data.error && data.score !== null;
-  const headline = measured ? String(data.score) : "?";
-  const sub = measured
-    ? `${scoreLabel(data.score)} · ${data.passed} of ${data.known} checks pass · checked ${shortDate(data.checked_at)}`
-    : data?.error
-      ? "The site could not be checked"
-      : "Not checked yet";
+  const measured = data && !data.error && data.known > 0;
+  const headline = measured && data.score !== null ? String(data.score) : "?";
+  const lines = measured
+    ? [`${scoreLabel(data.score)} · ${countsText(data)}`, `Checked ${shortDate(data.checked_at)}`]
+    : [data?.error ? "The site could not be checked" : "Not checked yet"];
 
   return new ImageResponse(
     (
@@ -61,9 +59,11 @@ export default async function Image({ params }: { params: Promise<{ domain: stri
         <div style={{ display: "flex", flexDirection: "column" }}>
           <div style={{ display: "flex", alignItems: "baseline" }}>
             <div style={{ fontSize: 160, fontWeight: 700, lineHeight: 1, letterSpacing: -6 }}>{headline}</div>
-            <div style={{ fontSize: 40, color: "#6e6b64", marginLeft: 12 }}>/100</div>
+            {headline !== "?" && <div style={{ fontSize: 40, color: "#6e6b64", marginLeft: 12 }}>/100</div>}
           </div>
-          <div style={{ fontSize: 28, color: "#4a4843", marginTop: 8 }}>{sub}</div>
+          {lines.map((line) => (
+            <div key={line} style={{ fontSize: 28, color: "#4a4843", marginTop: 8 }}>{line}</div>
+          ))}
         </div>
       </div>
     ),

@@ -45,7 +45,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runAgentReadiness } from "../audit/agent-readiness";
-import { sortFindings, unreadNote } from "../audit/readiness-findings";
+import { scoreText, sortFindings, unreadNote } from "../audit/readiness-findings";
 import { proposeSchema, renderJsonLd } from "../audit/schema-generator";
 import { htmlToMarkdown, buildLlmsTxt } from "../audit/markdown";
 import { buildReadinessReport } from "../audit/readiness-report";
@@ -89,7 +89,7 @@ const asError = (code: AgentErrorCode, message: string, guidance: string) =>
   asEnvelope(fail(code, message, guidance));
 
 const UNREACHABLE_GUIDANCE =
-  "The homepage did not answer over https. Confirm the domain is right and publicly reachable, then retry once; if it still fails, tell the human rather than guessing at the site.";
+  "The homepage could not be read over https. Confirm the domain is right and publicly reachable, then retry once after a minute; if it still fails, tell the human rather than guessing at the site.";
 
 async function fetchHomepage(domain: string): Promise<{ url: string; html: string } | null> {
   const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
@@ -138,7 +138,10 @@ server.registerTool(
       "Run the nine agent-readiness checks against a domain: AI-crawler rules in " +
       "robots.txt, sitemap, structured data, Organization schema, machine-readable " +
       "content (llms.txt / markdown), title+meta, single h1, content signals. " +
-      "Returns a 0-100 score and a finding per check. The weights follow a 2026 " +
+      "Returns a 0-100 score and a finding per check. The score is null when the " +
+      "rules for crawlers could not be read, as when the site refuses to show " +
+      "its robots.txt, or when checks worth most of the score could not be " +
+      "decided. The weights follow a 2026 " +
       "survey in which search practitioners rated what affects Google's AI " +
       "answers (opinion, not measurement). It put letting Google crawl a page " +
       "first. Giving that weight to the AI search crawlers, which this checks " +
@@ -156,9 +159,13 @@ server.registerTool(
     const { failed, unread } = sortFindings(result.findings);
     return asResult(
       result,
-      (failed.length
-        ? `Score ${result.score}/100, ${failed.length} failing. Run altorank_readiness_report for the fixes, and lead with the high-severity findings when you tell the human.`
-        : `Score ${result.score}/100 with no failing check. Say so plainly; there is nothing to fix.`) + unreadNote(unread),
+      `${scoreText(result.score)}, ` +
+        (failed.length
+          ? `${failed.length} failing. Run altorank_readiness_report for the fixes, and lead with the high-severity findings when you tell the human.`
+          : unread.length
+            ? "no failing check."
+            : "no failing check. Say so plainly; there is nothing to fix.") +
+        unreadNote(unread),
     );
   },
 );
@@ -251,11 +258,14 @@ server.registerTool(
   async ({ domain }) => {
     const report = await buildReadinessReport(domain);
     if (report.error) return asError("upstream_error", `${domain}: ${report.error}`, UNREACHABLE_GUIDANCE);
+    const { failed, unread } = sortFindings(report.result.findings);
     return asResult(
       report,
       (report.artifacts.length
         ? `${report.artifacts.length} artifact(s) with placement instructions. You cannot change the site; give each to the human with its placement, high severity first.`
-        : "No artifacts needed. Report the score and stop.") + unreadNote(sortFindings(report.result.findings).unread),
+        : failed.length
+          ? `No artifact fixes the ${failed.length} failing check(s). ${scoreText(report.result.score)}: report that and the detail of each failing check.`
+          : `No artifacts needed. ${scoreText(report.result.score)}: report that and stop.`) + unreadNote(unread),
     );
   },
 );
