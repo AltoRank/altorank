@@ -36,6 +36,8 @@ import { fold, ROLE_LANGUAGES, type SitePageExtract } from "@/lib/audit/site-ext
 import type { ObservedCheck } from "@/lib/onboarding/business-profile";
 import { absoluteOnSite, checkSiteUrl } from "@/lib/onboarding/observed-facts";
 import { classifyHref, normaliseSiteUrl } from "@/lib/seo/links";
+import { ownPageName, shopPageKind, withoutSiteName } from "@/lib/content/own-page-names";
+import { LISTING_BYTES, pageIsFor, readPage, type ReadPage } from "@/lib/content/shop-listing";
 
 /** A `site_pages` row, as much of it as the facts are built from. */
 export interface SitePageRow {
@@ -284,6 +286,8 @@ export interface ConversionOutcome {
   conversion: SiteFacts["conversion"];
   /** For the reviewer: what was checked, and why the page is what it is. */
   note: string;
+  /** The page as it was opened, when it answered. */
+  page?: ReadPage;
 }
 
 /**
@@ -320,13 +324,14 @@ export async function resolveConversionPage(opts: {
 
   const attempt = async (url: string, shownBefore: boolean, label: string, anyHost = false): Promise<ConversionOutcome | null> => {
     tried.add(normaliseSiteUrl(url, domain));
-    const check = await checkSiteUrl(url, domain, { fetch: opts.fetch, anyHost });
+    const check = await checkSiteUrl(url, domain, { fetch: opts.fetch, anyHost, keep: LISTING_BYTES });
     // `check` completes a sentence the prompt starts; `note` is a sentence of its own.
     const inline = label.charAt(0).toLowerCase() + label.slice(1);
     if (check.state === "verified") {
       return {
         conversion: { url: check.url, check: `${inline} answered HTTP ${check.status} when this draft was written` },
         note: `${label} ${check.url} answered HTTP ${check.status}.`,
+        ...(check.html ? { page: readPage(check.url, check.html, domain, check.cut) } : {}),
       };
     }
     if (check.state === "unverified" && shownBefore) {
@@ -365,7 +370,7 @@ export async function resolveConversionPage(opts: {
     const hit = await attempt(url, true, "The contact page read on the site");
     if (hit) {
       return storedFailure
-        ? { conversion: hit.conversion, note: `The saved conversion page ${storedFailure}; using ${hit.conversion!.url} instead. ${hit.note}` }
+        ? { ...hit, note: `The saved conversion page ${storedFailure}; using ${hit.conversion!.url} instead. ${hit.note}` }
         : hit;
     }
   }
@@ -406,13 +411,17 @@ export async function resolveBriefPage(opts: {
   domain: string;
   siteRead: boolean;
   fetch?: SafeFetch;
-}): Promise<{ page: NonNullable<SiteFacts["briefPage"]> | null; note: string | null }> {
+}): Promise<{ page: NonNullable<SiteFacts["briefPage"]> | null; note: string | null; read?: ReadPage }> {
   const url = opts.path?.trim() ? absoluteOnSite(opts.path, opts.domain) : null;
   if (!url || isRootUrl(url) || classifyHref(url, opts.domain) !== "internal") return { page: null, note: null };
   const offering = opts.offering?.trim() || null;
-  const check = await checkSiteUrl(url, opts.domain, { fetch: opts.fetch });
+  const check = await checkSiteUrl(url, opts.domain, { fetch: opts.fetch, keep: LISTING_BYTES });
   if (check.state === "verified") {
-    return { page: { url: check.url, offering, check: `answered HTTP ${check.status} when this draft was written` }, note: null };
+    return {
+      page: { url: check.url, offering, check: `answered HTTP ${check.status} when this draft was written` },
+      note: null,
+      ...(check.html ? { read: readPage(check.url, check.html, opts.domain, check.cut) } : {}),
+    };
   }
   if (check.state === "unverified" && !opts.siteRead) {
     return {
@@ -439,16 +448,40 @@ function layerDetail(facts: SiteFacts, conversionNote: string): string {
 }
 
 /**
+ * The brief's page as the writer is told about it: with the brief's offering
+ * unless the page is known to be of everything the shop sells.
+ *
+ * A shop's first article said "catalogue of X with personalised advice" on
+ * two links that open everything the shop sells. The words were the brief's
+ * offering; the prompt had said the page was for it, and asked
+ * for the product's name on the link. The brief's page is often the general
+ * one - with no better page known, the plan sends the reader to the page the
+ * profile saved - so what it is for is read off the page.
+ */
+export function describeBriefPage(
+  page: NonNullable<SiteFacts["briefPage"]>,
+  read: ReadPage | null,
+  topic: { keyword: string | null | undefined; name: string | null },
+): NonNullable<SiteFacts["briefPage"]> {
+  const named = topic.name ? { ...page, name: topic.name } : page;
+  const forIt = read && topic.keyword ? pageIsFor(read, { query: topic.keyword, offering: page.offering }) : null;
+  return forIt === false ? { ...named, offering: null, general: true } : named;
+}
+
+/**
  * The facts for one draft, with the conversion page re-checked. Never
  * throws: a draft is still written without them, and the layer says why.
+ * `generalPages` are the shop's pages of everything it sells that were just
+ * opened and are not the topic's, for the check of the draft's link texts
+ * (lib/content/link-text.ts); they are not for the writer.
  */
 export async function loadSiteFacts(
   supabase: SupabaseClient,
   workspaceId: string,
   domain: string | null | undefined,
   profile: unknown,
-  opts: { fetch?: SafeFetch; brief?: { conversionPath?: string | null; offering?: string | null } | null } = {},
-): Promise<{ facts: SiteFacts; layer: ResearchLayer }> {
+  opts: { fetch?: SafeFetch; brief?: { conversionPath?: string | null; offering?: string | null } | null; keyword?: string | null } = {},
+): Promise<{ facts: SiteFacts; layer: ResearchLayer; generalPages?: ReadPage[] }> {
   const empty = (note: string): SiteFacts => ({
     pagesRead: 0, offerings: [], work: [], headings: [], stated: [], about: null, people: [], pages: [], conversion: null, notes: [note],
   });
@@ -473,6 +506,7 @@ export async function loadSiteFacts(
     const facts = buildSiteFacts(rows, domain);
 
     const p = (profile && typeof profile === "object" ? profile : {}) as {
+      name?: unknown;
       conversionUrl?: unknown;
       observedChecks?: { conversionUrl?: ObservedCheck | null } | null;
     };
@@ -483,16 +517,37 @@ export async function loadSiteFacts(
       domain,
       fetch: opts.fetch,
     });
-    facts.conversion = outcome.conversion;
+    const same = (a: string, b: string) => normaliseSiteUrl(a, domain) === normaliseSiteUrl(b, domain);
+    const own = { business: typeof p.name === "string" ? p.name : null, domain };
+    // The crawl's title and heading, with what the page itself said just now.
+    const known = (url: string, read: ReadPage | undefined): ReadPage | null => {
+      const stored = rows.find((r) => same(r.url, url));
+      if (!read && !stored) return null;
+      return withoutSiteName({ ...read, url, title: read?.title ?? stored?.title, h1: read?.h1 ?? stored?.h1 }, own);
+    };
+    // Only a shop's page is linked by its name: "Contact" is what a page is
+    // called, and "book a visit" is what the link to it should say.
+    const nameOf = (page: ReadPage | null) =>
+      page && shopPageKind(page.url) && classifyHref(page.url, domain) === "internal" ? ownPageName(page, { domain, others: rows }) : null;
+
+    const conversionPage = outcome.conversion ? known(outcome.conversion.url, outcome.page) : null;
+    const conversionName = nameOf(conversionPage);
+    facts.conversion = outcome.conversion && (conversionName ? { ...outcome.conversion, name: conversionName } : outcome.conversion);
     if (!outcome.conversion) facts.notes.push(outcome.note);
+    let briefPage: ReadPage | null = null;
     if (opts.brief?.conversionPath) {
-      const same = outcome.conversion && normaliseSiteUrl(outcome.conversion.url, domain) === normaliseSiteUrl(absoluteOnSite(opts.brief.conversionPath, domain) ?? "", domain);
-      const brief = same
-        ? { page: { url: outcome.conversion!.url, offering: opts.brief.offering?.trim() || null, check: outcome.conversion!.check }, note: null }
+      const isConversion = outcome.conversion && same(outcome.conversion.url, absoluteOnSite(opts.brief.conversionPath, domain) ?? "");
+      const brief = isConversion
+        ? { page: { url: outcome.conversion!.url, offering: opts.brief.offering?.trim() || null, check: outcome.conversion!.check }, note: null, read: outcome.page }
         : await resolveBriefPage({ path: opts.brief.conversionPath, offering: opts.brief.offering, domain, siteRead: facts.pagesRead > 0, fetch: opts.fetch });
-      facts.briefPage = brief.page;
+      briefPage = brief.page ? known(brief.page.url, brief.read) : null;
+      facts.briefPage = brief.page && describeBriefPage(brief.page, briefPage, { keyword: opts.keyword, name: nameOf(briefPage) });
       if (brief.note) facts.notes.push(brief.note);
     }
+    const topic = { query: opts.keyword ?? "", offering: opts.brief?.offering };
+    const generalPages = [briefPage, conversionPage].filter(
+      (page): page is ReadPage => page !== null && shopPageKind(page.url) === "catalogue" && pageIsFor(page, topic) === false,
+    );
     return {
       facts,
       layer: {
@@ -500,6 +555,7 @@ export async function loadSiteFacts(
         status: facts.pagesRead > 0 ? "ok" : "unavailable",
         detail: layerDetail(facts, outcome.conversion ? outcome.note : ""),
       },
+      generalPages,
     };
   } catch (err) {
     const facts = empty(`The business's pages could not be read (${err instanceof Error ? err.message : "unknown error"}).`);

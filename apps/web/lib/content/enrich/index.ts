@@ -24,9 +24,10 @@
 //
 // Every fixed string a step writes comes from the locale contract
 // (lib/i18n/locale). In a language the contract does not describe, the steps
-// that would have to write one - the table of contents, the charts, the call
-// to action - do nothing, the section images carry no style label, and the
-// report says which, once, in `warnings` and `language`.
+// that would have to write one - the table of contents, the charts - do
+// nothing, the call to action is the business's name and its links with no
+// sentence, the section images carry no style label, and the report says
+// which, once, in `warnings` and `language`.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { YouTubeVideo } from "@/lib/youtube/search";
@@ -113,6 +114,8 @@ export interface EnrichContext {
   businessName?: string | null;
   /** Where the call to action sends a ready reader: the site facts' verified conversion URL. */
   conversion?: string | null;
+  /** What that page calls itself, for the call to action in a language with no labels. */
+  conversionName?: string | null;
   /** The business's own page for this article's topic, for the call to action. */
   service?: { name: string; url: string } | null;
   /** The trust decision (lib/content/trust.ts): a reviewer line and a disclaimer for a sensitive topic. */
@@ -305,6 +308,7 @@ export async function enrichArticle(html: string, ctx: EnrichContext): Promise<E
         businessName,
         language: ctx.language,
         conversion: ctx.conversion,
+        conversionName: ctx.conversionName,
         service: ctx.service,
       }),
     { added: false },
@@ -336,15 +340,13 @@ export async function enrichArticle(html: string, ctx: EnrichContext): Promise<E
 
   const locale = resolveLocale(ctx.language);
   if (!locale.supported) {
-    const omitted = [
-      settings.tableOfContents && "table of contents",
-      settings.infographics && "charts",
-      settings.callToAction && "call to action",
+    const omitted = [settings.tableOfContents && "table of contents", settings.infographics && "charts"].filter(Boolean);
+    const said = [
+      omitted.length ? `${omitted.join(", ")} not added` : null,
+      cta.added ? "the closing section is the business's name and links with no sentence" : null,
+      "section images carry no style label",
     ].filter(Boolean);
-    warnings.push(
-      `${locale.name}: ${omitted.length ? `${omitted.join(", ")} not added, and ` : ""}` +
-        `section images carry no style label. Their wording exists for ${SUPPORTED_LANGUAGE_LIST} only.`,
-    );
+    warnings.push(`${locale.name}: ${said.join("; ")}. Their wording exists for ${SUPPORTED_LANGUAGE_LIST} only.`);
   }
 
   const report: EnrichmentReport = {

@@ -1,5 +1,6 @@
 import type { ScoringCheck } from "@/lib/seo/scoring";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { CHECK_LABEL } from "./score-summary";
 
 /**
  * "Why does this draft exist?"
@@ -41,29 +42,6 @@ type Props = {
  * colours anything under 25 green, so an unmeasured keyword reads as trivially
  * winnable. Em dash, always.
  */
-/**
- * Check ids are code identifiers. A reviewer should not have to read
- * `quotableStatistics` and translate.
- */
-const CHECK_LABEL: Record<string, string> = {
-  keywordInTitle: "Keyword in title",
-  titleLength: "Title length",
-  keywordDensity: "Keyword density",
-  headingStructure: "Heading structure",
-  metaDescriptionLength: "Meta description",
-  wordCount: "Word count",
-  readability: "Readability",
-  internalLinks: "Internal links",
-  answerFirst: "Answers in the first paragraph",
-  definitionBlock: "Standalone definition",
-  quotableStatistics: "Quotable figures",
-  sourcedClaims: "Figures carry a source",
-  questionHeadings: "Question-shaped headings",
-  scannableStructure: "Scannable paragraphs",
-  comparisonTable: "Comparison table",
-  outboundAuthority: "Outbound citations",
-  summaryBox: "Key takeaways box",
-};
 
 function CheckList({
   title,

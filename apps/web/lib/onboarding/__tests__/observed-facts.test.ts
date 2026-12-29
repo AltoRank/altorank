@@ -68,6 +68,20 @@ describe("observedFrom — pages at paths we guessed", () => {
   });
 });
 
+describe("checkSiteUrl", () => {
+  const url = `https://${DOMAIN}/hizmetler`;
+
+  it("returns the page only when asked, as much of it as had arrived, and says when that is not all", async () => {
+    const open = fakeFetch({ [url]: { body: "<title>Hizmetler</title><p>uzun</p>" } });
+    expect(await checkSiteUrl(url, DOMAIN, { fetch: open })).toEqual({ state: "verified", url, status: 200 });
+    expect(open.mock.calls[0][1]).not.toHaveProperty("partial");
+    expect(await checkSiteUrl(url, DOMAIN, { fetch: open, keep: 1_000 })).toEqual({ state: "verified", url, status: 200, html: "<title>Hizmetler</title><p>uzun</p>" });
+    // A slow page is answered for with what came in time, instead of not at all.
+    expect(open.mock.calls[1][1]).toMatchObject({ partial: true, maxBytes: 1_000 });
+    expect(await checkSiteUrl(url, DOMAIN, { fetch: open, keep: 24 })).toEqual({ state: "verified", url, status: 200, html: "<title>Hizmetler</title>", cut: true });
+  });
+});
+
 describe("verifyObservedUrl", () => {
   const verify = (proposed: string | null) => verifyObservedUrl(proposed, DOMAIN, observed, { fetch, now: NOW });
 

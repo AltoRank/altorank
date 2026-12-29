@@ -378,3 +378,112 @@ describe("a site no page of which was read, with an unconfirmed profile", () => 
     expect(read).toContain("assert only what its own pages below say");
   });
 });
+
+describe("the brief's page, by what it is", () => {
+  // A first article promised a catalogue of its own subject on two links to
+  // the page of everything the shop sells: the prompt had said that page was
+  // "for" the plan's offering. The shop here is invented.
+  const SHOP = "loja-verde.example";
+  const S = `https://${SHOP}`;
+  const profile = { name: "Loja Verde", conversionUrl: `${S}/catalogo` };
+  const brief = { conversionPath: `${S}/catalogo`, offering: "Catálogo de chá verde com aconselhamento personalizado" };
+  const product = (slug: string) => `<a href="/produto/${slug}">${slug.replace(/-/g, " ")}</a>`;
+  /** With the shop's menu: a page for its green teas, one for its coffees and one for its mugs. */
+  const listing = (title: string, slugs: string[]) => ({
+    body: `<title>${title} | Loja Verde</title><nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafes">Cafés</a><a href="/catalogo/canecas">Canecas</a></nav><main><h1>Catálogo</h1>${slugs.map(product).join("")}</main>`,
+  });
+  const stored = (path: string, title: string): SitePageRow => ({ url: `${S}${path}`, title: `${title} | Loja Verde`, h1: "Catálogo", page_type: "page", status: 200, extract: null });
+  const db = (rows: SitePageRow[]) => ({ from: () => ({ select: () => ({ eq() { return this; }, or() { return this; }, limit: async () => ({ data: rows, error: null }) }) }) }) as never;
+  const DRINKS = ["cafe-moido", "cafe-em-grao", "cacau-puro", "caneca-azul"];
+  const load = (routes: Parameters<typeof fakeFetch>[0], over: { rows?: SitePageRow[]; brief?: typeof brief; keyword?: string } = {}) =>
+    loadSiteFacts(db(over.rows ?? [stored("/catalogo", "Catálogo de bebidas"), stored("/catalogo/cafe", "Café")]), "ws", SHOP, profile, {
+      fetch: fakeFetch(routes), brief: over.brief ?? brief, keyword: over.keyword ?? "chá verde benefícios",
+    });
+
+  it("is general when it is known to be of everything: named, and without the offering", async () => {
+    const { facts, generalPages } = await load({ [`${S}/catalogo`]: listing("Catálogo de bebidas", DRINKS) });
+    // One request answers for both: the profile's page and the brief's are the same.
+    expect(facts.conversion).toMatchObject({ url: `${S}/catalogo`, name: "Catálogo de bebidas" });
+    expect(facts.briefPage).toMatchObject({ url: `${S}/catalogo`, name: "Catálogo de bebidas", offering: null, general: true });
+    expect(generalPages?.[0]).toMatchObject({ url: `${S}/catalogo` });
+
+    const p = buildSiteFactsSection(facts, { keyword: "chá verde benefícios" });
+    expect(p).toContain(`Where a reader who is ready should go: "Catálogo de bebidas", ${S}/catalogo (`);
+    expect(p).toContain(`The page the approved brief sends this article's reader to: "Catálogo de bebidas", ${S}/catalogo (`);
+    expect(p).toContain("It is the page of everything the shop sells, not one of this article's subject.");
+    expect(p).toContain(`- Link ${S}/catalogo only by its own name, "Catálogo de bebidas".`);
+    expect(p).toContain("- The brief's offering is a planning note: never use its wording as the text of a link, and do not\n  present it as something a page of the site holds.");
+    expect(p).not.toContain("aconselhamento personalizado");
+    expect(p).not.toContain("link that name, the first");
+  });
+
+  it("keeps the offering, and the product's name on the link, for a page that is for it", async () => {
+    const cha = { ...brief, conversionPath: `${S}/catalogo/cha` };
+    const { facts } = await load({ [`${S}/catalogo`]: listing("Catálogo", []), [`${S}/catalogo/cha`]: listing("Chá", ["cha-verde-100g", "cha-preto"]) }, { brief: cha });
+    expect(facts.briefPage).toMatchObject({ name: "Chá", offering: cha.offering });
+    expect(facts.briefPage).not.toHaveProperty("general");
+    expect(buildSiteFactsSection(facts)).toContain(`link that name, the first\n  time, to ${S}/catalogo/cha exactly as written.`);
+  });
+
+  it("reads far enough into the page to find its products", async () => {
+    // A shop's listing often starts behind 100 KB of styles and scripts.
+    const { body } = listing("Catálogo de bebidas", DRINKS);
+    const { facts } = await load({ [`${S}/catalogo`]: { body: body.replace("<main>", `<style>${"a{}".repeat(35_000)}</style><main>`) } });
+    expect(facts.briefPage).toMatchObject({ general: true });
+  });
+
+  it("leaves the plan's word for a page it saw only part of, or whose products go by names of their own", async () => {
+    const { body } = listing("Catálogo de bebidas", DRINKS);
+    const long = await load({ [`${S}/catalogo`]: { body: `${body}<script>${"x".repeat(2_000_000)}</script>` } });
+    expect(long.facts.briefPage).toMatchObject({ offering: brief.offering });
+    expect(long.generalPages).toEqual([]);
+    // The same for a page of its own, opened for the plan and not for the profile.
+    const other = { brief: { ...brief, conversionPath: `${S}/loja` } };
+    const whole = await load({ [`${S}/catalogo`]: { status: 404 }, [`${S}/loja`]: { body } }, other);
+    expect(whole.facts.briefPage).toMatchObject({ general: true });
+    const part = await load({ [`${S}/catalogo`]: { status: 404 }, [`${S}/loja`]: { body: `${body}<script>${"x".repeat(2_000_000)}</script>` } }, other);
+    expect(part.facts.briefPage).toMatchObject({ offering: brief.offering });
+    expect(part.facts.briefPage).not.toHaveProperty("general");
+    const named = listing("Catálogo", ["sencha", "gyokuro", "bancha"]);
+    const own = await load({ [`${S}/catalogo`]: { body: named.body.replace("</h1>", "</h1><p>Todo o nosso chá verde vem de pequenos produtores.</p>") } });
+    expect(own.facts.briefPage).not.toHaveProperty("general");
+    expect(own.generalPages).toEqual([]);
+  });
+
+  it("says nothing of a page that is not one of the shop's listings, or that it cannot tell by", async () => {
+    // A clinic: the link to its contact page says what the reader does there.
+    const contact = await load({ [`${S}/catalogo`]: { status: 404 }, [`${S}/contact`]: { body: "<title>Contact | Loja Verde</title><h1>Contact</h1>" } }, { rows: [stored("/contact", "Contact")], brief: { conversionPath: `${S}/contact`, offering: "Physiotherapy sessions" }, keyword: "back pain exercises" });
+    expect(contact.facts.briefPage).toEqual({ url: `${S}/contact`, offering: "Physiotherapy sessions", check: expect.any(String) });
+    expect(contact.generalPages).toEqual([]);
+    expect(buildSiteFactsSection(contact.facts)).not.toMatch(/its own name|"Contact"|not a page about/);
+    // A shop whose product addresses do not say so: its catalogue is not called anything it may not be.
+    const soy = await load({ [`${S}/catalogo`]: { body: `<title>Catálogo</title><main>${["soja", "cera", "pavio"].map((x) => `<a href="/catalogo/${x}">${x}</a>`).join("")}</main>` } });
+    expect(soy.facts.briefPage).toMatchObject({ offering: brief.offering, name: "Catálogo" });
+    expect(soy.facts.briefPage).not.toHaveProperty("general");
+    expect(soy.generalPages).toEqual([]);
+  });
+
+  it("names nothing after a page's title when the page is the whole site", async () => {
+    const one = await loadSiteFacts(db([]), "ws", SHOP, { name: "Loja Verde", conversionUrl: `${S}/` }, { fetch: fakeFetch({ [`${S}/`]: { body: "<title>Loja Verde | Lisboa</title><h2>Chás de todo o mundo</h2>" } }), brief: { conversionPath: `${S}/`, offering: "Chá verde" }, keyword: "chá verde" });
+    expect(one.facts.conversion).toEqual({ url: `${S}/`, check: expect.any(String) });
+    expect(one.facts.briefPage?.general).toBeUndefined();
+  });
+
+  it("says nothing about a page it could not read", async () => {
+    const { facts } = await load({ [`${S}/catalogo`]: { status: 429 } }, { rows: [] });
+    expect(facts.conversion).toBeNull();
+    const refused = await loadSiteFacts(db([]), "ws", SHOP, null, { fetch: fakeFetch({ [`${S}/produto/x`]: { status: 403 } }), brief: { conversionPath: "/produto/x", offering: "Chá" }, keyword: "chá verde" });
+    expect(refused.facts.briefPage).toMatchObject({ offering: "Chá" });
+    expect(refused.facts.briefPage).not.toHaveProperty("general");
+  });
+
+  it("tells every writer that a link says what it opens, and never to avoid the very words it asks for", () => {
+    const facts = buildSiteFacts(ROWS, DOMAIN);
+    facts.briefPage = { url: `https://${DOMAIN}/massage`, name: "Massage", offering: "sports massage", check: "answered" };
+    const p = buildSiteFactsSection(facts, { keyword: "sports massage" });
+    expect(p).toContain("- The words of a link say what the reader finds on the page it opens.");
+    expect(p).toContain(`to, for sports massage: "Massage"`);
+    expect(p).toContain("link that name, the first\n  time,");
+    expect(p).not.toMatch(/planning note|never use its wording|something a page of the site holds/);
+  });
+});

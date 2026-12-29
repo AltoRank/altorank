@@ -18,7 +18,9 @@ export function fakeFetch(routes: Record<string, Route> | Router) {
     const r = router(url, opts);
     if (r instanceof Error) throw r;
     if (!r) throw new FetchFailedError("the domain does not resolve", url);
-    const body = opts.method === "HEAD" ? "" : (r.body ?? "");
+    const whole = opts.method === "HEAD" ? "" : (r.body ?? "");
+    // Cut where the real one cuts.
+    const body = whole.slice(0, opts.maxBytes ?? whole.length);
     const buf = r.bodyBuffer ?? Buffer.from(body);
     const result: SafeFetchResult = {
       requestedUrl: url,
@@ -28,7 +30,7 @@ export function fakeFetch(routes: Record<string, Route> | Router) {
       body,
       bodyBuffer: buf,
       bytes: buf.length,
-      truncated: false,
+      truncated: body.length < whole.length,
       redirects: r.finalUrl && r.finalUrl !== url ? [{ url, status: 301, location: r.finalUrl }] : [],
       tlsUnverified: false,
       timeMs: 1,

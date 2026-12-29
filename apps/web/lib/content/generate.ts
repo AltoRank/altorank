@@ -1,4 +1,4 @@
-import { businessEvidence, removeUnsupportedBusinessClaims, businessClaimsNote } from "@/lib/content/business-claims";
+import { businessEvidence, removeUnsupportedBusinessClaims, businessClaimsNote, unnamedBusinessNote } from "@/lib/content/business-claims";
 import { assertAutonomousTopic, type Opportunity } from "@/lib/keyword-research/opportunity";
 import { selectArticleQuestions } from "@/lib/ai/article-questions";
 import { languageCodeOf } from "@/lib/keyword-research/locale";
@@ -41,6 +41,7 @@ import { spendClient } from "@/lib/billing/default-spend";
 import { currentSpendScope, isBudgetRefusal, withSpendScope, type SpendScope } from "@/lib/billing/spend-scope";
 import { fetchKnownPages } from "@/lib/linking/targets";
 import { loadSiteFacts } from "@/lib/content/site-facts";
+import { describeGeneralLinks, generalLinkNote } from "@/lib/content/link-text";
 import { siteFactUrls } from "@/lib/ai/prompts";
 import { figureReviewNote } from "@/lib/seo/source-figures";
 import { matchingOfferings, topicLinkNote } from "@/lib/content/topic-pages";
@@ -901,6 +902,7 @@ async function writeArticle(
           // The brief's page for this article's product, offered to the writer
           // as a link when it checks out (or the site refuses every read).
           brief: topicBrief ? { conversionPath: topicBrief.conversionPath ?? null, offering: topicBrief.offering ?? null } : null,
+          keyword,
         });
 
     // In outline mode the related-keyword lookup is not on the way to the
@@ -1342,6 +1344,26 @@ async function writeArticle(
       return cleaned;
     });
 
+    // A link to the page of everything a shop sells does not call it one
+    // product's. Not on a rewrite: its links and their words are the
+    // published page's own.
+    let linkTextNote: string | null = null;
+    if (!refreshOf && siteFacts?.generalPages?.length) {
+      const pages = siteFacts.generalPages;
+      await enhance("shop link text", async (html) => {
+        const { html: described, miscalled } = describeGeneralLinks(html, {
+          domain: workspace.domain,
+          business: site?.name,
+          topic: { query: keyword, offering: topicBrief?.offering ?? null },
+          pages,
+          ownerAnchors: linkTargets,
+        });
+        linkTextNote = generalLinkNote(miscalled);
+        if (miscalled.length) console.warn(`[generate] ${miscalled.length} link(s) called the shop's page of everything one product's`);
+        return described;
+      });
+    }
+
     // Open every outbound link once. The brief asks for real URLs and a model
     // produces plausible ones; a 404 is unwrapped to its text and everything
     // else is recorded so the audit tab can say what answered. No API cost,
@@ -1383,6 +1405,7 @@ async function writeArticle(
         settings: outputSettings,
         research: research as unknown as Record<string, unknown>,
         conversion: siteFacts?.facts.conversion?.url ?? null,
+        conversionName: siteFacts?.facts.conversion?.name ?? null,
         service: topicPages[0] ?? null,
         trust,
         // The images get what is left before the steps after them, and
@@ -1429,6 +1452,7 @@ async function writeArticle(
     // fact check reads the draft, and are listed for the reviewer
     // (lib/content/business-claims.ts). Not on a rewrite: the page it keeps
     // is the owner's own words.
+    let unnamedNote: string | null = null;
     if (!refreshOf) {
       const evidence = businessEvidence({
         domain: workspace.domain,
@@ -1447,6 +1471,7 @@ async function writeArticle(
         research.businessClaims = cleaned.removed;
         console.warn(`[generate] removed ${cleaned.removed.length} unsupported business claim(s): ${cleaned.removed.map((r) => r.kind).join(", ")}`);
       }
+      unnamedNote = unnamedBusinessNote(processedHtml, evidence);
     }
 
     // Two passes: the first asks whether each figure is attributed, the second
@@ -1469,6 +1494,8 @@ async function writeArticle(
     if (figureNote) reviewNotes.push(figureNote);
     const businessNote = businessClaimsNote(research.businessClaims ?? []);
     if (businessNote) reviewNotes.push(businessNote);
+    if (unnamedNote) reviewNotes.push(unnamedNote);
+    if (linkTextNote) reviewNotes.push(linkTextNote);
     const linkNote = topicLinkNote(topicPages, processedHtml);
     if (linkNote) reviewNotes.push(linkNote);
     if (!refreshOf) {

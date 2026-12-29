@@ -145,15 +145,22 @@ export interface SiteFacts {
   people: Array<{ name: string; role: string | null; source: string; from?: "structured-data" }>;
   /** Its section pages (services, portfolio, about, contact, pricing), which exist. */
   pages: Array<{ role: string; name: string; url: string }>;
-  /** Where a ready reader should go, and how that was checked. Null when nothing could be. */
-  conversion: { url: string; check: string } | null;
+  /**
+   * Where a ready reader should go, and how that was checked. Null when
+   * nothing could be. `name` is what a shop's page calls itself.
+   */
+  conversion: { url: string; check: string; name?: string | null } | null;
   /**
    * The page the approved brief sends this article's reader to
    * (`Opportunity.conversionPath`) and the offering it names, checked now
    * (lib/content/site-facts.ts). Null or absent when there is no brief, the
    * brief only names the homepage, or the page is gone.
+   *
+   * `general`: the page was read, and it is of everything the shop sells, not
+   * of the offering (`pageIsFor`), so `offering` is null - it is this page's
+   * in the plan only - and the writer links it by its own `name`.
    */
-  briefPage?: { url: string; offering: string | null; check: string } | null;
+  briefPage?: { url: string; offering: string | null; check: string; name?: string | null; general?: boolean } | null;
   notes: string[];
 }
 
