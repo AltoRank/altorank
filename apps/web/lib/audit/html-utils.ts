@@ -73,6 +73,42 @@ export const decode = (s: string): string =>
 /** Drop all tags and decode what is left. */
 export const stripTags = (s: string): string => decode(s.replace(/<[^>]+>/g, " "));
 
+/** One tag, a `>` between quotes included; to its first `>` where a quote is left open. */
+export const TAG = /<(?:"[^"]*"|'[^']*'|[^'"<>])*>|<[^<>]*>/g;
+/** Whether a tag ends an element, and the element's name: not one that never holds text, and has no end. */
+const ELEMENT = /^<(\/?)(?!(?:img|br|wbr|hr|input)\b)([a-z][\w-]*)/;
+/** Written for a screen reader alone, or kept from one. */
+const ASIDE = /\sclass\s*=\s*(?:"[^"]*|'[^']*|[^\s"'>]*)(?:visually-?hidden|(?<!not-)sr-only|screen-reader)|\saria-hidden\s*=\s*["']?true/i;
+
+/**
+ * What a page's heading calls it, from the heading's inner HTML.
+ *
+ * Shopify's own themes write `<span class="visually-hidden">Collection: </span>Candles`,
+ * and others put the number of products beside the name, or the name twice, for
+ * a phone and for a wide screen: a link to that page says "Candles". A heading
+ * that is all hidden is still the page's name.
+ */
+export function headingText(inner: string): string {
+  const parts: string[] = [];
+  let from = 0;
+  let aside = { name: "", depth: 0 };
+  for (const tag of inner.matchAll(TAG)) {
+    const [, end, name] = tag[0].toLowerCase().match(ELEMENT) ?? [];
+    if (aside.depth) {
+      if (name === aside.name) aside.depth += end ? -1 : 1;
+    } else {
+      parts.push(inner.slice(from, tag.index));
+      if (name && !end && ASIDE.test(tag[0])) aside = { name, depth: 1 };
+    }
+    from = tag.index + tag[0].length;
+  }
+  parts.push(inner.slice(from));
+  // Left open: nothing says where it would end.
+  const said = aside.depth ? [] : parts.map(decode).filter(Boolean);
+  if (!said.length) return decode(inner.replace(TAG, " "));
+  return said.every((part) => part === said[0]) ? said[0] : said.join(" ");
+}
+
 /** Resolve a possibly-relative URL against a base, returning undefined if invalid. */
 export function absoluteUrl(href: string, base: string): string | undefined {
   try {

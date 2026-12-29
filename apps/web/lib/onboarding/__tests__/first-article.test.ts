@@ -117,6 +117,19 @@ describe("toFirstArticleCard", () => {
     expect(JSON.stringify(card("nothing_to_check"))).not.toContain(INTRO);
   });
 
+  // In a language with no labels the closing is the business's name alone,
+  // and only the outline can tell it from a section.
+  it("marks the closing heading the outline was given, so it is not listed as a section", () => {
+    const content = { type: "doc", content: [h(2, "Como escolher"), p(text("x")), h(2, "Loja Verde"), p(text("y"))] };
+    const outlined = { outline: { version: 1, title: "T", sections: ["Como escolher"], closing: "Loja Verde", targetWordCount: 900, sources: [], model: "m", createdAt: "" } };
+    const opts = { domain: "loja-verde.example", scheduledDate: null, more: 0 };
+    expect(toFirstArticleCard({ ...row, content, instructions_snapshot: outlined }, opts).closing).toBe("Loja Verde");
+    expect(toFirstArticleCard({ ...row, content }, opts)).not.toHaveProperty("closing");
+    // A section that carries the name is a section, whatever closes the outline.
+    const reordered = { type: "doc", content: [h(2, "Loja Verde"), p(text("x")), h(2, "Como escolher"), p(text("y"))] };
+    expect(toFirstArticleCard({ ...row, content: reordered, instructions_snapshot: outlined }, opts)).not.toHaveProperty("closing");
+  });
+
   it("says nothing about a verdict it does not recognise", () => {
     expect(toFirstArticleCard({ ...row, fact_check_verdict: null }, { domain: null, scheduledDate: null, more: 0 }).verdict).toBeNull();
   });
@@ -139,13 +152,14 @@ function fakeClient(opts: {
     from(table: string) {
       const filters: Record<string, unknown> = {};
       let denied = false;
+      let columns: string[] = [];
       const q: Record<string, unknown> = {};
       const chain = () => q;
       const deny = (col: string) => {
         if (table === "articles" && /\b(content|meta_description)\b/.test(col)) denied = true;
       };
       Object.assign(q, {
-        select: (c: string, o?: { head?: boolean }) => (deny(c), (filters.head = o?.head ?? false), q),
+        select: (c: string, o?: { head?: boolean }) => (deny(c), (columns = c.split(",").map((x) => x.trim())), (filters.head = o?.head ?? false), q),
         eq: (col: string, v: unknown) => ((filters[col] = v), q),
         in: chain,
         not: (col: string) => (deny(col), q),
@@ -160,8 +174,8 @@ function fakeClient(opts: {
             return Promise.resolve({ count: opts.drafting ?? 0, error: null }).then(ok);
           }
           if (opts.error) return Promise.resolve({ data: null, count: null, error: { message: opts.error } }).then(ok);
-          // What the client may see: the rows without their text.
-          const rows = (opts.written ?? []).map(({ content: _content, ...rest }) => (void _content, rest));
+          // What the client may see, and only what it asked for: the rows without their text.
+          const rows = (opts.written ?? []).map((row) => Object.fromEntries(Object.entries(row).filter(([col]) => col !== "content" && columns.includes(col))));
           return Promise.resolve({ data: rows.slice(0, 1), count: rows.length, error: null }).then(ok);
         },
       });
@@ -180,6 +194,13 @@ describe("loadFirstArticle", () => {
     const fact = await loadFirstArticle(fakeClient({ written, entry: { scheduled_date: "2026-10-02" } }), "ws", "acme-agency.example");
     expect(fact.writing).toBe(false);
     expect(fact.article).toMatchObject({ id: "a1", scheduledDate: "2026-10-02", more: 1, outline: ["Neden önemli", "Nasıl başlanır"] });
+  });
+
+  it("knows the closing heading of an article whose language has no words for one", async () => {
+    const content = { type: "doc", content: [h(2, "Como escolher"), p(text("x")), h(2, "Loja Verde"), p(text("y"))] };
+    const instructions_snapshot = { outline: { version: 1, title: "T", sections: ["Como escolher"], closing: "Loja Verde", targetWordCount: 900, sources: [], model: "m", createdAt: "" } };
+    const fact = await loadFirstArticle(fakeClient({ written: [{ ...written[0], content, instructions_snapshot }] }), "ws", "loja-verde.example");
+    expect(fact.article).toMatchObject({ outline: ["Como escolher", "Loja Verde"], closing: "Loja Verde" });
   });
 
   it("says so when the article is not on the calendar, rather than guessing a day", async () => {

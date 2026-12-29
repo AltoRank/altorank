@@ -67,6 +67,17 @@ describe("buildSystemPrompt — the site the article is for", () => {
     expect(p).toContain("State nothing about the business beyond what is written here");
   });
 
+  // Every rule said what may not be said of the business, and none that it
+  // must be named: a shop's first article never said whose it was.
+  it("asks for the business's name in the article's own text, in any language", () => {
+    for (const language of ["English", "Portuguese"]) {
+      expect(buildSystemPrompt({ keyword: "x", site, language })).toContain("- Say the business's name, AltoRank, in the article's own text at least once");
+    }
+    expect(buildSystemPrompt({ keyword: "x", site: { ...site, name: " " } })).not.toContain("Say the business's name");
+    // A refresh keeps the published article's own words.
+    expect(buildSystemPrompt({ keyword: "x", site, refreshOf: { existingHtml: "<p>x</p>", brief: "b" } })).not.toContain("Say the business's name");
+  });
+
   it("puts the site before the owner's brief and the research", () => {
     const p = buildSystemPrompt({ keyword: "x", site, brief: { answers, instructions: "Keep it short." } });
     expect(p.indexOf("ABOUT THE SITE")).toBeLessThan(p.indexOf("WHAT THE SITE OWNER TOLD US"));

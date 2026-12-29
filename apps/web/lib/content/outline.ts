@@ -29,7 +29,7 @@ import { askStructured, extractJson, type AskModel, type SpendSink } from "@/lib
 import { resolveLocale, foldCase } from "@/lib/i18n/locale";
 import { faqPlan, fitTitle } from "@/lib/content/on-page";
 import { decodeEntities } from "@/lib/audit/html-utils";
-import { normaliseDomain } from "@/lib/seo/links";
+import { closingHeading } from "@/lib/content/enrich/cta";
 import { anthropicModel } from "@/lib/ai/models";
 
 export const OUTLINE_VERSION = 1;
@@ -100,16 +100,11 @@ export interface OutlineInput {
 
 /**
  * The heading enrichment's call to action will carry, or null when it will
- * add none: the same rules `addCallToAction` applies (on, a domain, a
- * language the contract describes).
+ * add none: the call to action's own rule (`closingHeading`), so the outline
+ * the owner sees cannot promise a different one.
  */
 export function predictedClosing(input: { domain: string | null | undefined; language: string | null | undefined; businessName?: string | null; enabled?: boolean }): string | null {
-  if (input.enabled === false) return null;
-  const host = normaliseDomain(input.domain);
-  if (!host) return null;
-  const locale = resolveLocale(input.language);
-  if (!locale.supported) return null;
-  return locale.labels.learnMore(input.businessName?.trim() || host);
+  return closingHeading(input);
 }
 
 /** The URLs research offered the writer to cite: pages stating a figure, on public or own sites. */

@@ -313,15 +313,16 @@ export function buildSiteFactsSection(facts: SiteFacts, topic?: { keyword: strin
   const briefPage = facts.briefPage && facts.briefPage.url !== facts.conversion?.url ? facts.briefPage : null;
   lines.push(
     facts.conversion
-      ? `Where a reader who is ready should go: ${facts.conversion.url} (${facts.conversion.check}).`
+      ? `Where a reader who is ready should go: ${facts.conversion.name ? `"${facts.conversion.name}", ` : ""}${facts.conversion.url} (${facts.conversion.check}).`
       : "Where a reader who is ready should go: NO PAGE COULD BE CONFIRMED. Do not link to a contact, " +
           "pricing or booking page and do not write a path such as /contact; point the reader to the " +
           `business by name instead${briefPage ? ", or to the brief's page below" : ""}.`,
   );
   if (facts.briefPage) {
+    const { url, offering, check, name, general } = facts.briefPage;
     lines.push(
-      `The page the approved brief sends this article's reader to${facts.briefPage.offering ? `, for ${facts.briefPage.offering}` : ""}: ` +
-        `${facts.briefPage.url} (${facts.briefPage.check}).`,
+      `The page the approved brief sends this article's reader to${offering ? `, for ${offering}` : ""}: ` +
+        `${name ? `"${name}", ` : ""}${url} (${check}).${general ? " It is the page of everything the shop sells, not one of this article's subject." : ""}`,
     );
   }
   for (const note of facts.notes) lines.push(`Note: ${note}`);
@@ -353,15 +354,26 @@ export function buildSiteFactsSection(facts: SiteFacts, topic?: { keyword: strin
           "  the homepage from the body: the closing section already points the reader to the business.",
         ]
       : []),
+    "- The words of a link say what the reader finds on the page it opens.",
     ...(facts.conversion
-      ? [`- Where the article tells a ready reader what to do next, link ${facts.conversion.url} exactly as written.`]
+      ? [`- Where the article tells a ready reader what to do next, link ${facts.conversion.url} exactly as written${facts.conversion.name ? `, as "${facts.conversion.name}"` : ""}.`]
       : []),
-    ...(facts.briefPage
+    // A shop's first article put the brief's offering, "X catalogue with
+    // personalised advice", on two links to the page of everything it sells.
+    // For any other page the offering may be the very name to link.
+    ...(facts.briefPage?.general
       ? [
-          "- Where the article names the product or service that page is for, link that name, the first",
-          `  time, to ${facts.briefPage.url} exactly as written.`,
+          `- Link ${facts.briefPage.url} only by its own name${facts.briefPage.name ? `, "${facts.briefPage.name}"` : ""}. Never put this article's subject on that`,
+          "  link, and do not write that the page holds a range, a category or advice on the subject.",
+          "- The brief's offering is a planning note: never use its wording as the text of a link, and do not",
+          "  present it as something a page of the site holds.",
         ]
-      : []),
+      : facts.briefPage
+        ? [
+            "- Where the article names the product or service that page is for, link that name, the first",
+            `  time, to ${facts.briefPage.url} exactly as written.`,
+          ]
+        : []),
   );
   return lines.join("\n");
 }
@@ -665,6 +677,15 @@ export function buildSystemPrompt(prompt: ArticlePrompt): string {
       facts
         ? "- The section below, from the business's own pages, says how to bring the business in."
         : "- Mention the site where it is genuinely relevant, at most a few times, never as a sales pitch.",
+      // A shop's first article never said whose it was: every rule here
+      // bounded what may be said of the business, and none asked for its name.
+      ...(site.name?.trim() && !prompt.refreshOf
+        ? [
+            `- Say the business's name, ${site.name.trim()}, in the article's own text at least once: in a sentence that`,
+            `  helps the reader decide what to do or buy next. "We" does not name it${prompt.output?.callToAction === false ? "." : ", and neither does the closing"}`,
+            ...(prompt.output?.callToAction === false ? [] : ["  section the site adds after you write."]),
+          ]
+        : []),
       `- State nothing about the business beyond what is written here${facts ? " and in the section below" : ""}: no features,`,
       "  prices, clients, results, history or comparisons the description does not",
       "  make. If the article needs a claim about the business that is not here,",

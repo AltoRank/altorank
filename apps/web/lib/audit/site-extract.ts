@@ -25,7 +25,7 @@
 //
 // Pure functions over one HTML string. Nothing here fetches.
 
-import { decode, decodeEntities, stripTags } from "./html-utils";
+import { decode, decodeEntities, headingText, stripTags } from "./html-utils";
 import { extractMainContent } from "./markdown";
 import { jsonLdBlocks } from "../public-tools/html";
 
@@ -681,6 +681,8 @@ function linksIn(mainHtml: string, pageUrl: string, opts: { external: boolean })
   return out;
 }
 
+const H1 = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i;
+
 /**
  * The part of one fetched page the writer can use, or null when the page is
  * not the home, services, portfolio, about, contact or pricing page.
@@ -695,10 +697,8 @@ export function extractSitePage(
 ): SitePageExtract | null {
   if (!html) return null;
   const main = extractMainContent(html).html;
-  const h1 = opts.h1 ?? (() => {
-    const m = main.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i) ?? html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
-    return m ? stripTags(m[1]) || null : null;
-  })();
+  const heading = main.match(H1)?.[1];
+  const h1 = opts.h1 ?? (headingText(heading ?? html.match(H1)?.[1] ?? "") || null);
   const title = opts.title ?? (() => {
     const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     return m ? stripTags(m[1]) || null : null;
@@ -708,9 +708,11 @@ export function extractSitePage(
   if (!decided) return null;
 
   const { role, roleFrom, detail } = decided;
-  // The page's own heading is its name, already kept; the text starts after it.
+  // The page's own heading is its name, already kept; the text starts after
+  // all of it, what only a screen reader is told included.
   const bodyText = stripTags(main);
-  const mainText = h1 && bodyText.startsWith(h1) ? bodyText.slice(h1.length).trim() : bodyText;
+  const written = stripTags(heading ?? "");
+  const mainText = bodyText.startsWith(written) ? bodyText.slice(written.length).trim() : bodyText;
   // The homepage counts as an index: on a one-page site its sections are the
   // services and the portfolio, and its headings are the only outline of them.
   const index = !detail && (role === "offering" || role === "work" || role === "pricing" || role === "home");

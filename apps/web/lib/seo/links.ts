@@ -74,6 +74,13 @@ export function classifyHref(href: string, siteDomain: string | null | undefined
   return "internal";
 }
 
+/**
+ * One whole link: its attributes, a `>` between quotes included, and what is
+ * in it, never past the next `<a`. A draft can hold a link that is not closed
+ * (below), and the one after it is not its text.
+ */
+export const WHOLE_LINK = /<a\b((?:"[^"]*"|'[^']*'|[^'"<>])*)>((?:(?!<a\b)[\s\S])*?)<\/a\s*>/gi;
+
 /** Every `<a>` in `html`, with its decoded href and visible text. */
 export function extractLinks(html: string, siteDomain: string | null | undefined): LinkRef[] {
   const out: LinkRef[] = [];

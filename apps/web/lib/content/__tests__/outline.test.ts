@@ -67,10 +67,13 @@ describe("planOutline", () => {
     expect(outline!.sections).toEqual(["Key takeaways", "A?", "B", "C"]);
   });
 
-  it("predicts no closing heading in a language the locale contract does not describe, or with the call to action off", () => {
-    expect(predictedClosing({ domain: "acme.example", language: "xx" })).toBeNull();
+  it("predicts the closing heading enrichment will write, and none with the call to action off", () => {
     expect(predictedClosing({ domain: "acme.example", language: "en", enabled: false })).toBeNull();
+    expect(predictedClosing({ domain: null, language: "en" })).toBeNull();
     expect(predictedClosing({ domain: "acme.example", language: "en" })).toMatch(/acme\.example/);
+    // No labels to write a sentence with: the business's name is the heading.
+    expect(predictedClosing({ domain: "acme.example", language: "xx" })).toBe("acme.example");
+    expect(predictedClosing({ domain: "acme.example", language: "pt", businessName: "Loja Verde" })).toBe("Loja Verde");
   });
 
   it("tells the writer every heading, word for word, in order", () => {

@@ -84,6 +84,15 @@ describe("a phone number saved as the conversion page is used, never dropped", (
   });
 });
 
+describe("conversionLinkText", () => {
+  it("prints an address as people read it, in any script", () => {
+    expect(conversionLinkText("https://www.shop.example/%E3%81%8A%E5%95%8F%E3%81%84%E5%90%88%E3%82%8F%E3%81%9B/")).toBe("shop.example/お問い合わせ");
+    expect(conversionLinkText("https://shop.example/%D9%88%D8%A7%D8%AA%D8%B3")).toBe("shop.example/واتس");
+    // As it was saved, where the codes are broken.
+    expect(conversionLinkText("https://shop.example/50%-off")).toBe("shop.example/50%-off");
+  });
+});
+
 describe("the call to action points where a ready reader should go", () => {
   const body = "<h2>Which one?</h2><p>It depends on the injury.</p>";
 
@@ -109,5 +118,8 @@ describe("the call to action points where a ready reader should go", () => {
   it("writes the contact line in the article's language", () => {
     const { html } = addCallToAction(body, { domain: DOMAIN, businessName: "Acme Fizyo", language: "tr", conversion: `${O}/iletisim` });
     expect(html).toContain(`İletişim: <a href="${O}/iletisim">${DOMAIN}/iletisim</a>.`);
+    // Without its codes in the text, and with them in the address.
+    const coded = addCallToAction(body, { domain: DOMAIN, businessName: "Acme Fizyo", language: "tr", conversion: `${O}/ileti%C5%9Fim%3Cb%3E` });
+    expect(coded.html).toContain(`İletişim: <a href="${O}/ileti%C5%9Fim%3Cb%3E">${DOMAIN}/iletişim&lt;b&gt;</a>.`);
   });
 });

@@ -106,7 +106,9 @@ export function articleOutline(html: string): string[] {
 /**
  * Whether a heading is the closing call to action enrichment adds, in any
  * language the contract describes: "Learn more about X", "Scopri di più su X"
- * and the rest, whatever X is.
+ * and the rest, whatever X is. In a language it does not describe the closing
+ * is the business's name alone, which only the article's own outline can tell
+ * from a section (`toFirstArticleCard`).
  */
 export function isClosingHeading(heading: string): boolean {
   const h = heading.trim();
@@ -143,6 +145,8 @@ export function toFirstArticleCard(
     word_count: number | null;
     fact_check_verdict: string | null;
     fact_checks?: { unchecked?: unknown } | null;
+    /** Holds the outline the article was written to, and so the closing heading it was given. */
+    instructions_snapshot?: unknown;
     content: unknown;
   },
   opts: { domain: string | null | undefined; scheduledDate: string | null; more: number; verdict?: unknown; volume?: number | null },
@@ -156,7 +160,7 @@ export function toFirstArticleCard(
     keyword: row.keyword ?? "",
     scheduledDate: opts.scheduledDate,
     outline,
-    ...(last && isClosingHeading(last) ? { closing: last } : {}),
+    ...(last && (last === outlineOf(row.instructions_snapshot)?.closing || isClosingHeading(last)) ? { closing: last } : {}),
     wordCount: row.word_count ?? 0,
     sources: sourcesCited(html, opts.domain),
     verdict: VERDICTS.has(row.fact_check_verdict ?? "") ? (row.fact_check_verdict as FirstArticleVerdict) : null,
@@ -215,7 +219,7 @@ export async function loadFirstArticle(
   const [written, writing] = await Promise.all([
     supabase
       .from("articles")
-      .select("id, title, keyword, keyword_id, word_count, fact_check_verdict", { count: "exact" })
+      .select("id, title, keyword, keyword_id, word_count, fact_check_verdict, instructions_snapshot", { count: "exact" })
       .eq("workspace_id", workspaceId)
       .in("status", WRITTEN)
       // A written article has words; the text itself is not a column this
