@@ -259,8 +259,9 @@ export async function readShopStock(input: ShopInput): Promise<ShopStock | null>
     };
     const links = common((o) => o.links);
     const scripts = common((o) => o.scripts);
-    /** Not what the site has on every listing, unless this one has it once more: the only candle, and a favourite. */
+    /** How often the others link to a page. */
     const usual = (key: string) => middle(others.map((o) => o.times.get(key) ?? 0));
+    /** Not what the site has on every listing, unless this one has it once more: its only product, and one of the favourites. */
     const ownOf = (o: Listing) => productsOn(o).filter((p) => !links.has(p.key) || (o.times.get(p.key) ?? 0) > usual(p.key));
     const own = ownOf(l);
     const typical = middle(others.map((o) => productsOn(o).length));
