@@ -9,27 +9,62 @@
 // 2026-10-27) did not. Comments are removed first, so a
 // commented-out tag is not reported as present.
 
-import { decode, decodeEntities, stripTags } from "@/lib/audit/html-utils";
+// The site check reads homepages through this file, also from the CLI and the
+// MCP server, so the import is relative: tsx does not resolve the @/ alias.
+import { decode, decodeEntities, stripTags } from "../audit/html-utils";
 
 export { decode, stripTags };
 
-/** Everything between `<` and `>` of a start tag, quotes respected. */
-const ATTRS = `((?:[^>"']|"[^"]*"|'[^']*')*)`;
+/** `html` without its comments, or without its scripts and styles as well. */
+function strip(html: string, scriptsToo: boolean): string {
+  const opening = /<!--|<(script|style)(?=[\s/>])/gi;
+  let out = "";
+  let kept = 0;
+  for (let m; (m = opening.exec(html)); ) {
+    const closing = m[1] ? new RegExp(`</${m[1]}\\s*>`, "gi") : /-->/g;
+    closing.lastIndex = m[1] ? opening.lastIndex : m.index + 2; // "<!-->" is a whole comment
+    if (!closing.exec(html)) break;
+    if (!m[1] || scriptsToo) {
+      out += html.slice(kept, m.index);
+      kept = closing.lastIndex;
+    }
+    opening.lastIndex = closing.lastIndex;
+  }
+  return out + html.slice(kept);
+}
 
+/** Comments out. A `<!--` inside a script or style is text there, and stays. */
 export function stripComments(html: string): string {
-  return html.replace(/<!--[\s\S]*?-->/g, "");
+  return strip(html, false);
+}
+
+/** Comments, scripts and styles out, so a tag in a JavaScript string is not reported as the page's own. */
+export function stripScripts(html: string): string {
+  return strip(html, true);
+}
+
+/**
+ * One attribute, as a browser reads it: a quote opens a value only right after
+ * the "=". The stray one in `content="15" pumps"` then ends with its own tag,
+ * where pairing quotes would swallow the tags after it.
+ */
+const ATTRIBUTE = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
+
+/** The attributes from `at`, just past a tag's name, and where the tag ends: 0 when it never does. */
+function readTag(html: string, at: number): { attrs: Record<string, string>; end: number } {
+  const attrs: Record<string, string> = {};
+  ATTRIBUTE.lastIndex = at;
+  for (let m; (m = ATTRIBUTE.exec(html)); at = ATTRIBUTE.lastIndex) {
+    const name = m[1].toLowerCase();
+    if (Object.hasOwn(attrs, name)) continue; // the first occurrence wins, as in a browser
+    attrs[name] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
+  }
+  return { attrs, end: html.indexOf(">", at) + 1 };
 }
 
 /** Lower-cased attribute names to entity-decoded values. A bare attribute maps to "". */
 export function parseAttributes(inside: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const re = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-  for (const m of inside.matchAll(re)) {
-    const name = m[1].toLowerCase();
-    if (name in out) continue; // the first occurrence wins, as in a browser
-    out[name] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
-  }
-  return out;
+  return readTag(inside, 0).attrs;
 }
 
 export interface Tag {
@@ -40,8 +75,15 @@ export interface Tag {
 
 /** Every start tag `<name ...>`. For void elements (meta, link, base, html). */
 export function findTags(html: string, name: string): Tag[] {
-  const re = new RegExp(`<${name}(?=[\\s/>])${ATTRS}>`, "gi");
-  return [...html.matchAll(re)].map((m) => ({ attrs: parseAttributes(m[1].replace(/\/$/, "")), index: m.index ?? 0 }));
+  const out: Tag[] = [];
+  const opening = new RegExp(`<${name}(?=[\\s/>])`, "gi");
+  for (let m; (m = opening.exec(html)); ) {
+    const { attrs, end } = readTag(html, opening.lastIndex);
+    if (!end) break;
+    out.push({ attrs, index: m.index });
+    opening.lastIndex = end;
+  }
+  return out;
 }
 
 export interface Element extends Tag {
@@ -50,8 +92,25 @@ export interface Element extends Tag {
 
 /** Every `<name ...>inner</name>`. Not nested-aware: fine for a, title, h1, script. */
 export function findElements(html: string, name: string): Element[] {
-  const re = new RegExp(`<${name}(?=[\\s>])${ATTRS}>([\\s\\S]*?)</${name}\\s*>`, "gi");
-  return [...html.matchAll(re)].map((m) => ({ attrs: parseAttributes(m[1]), inner: m[2], index: m.index ?? 0 }));
+  const out: Element[] = [];
+  const opening = new RegExp(`<${name}(?=[\\s>])`, "gi");
+  const closing = new RegExp(`</${name}\\s*>`, "gi");
+  for (let m; (m = opening.exec(html)); ) {
+    const { attrs, end } = readTag(html, opening.lastIndex);
+    closing.lastIndex = end;
+    const close = end ? closing.exec(html) : null;
+    if (!close) break;
+    out.push({ attrs, inner: html.slice(end, close.index), index: m.index });
+    opening.lastIndex = closing.lastIndex;
+  }
+  return out;
+}
+
+/** The text of every JSON-LD block, ready for JSON.parse. Whether it is valid is the caller's question. */
+export function jsonLdBlocks(html: string): string[] {
+  return findElements(stripComments(html), "script")
+    .filter((s) => (s.attrs.type ?? "").trim().toLowerCase() === "application/ld+json")
+    .map((s) => s.inner.trim().replace(/^<!\[CDATA\[|\]\]>$/g, ""));
 }
 
 /** The <head> part: up to </head>, or up to <body> when the close tag is missing. */

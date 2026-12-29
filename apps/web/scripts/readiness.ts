@@ -34,6 +34,7 @@ import {
   type ReadinessFinding,
   type ReadinessResult,
 } from "../lib/audit/agent-readiness";
+import { sortFindings } from "../lib/audit/readiness-findings";
 import { proposeSchema, renderJsonLd, type ProposalSet } from "../lib/audit/schema-generator";
 import { htmlToMarkdown, buildLlmsTxt, type MarkdownResult } from "../lib/audit/markdown";
 
@@ -101,15 +102,16 @@ function renderReport(
   md: MarkdownResult,
   artifacts: Artifact[],
 ): string {
-  const blocking = readiness.findings.filter((f) => !f.passed && f.severity !== "low");
-  const minor = readiness.findings.filter((f) => !f.passed && f.severity === "low");
-  const passed = readiness.findings.filter((f) => f.passed);
+  const { failed, unread, passed } = sortFindings(readiness.findings);
+  const blocking = failed.filter((f) => f.severity !== "low");
+  const minor = failed.filter((f) => f.severity === "low");
 
   const out: string[] = [
     `# Agent readiness: ${domain}`,
     "",
     `**Score ${readiness.score}/100** (${scoreLabel(readiness.score)}), ` +
-      `${passed.length} of ${readiness.findings.length} checks passed.`,
+      `${passed.length} of ${passed.length + failed.length} checks passed` +
+      (unread.length ? `, ${unread.length} could not be read.` : "."),
     "",
   ];
 
@@ -120,6 +122,9 @@ function renderReport(
   }
   if (minor.length) {
     out.push("## Minor", "", ...minor.map(line), "");
+  }
+  if (unread.length) {
+    out.push("## Could not be checked", "", ...unread.map(line), "");
   }
   out.push("## Already in place", "", ...passed.map(line), "");
 
@@ -213,7 +218,8 @@ async function main(): Promise<void> {
   await mkdir(join(runDir, "schema"), { recursive: true });
   const artifacts: Artifact[] = [];
 
-  const failed = new Set(readiness.findings.filter((f) => !f.passed).map((f) => f.check));
+  const sorted = sortFindings(readiness.findings);
+  const failed = new Set(sorted.failed.map((f) => f.check));
 
   for (const p of proposals.proposals) {
     const file = join("schema", `${p.type.toLowerCase()}.html`);
@@ -285,11 +291,10 @@ async function main(): Promise<void> {
           domain: clean,
           score: readiness.score,
           findings: readiness.findings,
-          passed: readiness.findings.filter((f) => f.passed).length,
-          failed: readiness.findings.filter((f) => !f.passed).length,
-          blocking: readiness.findings.filter(
-            (f) => !f.passed && f.severity !== "low",
-          ).length,
+          passed: sorted.passed.length,
+          failed: sorted.failed.length,
+          unread: sorted.unread.length,
+          blocking: sorted.failed.filter((f) => f.severity !== "low").length,
           artifacts,
           runDir,
         },

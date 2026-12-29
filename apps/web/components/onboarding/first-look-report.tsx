@@ -18,6 +18,7 @@ import { useState } from "react";
 import { Icons } from "@/components/ui";
 import type { FirstLookReport, ReportSpeed } from "@/lib/onboarding/first-look-report";
 import type { PageFacts } from "@/lib/audit/page-facts";
+import { sortFindings } from "@/lib/audit/readiness-findings";
 
 type Tone = "ok" | "warn" | "err" | "muted";
 
@@ -124,10 +125,8 @@ function Row({ label, value, tone = "muted", note }: { label: string; value: Rea
 // --- Sections --------------------------------------------------------------
 
 function Readiness({ readiness }: { readiness: NonNullable<FirstLookReport["readiness"]> }) {
-  const failed = readiness.findings.filter((f) => !f.passed && !f.inconclusive);
-  const unknown = readiness.findings.filter((f) => f.inconclusive);
-  const passed = readiness.findings.filter((f) => f.passed && !f.inconclusive);
-  const ordered = [...failed, ...unknown, ...passed];
+  const { failed, unread, passed } = sortFindings(readiness.findings);
+  const ordered = [...failed, ...unread, ...passed];
   return (
     <Section
       title="Can AI assistants read it"

@@ -20,8 +20,8 @@ cannot support. This file covers the rest.
    `apps/web/lib/queries/__tests__/workspace-scope*.test.ts` fail CI when a
    query forgets.
 
-`npm run test` runs the unit tier (mocks only, no services needed; one test
-file needs `python3`). The db tier, `npm run test:db`, runs against a local
+`npm run test` runs the unit tier (mocks only, no services needed; two test
+files need `python3`). The db tier, `npm run test:db`, runs against a local
 Supabase only.
 
 ## The marketing site

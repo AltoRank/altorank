@@ -45,6 +45,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runAgentReadiness } from "../audit/agent-readiness";
+import { sortFindings, unreadNote } from "../audit/readiness-findings";
 import { proposeSchema, renderJsonLd } from "../audit/schema-generator";
 import { htmlToMarkdown, buildLlmsTxt } from "../audit/markdown";
 import { buildReadinessReport } from "../audit/readiness-report";
@@ -152,12 +153,12 @@ server.registerTool(
   async ({ domain }) => {
     const result = await runAgentReadiness(domain);
     if (result.error) return asError("upstream_error", `${domain}: ${result.error}`, UNREACHABLE_GUIDANCE);
-    const failing = result.findings.filter((f) => !f.passed);
+    const { failed, unread } = sortFindings(result.findings);
     return asResult(
       result,
-      failing.length
-        ? `Score ${result.score}/100, ${failing.length} failing. Run altorank_readiness_report for the fixes, and lead with the high-severity findings when you tell the human.`
-        : `Score ${result.score}/100 with every check passing. Say so plainly; there is nothing to fix.`,
+      (failed.length
+        ? `Score ${result.score}/100, ${failed.length} failing. Run altorank_readiness_report for the fixes, and lead with the high-severity findings when you tell the human.`
+        : `Score ${result.score}/100 with no failing check. Say so plainly; there is nothing to fix.`) + unreadNote(unread),
     );
   },
 );
@@ -252,9 +253,9 @@ server.registerTool(
     if (report.error) return asError("upstream_error", `${domain}: ${report.error}`, UNREACHABLE_GUIDANCE);
     return asResult(
       report,
-      report.artifacts.length
+      (report.artifacts.length
         ? `${report.artifacts.length} artifact(s) with placement instructions. You cannot change the site; give each to the human with its placement, high severity first.`
-        : "No artifacts needed. Report the score and stop.",
+        : "No artifacts needed. Report the score and stop.") + unreadNote(sortFindings(report.result.findings).unread),
     );
   },
 );

@@ -110,4 +110,21 @@ describe("POST /api/mcp", () => {
     expect(ro("altorank_generate_draft")).toBe(false);
     expect(ro("altorank_remove_keywords_from_plan")).toBe(false);
   });
+
+  it("tells the agent which checks nobody could decide, instead of calling them failing", async () => {
+    authenticate.mockResolvedValue(goodCtx);
+    const home = `<title>Acme</title><meta name="description" content="Pumps"><script type="application/ld+json">{"@type":"Organization"}</script><h1>Acme</h1>`;
+    vi.stubGlobal("fetch", async (url: string) => (new URL(url).pathname === "/" ? new Response(home) : new Response("try later", { status: 503 })));
+    try {
+      for (const name of ["altorank_check_readiness", "altorank_readiness_report"]) {
+        const res = await POST(rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: { domain: "acme.example" } } }, KEY));
+        const { result } = (await res.json()) as { result: { content: { text: string }[] } };
+        const { agent_guidance } = JSON.parse(result.content[0].text) as { agent_guidance: string };
+        expect(agent_guidance, name).toContain("5 check(s) could not be read");
+        expect(agent_guidance, name).not.toMatch(/\d failing/);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

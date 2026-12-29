@@ -81,3 +81,13 @@ export function absoluteUrl(href: string, base: string): string | undefined {
     return undefined;
   }
 }
+
+/**
+ * A web page where a robots.txt or a sitemap was asked for. Many sites answer
+ * every address with their homepage, so a 200 alone does not mean the file is
+ * there. An XML declaration or a comment can come before the opening tag, so
+ * that is looked for in the first characters, not only at the very start.
+ */
+export function isHtmlPage(body: string): boolean {
+  return /^\s*</.test(body) && /<(?:!doctype\s+html|html|head|body)[\s>]/i.test(body.slice(0, 2000));
+}

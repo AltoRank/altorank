@@ -169,6 +169,19 @@ describe("existing schema", () => {
     expect(result.proposals.find((p) => p.type === "Organization")).toBeUndefined();
   });
 
+  it("does not offer a second Organization to a business that names itself more exactly", () => {
+    for (const type of ["Restaurant", "Dentist", "OnlineStore"]) {
+      const result = proposeSchema(page(ldJson({ "@type": type })), URL_);
+      expect(result.proposals.find((p) => p.type === "Organization"), type).toBeUndefined();
+      expect(result.notes.join(" ")).toContain(`already present (${type})`);
+    }
+  });
+
+  it("counts JSON-LD in a script tag without quotes", () => {
+    const html = page(ldJson({ "@type": "FAQPage" }).replace('type="application/ld+json"', "type=application/ld+json"));
+    expect(proposeSchema(html, URL_).notes.join(" ")).toContain("1 existing JSON-LD node(s)");
+  });
+
   it("still proposes Organization when only unrelated types are present", () => {
     const result = proposeSchema(page(ldJson({ "@type": "BreadcrumbList" })), URL_);
     expect(result.proposals.find((p) => p.type === "Organization")).toBeDefined();

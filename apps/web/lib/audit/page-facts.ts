@@ -10,6 +10,8 @@
 // site report a person can act on this afternoon, and it costs nothing to
 // produce because the bytes are already in memory.
 
+import { jsonLdBlocks } from "../public-tools/html";
+
 export interface PageFacts {
   status: number;
   /** The `server` header, or null when the host does not say. */
@@ -108,9 +110,9 @@ export function pageFacts(html: string, headers: Record<string, string> = {}, st
   }
 
   const schemaTypes = new Set<string>();
-  for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  for (const block of jsonLdBlocks(html)) {
     try {
-      const parsed = JSON.parse(m[1]) as unknown;
+      const parsed = JSON.parse(block) as unknown;
       const walk = (v: unknown) => {
         if (Array.isArray(v)) return v.forEach(walk);
         if (v && typeof v === "object") {

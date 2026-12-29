@@ -54,6 +54,7 @@
 import type { SafeFetch, SafeFetchResult } from "./safe-fetch";
 import { decodeBody, FetchFailedError, UnsafeUrlError } from "./safe-fetch";
 import { clip } from "./html";
+import { isHtmlPage } from "@/lib/audit/html-utils";
 
 export const ROBOTS_MAX_BYTES = 500 * 1024;
 
@@ -627,7 +628,7 @@ export async function loadRobotsTxt(
     }
     // A 200 that is an HTML page is a soft 404: the site's error page. Rules
     // parsed out of markup are nonsense, so it counts as no file.
-    if (/^\s*<(!doctype|html|head|body)/i.test(res.body)) {
+    if (isHtmlPage(res.body)) {
       return { url, state: "missing", status: res.status, body: res.body, parsed: EMPTY, truncated: res.truncated, finalUrl: res.url, error: "served an HTML page, not a robots.txt file" };
     }
     return { url, state: "fetched", status: res.status, body: res.body, parsed: parseRobotsTxt(res.body, googleSkips(res)), truncated: res.truncated, finalUrl: res.url };

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { checkReadiness } from "@/app/actions/readiness";
+import { sortFindings } from "@/lib/audit/readiness-findings";
 import type { ReadinessReport } from "@/lib/audit/readiness-report";
 import { Button, Card, Icons, StatStrip, StatusPill } from "@/components/ui";
 
@@ -59,10 +60,6 @@ export function ReadinessCheck({ initialDomain = "" }: { initialDomain?: string 
     });
   };
 
-  const blocking = report?.result.findings.filter((f) => !f.passed && f.severity !== "low") ?? [];
-  const minor = report?.result.findings.filter((f) => !f.passed && f.severity === "low") ?? [];
-  const passed = report?.result.findings.filter((f) => f.passed) ?? [];
-
   return (
     <div className="flex flex-col gap-5">
       <Card title="Check a domain">
@@ -98,69 +95,7 @@ export function ReadinessCheck({ initialDomain = "" }: { initialDomain?: string 
 
       {report && !report.error && (
         <>
-          <StatStrip
-            cols={4}
-            stats={[
-              { label: "Score", value: report.result.score, unit: "/100" },
-              { label: "Checks passed", value: `${passed.length}/${report.result.findings.length}` },
-              { label: "To fix", value: blocking.length },
-              { label: "Artifacts", value: report.artifacts.filter((a) => a.body).length },
-            ]}
-          />
-
-          <Card
-            title={report.domain}
-            meta={<StatusPill {...scoreLabel(report.result.score)} />}
-          >
-            <div className="flex flex-col gap-4">
-              {blocking.length > 0 && (
-                <div>
-                  <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                    To fix
-                  </h4>
-                  <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
-                    {blocking.map((f) => (
-                      <li key={f.check} className="text-sm text-ink-2 flex gap-2">
-                        <span className="text-red-600">•</span>
-                        <span>
-                          <strong className="text-ink">{f.check}</strong> {f.detail}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {minor.length > 0 && (
-                <div>
-                  <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                    Minor
-                  </h4>
-                  <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
-                    {minor.map((f) => (
-                      <li key={f.check} className="text-sm text-ink-3">
-                        {f.detail}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div>
-                <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                  Already in place
-                </h4>
-                <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
-                  {passed.map((f) => (
-                    <li key={f.check} className="text-sm text-ink-3 flex gap-2">
-                      <Icons.check size={13} />
-                      {f.detail}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </Card>
+          <ReadinessSummary report={report} />
 
           {report.artifacts.map((a) => (
             <Card
@@ -226,5 +161,95 @@ export function ReadinessCheck({ initialDomain = "" }: { initialDomain?: string 
         </>
       )}
     </div>
+  );
+}
+
+/** The score, the counts and the checks, each under the answer it gave. */
+export function ReadinessSummary({ report }: { report: ReadinessReport }) {
+  const { failed, unread, passed } = sortFindings(report.result.findings);
+  const blocking = failed.filter((f) => f.severity !== "low");
+  const minor = failed.filter((f) => f.severity === "low");
+
+  return (
+    <>
+      <StatStrip
+        cols={4}
+        stats={[
+          { label: "Score", value: report.result.score, unit: "/100" },
+          { label: "Checks passed", value: `${passed.length}/${passed.length + failed.length}` },
+          { label: "To fix", value: blocking.length },
+          { label: "Artifacts", value: report.artifacts.filter((a) => a.body).length },
+        ]}
+      />
+
+      <Card
+        title={report.domain}
+        meta={<StatusPill {...scoreLabel(report.result.score)} />}
+      >
+        <div className="flex flex-col gap-4">
+          {blocking.length > 0 && (
+            <div>
+              <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+                To fix
+              </h4>
+              <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
+                {blocking.map((f) => (
+                  <li key={f.check} className="text-sm text-ink-2 flex gap-2">
+                    <span className="text-red-600">•</span>
+                    <span>
+                      <strong className="text-ink">{f.check}</strong> {f.detail}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {minor.length > 0 && (
+            <div>
+              <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+                Minor
+              </h4>
+              <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
+                {minor.map((f) => (
+                  <li key={f.check} className="text-sm text-ink-3">
+                    {f.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {unread.length > 0 && (
+            <div>
+              <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+                Could not be checked
+              </h4>
+              <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
+                {unread.map((f) => (
+                  <li key={f.check} className="text-sm text-ink-3">
+                    {f.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div>
+            <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+              Already in place
+            </h4>
+            <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
+              {passed.map((f) => (
+                <li key={f.check} className="text-sm text-ink-3 flex gap-2">
+                  <Icons.check size={13} />
+                  {f.detail}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </Card>
+    </>
   );
 }

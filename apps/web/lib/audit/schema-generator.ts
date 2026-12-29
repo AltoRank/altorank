@@ -21,7 +21,9 @@
  */
 
 import { collectJsonLdTypes } from "./agent-readiness";
+import { ENTITY_TYPES } from "./entity-types";
 import { decode, stripTags } from "./html-utils";
+import { jsonLdBlocks } from "../public-tools/html";
 
 export { decode };
 
@@ -70,9 +72,6 @@ function meta(html: string, key: string): string | undefined {
 
 /** Existing JSON-LD nodes, flattened through @graph. */
 function existingNodes(html: string): Record<string, unknown>[] {
-  const blocks = [
-    ...html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi),
-  ].map((m) => m[1]);
   const nodes: Record<string, unknown>[] = [];
   const walk = (n: unknown): void => {
     if (Array.isArray(n)) return void n.forEach(walk);
@@ -81,8 +80,8 @@ function existingNodes(html: string): Record<string, unknown>[] {
     if (rec["@type"]) nodes.push(rec);
     for (const v of Object.values(rec)) if (typeof v === "object" && v !== null) walk(v);
   };
-  for (const b of blocks) {
-    try { walk(JSON.parse(b.trim())); } catch { /* malformed contributes nothing */ }
+  for (const b of jsonLdBlocks(html)) {
+    try { walk(JSON.parse(b)); } catch { /* malformed contributes nothing */ }
   }
   return nodes;
 }
@@ -415,15 +414,12 @@ function proposeProduct(html: string, url: string): SchemaProposal | null {
 export function proposeSchema(html: string, url: string): ProposalSet {
   const existingTypes = [...new Set(collectJsonLdTypes(html))];
   const has = (t: string) => existingTypes.includes(t);
+  const entities = existingTypes.filter((t) => ENTITY_TYPES.has(t));
   const proposals: SchemaProposal[] = [];
   const notes: string[] = [];
 
-  const ENTITY_EQUIVALENTS = ["Organization", "LocalBusiness", "Corporation", "ProfessionalService"];
-  if (ENTITY_EQUIVALENTS.some(has)) {
-    notes.push(
-      `entity schema already present (${existingTypes.filter((t) => ENTITY_EQUIVALENTS.includes(t)).join(", ")}); ` +
-      "not proposing another Organization node",
-    );
+  if (entities.length) {
+    notes.push(`entity schema already present (${entities.join(", ")}); not proposing another Organization node`);
   } else {
     proposals.push(proposeOrganization(html, url));
   }

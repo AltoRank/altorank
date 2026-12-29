@@ -67,6 +67,8 @@ describe("pageFacts", () => {
   it("lists the social tags and the schema types, and survives a malformed JSON-LD block", () => {
     expect(facts.socialTags).toEqual(["og:image", "og:title", "twitter:card"]);
     expect(facts.schemaTypes).toEqual(["Organization", "WebSite"]);
+    const unquoted = HTML.replaceAll('type="application/ld+json"', "type=application/ld+json");
+    expect(pageFacts(unquoted).schemaTypes).toEqual(["Organization", "WebSite"]);
   });
 
   it("counts images without alt, an empty alt included", () => {
