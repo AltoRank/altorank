@@ -7,6 +7,7 @@ import {
   unnamedBusinessNote,
   unsupportedClaim,
 } from "@/lib/content/business-claims";
+import { addCallToAction } from "@/lib/content/enrich/cta";
 import type { SiteFacts } from "@/lib/ai/types";
 
 const facts: SiteFacts = {
@@ -89,6 +90,25 @@ describe("the site's own text is evidence", () => {
   });
 });
 
+describe("the name of the page a reader is sent to is evidence", () => {
+  // Joined by dots, a closing section's links read as one sentence about the
+  // business: one word the check did not know, and all of them went.
+  it("keeps the closing section's links when that page is called after an offer", () => {
+    const shop = { domain: "groene-winkel.example", businessName: "Groene Winkel", language: "nl" };
+    for (const name of ["Webshop met gratis verzending", "Catálogo com envio gratuito"]) {
+      const conversion = { url: "https://groene-winkel.example/shop", check: "200", name };
+      const { html } = addCallToAction("<p>Groene thee trekt kort.</p>", { ...shop, conversion: conversion.url, conversionName: name });
+      expect(html).toContain(`">${name}</a> · <a href="https://groene-winkel.example">`);
+      const evidence = (more: Partial<SiteFacts>) =>
+        businessEvidence({ domain: shop.domain, profile: { name: shop.businessName }, facts: { ...facts, headings: [], conversion: null, ...more } });
+      expect(removeUnsupportedBusinessClaims(html, evidence({ conversion }))).toEqual({ html, removed: [] });
+      // The plan may send the reader to a page of its own, which the text links by name.
+      expect(removeUnsupportedBusinessClaims(html, evidence({ briefPage: { ...conversion, offering: null } }))).toEqual({ html, removed: [] });
+      expect(removeUnsupportedBusinessClaims(html, evidence({})).removed).toHaveLength(1);
+    }
+  });
+});
+
 describe("removeUnsupportedBusinessClaims", () => {
   it("takes out only the sentence, keeps the rest, drops a block left empty", () => {
     const html = [
@@ -125,12 +145,26 @@ describe("whether the article names the business", () => {
     expect(namesBusiness("Acme Heating's engineers can check it.", { names: ["Acme Heating Ltd."] })).toBe(true);
     expect(namesBusiness("Bei Müller finden Sie beide.", { names: ["Muller GmbH"] })).toBe(true);
     expect(namesBusiness("緑の店では両方を扱っています。", { names: ["緑の店"] })).toBe(true);
+    // No space before a name in Latin letters either.
+    expect(namesBusiness("この記事ではAcmeの製品を紹介します。", { names: ["Acme"] })).toBe(true);
+    expect(namesBusiness("您可以在Acme购买绿茶。", { names: ["Acme"] })).toBe(true);
+    for (const form of ["GmbH & Co. KG", "e.K.", "S.n.c.", "S.r.l.", "S.L.U.", "N.V.", "Ltd. Şti.", "Oy"]) {
+      expect(namesBusiness("Bei Müller finden Sie beide.", { names: [`Müller ${form}`] }), form).toBe(true);
+    }
   });
 
   it("does not take a word inside another, or \"we\", for the name", () => {
     expect(namesBusiness("Uma loja com chá verde.", shop)).toBe(false);
     expect(namesBusiness("We can help you choose.", { names: ["Acme"] })).toBe(false);
     expect(namesBusiness("The acmeist poets wrote plainly.", { names: ["Meist"] })).toBe(false);
+  });
+
+  it("drops only an article from the front of a name, and no part of a short one", () => {
+    expect(namesBusiness("Keep tea in the house, away from light.", { names: ["Tea House"] })).toBe(false);
+    expect(namesBusiness("Good food for a cat.", { names: ["Pet Food"] })).toBe(false);
+    expect(namesBusiness("The best is the tea.", { names: ["The Spa"] })).toBe(false);
+    expect(namesBusiness("Book a day at The Spa.", { names: ["The Spa"] })).toBe(true);
+    expect(namesBusiness("Dal Forno Rosso esce caldo.", { names: ["Il Forno Rosso S.r.l."] })).toBe(true);
   });
 
   it("tells the reviewer when only the closing section names it", () => {

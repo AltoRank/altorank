@@ -25,10 +25,10 @@
 // pages for both services the article compared. The homepage is the link
 // only when nothing better was verified.
 
-import { resolveLocale } from "@/lib/i18n/locale";
-import { normaliseDomain, normaliseSiteUrl } from "@/lib/seo/links";
+import { foldCase, resolveLocale } from "@/lib/i18n/locale";
+import { classifyHref, normaliseDomain, normaliseSiteUrl } from "@/lib/seo/links";
 import { conversionLinkText } from "@/lib/content/topic-pages";
-import { escapeHtml, escapeAttr, slugify } from "./html";
+import { escapeHtml, escapeAttr, slugify, splitSections, uniqueId } from "./html";
 
 export interface CtaOptions {
   /** `workspace_output_settings.call_to_action`; defaults on. */
@@ -65,10 +65,21 @@ export function closingHeading(opts: Pick<CtaOptions, "enabled" | "domain" | "bu
   return locale.supported ? locale.labels.learnMore(name) : name;
 }
 
+/**
+ * Whether an article ends in this closing already, as one that is refreshed
+ * does: the editor keeps the heading and the links to the site, not the
+ * section they were in.
+ */
+function endsInClosing(html: string, heading: string, host: string): boolean {
+  const last = splitSections(html).sections.at(-1);
+  if (!last || foldCase(last.headingText) !== foldCase(heading)) return false;
+  return [...last.body.matchAll(/\shref\s*=\s*"([^"]*)"/gi)].some(([, href]) => /^(?:tel|mailto):/i.test(href) || classifyHref(href, host) === "internal");
+}
+
 export function addCallToAction(html: string, opts: CtaOptions = {}): { html: string; added: boolean } {
   const heading = closingHeading(opts);
   const host = normaliseDomain(opts.domain);
-  if (!heading || !host || hasCallToAction(html)) return { html, added: false };
+  if (!heading || !host || hasCallToAction(html) || endsInClosing(html, heading, host)) return { html, added: false };
 
   const locale = resolveLocale(opts.language);
   const link = (href: string, text: string) => `<a href="${escapeAttr(href)}">${escapeHtml(text)}</a>`;
@@ -109,9 +120,11 @@ export function addCallToAction(html: string, opts: CtaOptions = {}): { html: st
       .join(" · ");
   }
 
+  // A heading in a script with no Latin letters has the same id as any other.
+  const taken = new Set([...html.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2]));
   const section =
     `<section class="cta">` +
-    `<h2 id="${slugify(heading)}">${escapeHtml(heading)}</h2>` +
+    `<h2 id="${uniqueId(slugify(heading), taken)}">${escapeHtml(heading)}</h2>` +
     `<p>${body}</p>` +
     `</section>`;
 

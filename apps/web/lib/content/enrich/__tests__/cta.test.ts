@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { htmlToTiptapJson } from "@/lib/ai/tiptap";
+import { tiptapToHtml } from "@/lib/cms/html";
 import { addCallToAction, closingHeading } from "../cta";
 
 describe("cta", () => {
@@ -65,6 +67,30 @@ describe("cta", () => {
     it("is still off when the owner turned it off", () => {
       expect(addCallToAction("<p>x</p>", { enabled: false, domain: "loja-verde.example", businessName: "Loja Verde", language: "pt" }).added).toBe(false);
     });
+  });
+
+  // The editor keeps the section's heading and links, and not the section.
+  it("does not close a stored article a second time, in any language", () => {
+    for (const language of ["en", "tr", "pt", "ja"]) {
+      for (const conversion of [null, "tel:+351 210 000 000", "https://www.loja-verde.example/contacto"]) {
+        const opts = { domain: "loja-verde.example", businessName: "Loja Verde", language, conversion };
+        const stored = tiptapToHtml(htmlToTiptapJson(addCallToAction("<h2>Chá</h2><p>Corpo.</p>", opts).html));
+        expect(stored, language).not.toContain("<section");
+        expect(addCallToAction(stored, opts), `${language} ${conversion}`).toEqual({ html: stored, added: false });
+      }
+    }
+  });
+
+  it("closes an article that ends in a section about something else, or that sends no one to the site", () => {
+    const opts = { domain: "loja-verde.example", businessName: "Loja Verde", language: "pt" };
+    const link = '<a href="https://loja-verde.example">loja-verde.example</a>';
+    expect(addCallToAction(`<h2>Loja Verde</h2><p>${link}</p><h2>Chá</h2><p>${link}</p>`, opts).added).toBe(true);
+    expect(addCallToAction('<h2>Loja Verde</h2><p>Leia <a href="https://revista.example/cha">a revista</a>.</p>', opts).added).toBe(true);
+  });
+
+  it("gives its heading an id no other has", () => {
+    const { html } = addCallToAction('<h2 id="section">緑茶の選び方</h2><p>x</p><h2 id="section-2">保存方法</h2><p>x</p>', { domain: "midori.example", businessName: "緑の店", language: "ja" });
+    expect(html).toContain('<h2 id="section-3">緑の店</h2>');
   });
 
   it("writes the heading the outline was told, in every language", () => {

@@ -193,6 +193,15 @@ describe("the node hop against a real (loopback) server", () => {
         res.writeHead(200, { "content-type": "text/html" });
         res.write("<title>first</title>");
         setTimeout(() => res.end("<p>late</p>"), 2_000);
+      } else if (req.url === "/broken") {
+        res.writeHead(200, { "content-type": "text/html", "content-length": "5000" });
+        res.write("<title>first</title>", () => setTimeout(() => res.destroy(), 50));
+      } else if (req.url === "/broken-gzip" || req.url === "/garbled-gzip") {
+        res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+        const whole = gzipSync(Array.from({ length: 20_000 }, (_, i) => `<li>${i * 7919}</li>`).join(""));
+        const half = whole.subarray(0, whole.length / 2);
+        if (req.url === "/garbled-gzip") res.end(Buffer.concat([half, Buffer.alloc(2_000, 0xff)]));
+        else res.write(half, () => setTimeout(() => res.destroy(), 50));
       } else {
         res.writeHead(200, { "content-type": "text/html", "set-cookie": "a=b" });
         res.end("<title>ok</title>");
@@ -239,6 +248,17 @@ describe("the node hop against a real (loopback) server", () => {
     expect(r.body.toString()).toBe("<title>first</title>");
     // Nothing had: still a failure, not an empty page.
     await expect(req("/slow", { deadline: Date.now() + 200, partial: true })).rejects.toThrow("timed out");
+  });
+
+  it("says that a body which broke off is part of a page, to a caller that takes one", async () => {
+    for (const path of ["/broken", "/broken-gzip", "/garbled-gzip"]) {
+      const over = { maxBytes: 1_000_000 };
+      const part = await req(path, { ...over, partial: true });
+      expect(part, path).toMatchObject({ status: 200, truncated: true });
+      expect(part.body.length, path).toBeGreaterThan(0);
+      // Any other is given what came, as before: it reads \`truncated\` as "too long".
+      expect(await req(path, over), path).toMatchObject({ truncated: false, body: part.body });
+    }
   });
 
   // The test tier's own network guard (lib/__tests__/support/network-guard.ts)

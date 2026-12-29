@@ -25,6 +25,7 @@
 
 import { decodeEntities, stripTags } from "@/lib/audit/html-utils";
 import { foldCase } from "@/lib/i18n/locale";
+import { ARTICLES } from "@/lib/i18n/shop-words";
 import { splitSentencesHtml } from "@/lib/content/enrich/html";
 import type { SiteFacts } from "@/lib/ai/types";
 
@@ -88,7 +89,8 @@ export function businessEvidence(input: {
     collect(f.about?.text);
     collect(f.people.map((p) => [p.name, p.role]));
     collect(f.pages.map((p) => [p.name, p.url]));
-    collect(f.conversion?.url);
+    // What the closing section calls the page it links: the page's own words.
+    collect([f.conversion?.url, f.conversion?.name, f.briefPage?.name]);
   }
   collect(input.instructions);
   collect(input.siteText);
@@ -275,27 +277,32 @@ export function businessClaimsNote(removed: RemovedBusinessClaim[]): string | nu
   return `Removed ${removed.length} sentence${removed.length === 1 ? "" : "s"} stating something about the business that its own pages and profile do not say (${list}${removed.length > 5 ? ", …" : ""}). Add it back only if it is true.`;
 }
 
-/** The company form after a name ("Acme Ltd"), which a sentence leaves out. */
-const LEGAL_FORM = /[\s,]+(?:ltd|limited|inc|llc|plc|gmbh|ag|srl|s r l|spa|s p a|sa|sas|sarl|sl|lda|bv|b v|as)\.?$/;
+/** The company form after a name ("Acme Ltd", "Acme S.r.l.", "Acme GmbH & Co. KG"), which a sentence leaves out. */
+const LEGAL_FORM =
+  / (?:(?:gmbh|ug|ag) & co (?:kg|ohg)|ltd(?: sti)?|limited|inc|llc|llp|plc|gmbh|ag|ug|kg|ohg|e ?k|s ?r ?l(?: ?s)?|s ?p ?a|s ?n ?c|s ?a(?: ?s)?|sasu|sarl|eurl|s ?l(?: ?u)?|ltda|lda|b ?v|n ?v|v ?o ?f|oy|ab|aps|a ?s)$/;
 
 /**
  * The ways a sentence says a business's name, folded. "A Loja Verde" is named
  * by "na Loja Verde": a leading article is swallowed by the grammar round it
- * in several languages, and a company form is not said at all.
+ * in several languages, and a company form is not said at all. "Tea House" is
+ * not named by "house", and "The Spa" is no company called "The".
  */
 export function spokenNames(name: string): string[] {
-  const whole = fold(name).replace(/[^\p{L}\p{N}&]+/gu, " ").trim().replace(LEGAL_FORM, "");
-  return [...new Set([whole, whole.replace(/^\p{L}{1,3} (?=.{4,}$)/u, "")])].filter((v) => v.length > 1);
+  const said = fold(name).replace(/[^\p{L}\p{N}&]+/gu, " ").trim();
+  const formless = said.replace(LEGAL_FORM, "");
+  const whole = ARTICLES.has(formless) ? said : formless;
+  const [first, ...rest] = whole.split(" ");
+  const bare = ARTICLES.has(first) ? rest.join(" ") : "";
+  return [...new Set([whole, ...(bare.length > 3 ? [bare] : [])])].filter((v) => v.length > 1);
 }
+
+/** Where a name may start: not inside a word, except in the scripts written without spaces. */
+const WORD_START = "(?<!(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}])[\\p{L}\\p{N}])";
 
 /** Whether a text says the business's name. */
 export function namesBusiness(text: string, ev: Pick<BusinessEvidence, "names">): boolean {
   const t = fold(text).replace(/[^\p{L}\p{N}&]+/gu, " ");
-  return ev.names.flatMap(spokenNames).some((v) => {
-    // Scripts written without spaces have no word edge to look for.
-    if (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(v)) return t.includes(v);
-    return new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(t);
-  });
+  return ev.names.flatMap(spokenNames).some((v) => new RegExp(WORD_START + v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "u").test(t));
 }
 
 /**

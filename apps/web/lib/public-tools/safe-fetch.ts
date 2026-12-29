@@ -337,15 +337,15 @@ function requestOnce(req: HopRequest, verifyTls: boolean, guard: boolean): Promi
           size += c.length;
         });
         stream.on("end", finish);
-        stream.on("error", (err) => {
-          // A body that fails to decompress part-way still gave us its start.
-          if (chunks.length) finish();
-          else done(() => reject(new FetchFailedError(err.message || "the response could not be read", req.url)));
-        });
-        res.on("error", (err) => {
-          if (chunks.length) finish();
-          else done(() => reject(new FetchFailedError(err.message, req.url)));
-        });
+        // A body that breaks off, or fails to decompress part-way, still gave
+        // us its start. A caller that takes part of a page is told it is that.
+        const broken = (err: Error) => {
+          if (!chunks.length) return done(() => reject(new FetchFailedError(err.message || "the response could not be read", req.url)));
+          truncated ||= Boolean(req.partial);
+          finish();
+        };
+        stream.on("error", broken);
+        res.on("error", broken);
       },
     );
 
@@ -397,7 +397,7 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   /** One deadline for the whole redirect chain. Default 12s. */
   timeoutMs?: number;
-  /** At the deadline, return the part of the body that has arrived (`truncated`) instead of failing. */
+  /** At the deadline, return the part of the body that has arrived instead of failing. That is `truncated`, and so is what a broken connection left. */
   partial?: boolean;
   /** Hop cap. Default 5. */
   maxRedirects?: number;

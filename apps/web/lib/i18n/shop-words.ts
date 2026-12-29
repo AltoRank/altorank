@@ -54,6 +54,12 @@ export const SHORT_WORDS: ReadonlySet<string> = new Set([
   "a", "of", "by", "to", "in", "i", "il", "lo", "la", "le", "di", "da", "el", "de", "en", "un", "du", "o", "os", "as", "um", "do", "em", "im",
 ]);
 
+/** An article at the front of a name, which the grammar round it may swallow: "A Loja Verde", "na Loja Verde". */
+export const ARTICLES: ReadonlySet<string> = new Set([
+  "the", "a", "an", "il", "lo", "la", "l", "i", "gli", "le", "un", "uno", "una", "el", "los", "las", "les", "une",
+  "der", "die", "das", "ein", "eine", "o", "os", "as", "um", "uma", "de", "het", "een",
+]);
+
 /** The path segment one product's page sits under: `/product/x`, `/produto/x`. */
 export const PRODUCT_SEGMENTS: ReadonlySet<string> = new Set([
   "product", "products", "product-page", "dp", "prodotto", "prodotti", "producto", "productos", "produit", "produits",
