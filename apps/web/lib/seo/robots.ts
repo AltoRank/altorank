@@ -22,6 +22,7 @@
 // SSRF guard in `lib/audit/lenient-fetch.ts` stays on the path and the parser
 // stays testable without a network.
 
+import { isHtmlPage } from "../audit/html-utils";
 import { decidingRule, parseRobotsTxt, productToken, robotsTarget, selectGroups, type RobotsRule } from "../robots/rfc9309";
 
 export interface RobotsRules {
@@ -65,8 +66,8 @@ export const ALLOW_NOTHING: RobotsRules = {
  */
 export function parseRobots(body: string, userAgent: string): RobotsRules {
   const parsed = parseRobotsTxt(body);
-  const { groups } = selectGroups(parsed, productToken(userAgent));
-  const delays = groups.map((g) => g.crawlDelay).filter((d): d is number => d !== null);
+  const { groups, name } = selectGroups(parsed, productToken(userAgent));
+  const delays = groups.flatMap((g) => g.crawlDelays.get((name ?? "").toLowerCase()) ?? []);
 
   return {
     source: "fetched",
@@ -122,6 +123,6 @@ export async function loadRobots(
   if (res.status >= 400 || res.body === null) return ALLOW_EVERYTHING;
   // A 200 that is HTML is a soft 404: a site serving its own error page for a
   // missing file. Treating that markup as rules produces nonsense patterns.
-  if (/^\s*<(!doctype|html)/i.test(res.body)) return ALLOW_EVERYTHING;
+  if (isHtmlPage(res.body)) return ALLOW_EVERYTHING;
   return parseRobots(res.body, userAgent);
 }

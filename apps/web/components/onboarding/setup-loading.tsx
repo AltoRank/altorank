@@ -140,8 +140,8 @@ export function waitingFacts(state: Pick<OnboardingState, "keywordsFound" | "ste
   if (read > 0) out.push(`${n(read)} ${read === 1 ? "page" : "pages"} of your site read`);
   if (state.keywordsFound) out.push(`${n(state.keywordsFound)} searches your customers make`);
   if (pages && pages.withIssues > 0) out.push(`${n(pages.withIssues)} existing ${pages.withIssues === 1 ? "page" : "pages"} with something to fix`);
-  // The same predicate as the report's line: only what really stops an AI assistant reading the site.
-  if (out.length < 3 && readingBlockers(report) > 0) out.push("Some AI assistants are blocked from reading your site");
+  // The same predicate as the report's line: only what really stops an AI assistant using the site.
+  if (out.length < 3 && readingBlockers(report) > 0) out.push("Some AI assistants are blocked from using your site");
   return out.slice(0, 3);
 }
 

@@ -71,9 +71,16 @@ describe("the sentence each check ends in", () => {
   });
 
   it("names the crawlers a robots.txt turns away", () => {
-    expect(crawlersResult("acme.example", { blocked: ["GPTBot"], checked: 8, google: true, sitemap: false })).toMatchObject({
-      headline: "acme.example’s robots.txt blocks 1 of 8 AI crawlers",
-      rows: [{ label: "Blocked", value: "GPTBot" }, { value: "Allowed" }, { value: "Not listed" }],
+    expect(crawlersResult("acme.example", { blocked: ["OAI-SearchBot", "GPTBot"], google: true, sitemap: false })).toMatchObject({
+      headline: "acme.example’s robots.txt blocks 1 of 5 AI search crawlers",
+      rows: [{ label: "Blocked", value: "OAI-SearchBot (ChatGPT search)", status: "warn" }, { value: "Allowed" }, { value: "Not listed" }],
+    });
+  });
+
+  it("does not call a blocked training crawler a problem", () => {
+    expect(crawlersResult("acme.example", { blocked: ["GPTBot"], google: true, sitemap: true })).toMatchObject({
+      headline: "acme.example’s robots.txt lets AI search crawlers in",
+      rows: [{ label: "Blocked, but not used for AI search", value: "GPTBot", status: "info" }, { value: "Allowed" }, { value: "Listed" }],
     });
   });
 });

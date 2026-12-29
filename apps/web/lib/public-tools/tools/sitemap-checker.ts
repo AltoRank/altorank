@@ -17,6 +17,7 @@ import { ToolError } from "../errors";
 import { FetchFailedError, UnsafeUrlError, decodeBody } from "../safe-fetch";
 import { loadRobotsTxt } from "../robots";
 import { decode, mapLimit, clip } from "../html";
+import { isHtmlPage } from "@/lib/audit/html-utils";
 
 export const MAX_FILES = 5;
 export const MAX_URLS = 5_000;
@@ -88,7 +89,7 @@ async function fetchSitemap(url: string, ctx: ToolContext): Promise<{ report: Fi
     const notes: string[] = [];
     if (res.url !== url) notes.push(`redirected to ${res.url}`);
     if (res.truncated) notes.push("over 10 MB; only the start was read");
-    if (parsed.kind === "unknown") notes.push(/^\s*<(!doctype|html)/i.test(xml) ? "an HTML page, not a sitemap" : "not a sitemap (no <urlset> or <sitemapindex>)");
+    if (parsed.kind === "unknown") notes.push(isHtmlPage(xml) ? "an HTML page, not a sitemap" : "not a sitemap (no <urlset> or <sitemapindex>)");
     if (parsed.entries.length > 50_000) notes.push("over the 50,000-URL limit per file");
     return {
       report: { url, status: res.status, kind: parsed.kind, entries: parsed.entries.length, note: notes.join("; ") },

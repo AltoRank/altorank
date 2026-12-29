@@ -16,7 +16,7 @@
 // Server-only: the signup event is readable by the service role alone.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AI_CRAWLERS } from "@/lib/audit/agent-readiness";
+import { AI_CRAWLERS } from "@/lib/audit/ai-crawlers";
 import { loadRobotsTxt, robotsVerdictFor } from "@/lib/public-tools/robots";
 import { safeFetch, type SafeFetch } from "@/lib/public-tools/safe-fetch";
 import { looksLikeChallenge } from "@/lib/public-tools/tools/ai-crawler-simulator";
@@ -80,7 +80,6 @@ export async function loadToolResult(
         state: "ready",
         result: crawlersResult(site.domain, {
           blocked,
-          checked: AI_CRAWLERS.length,
           google: robotsVerdictFor(robots, "Googlebot", url).allowed,
           sitemap: robots.parsed.sitemaps.length > 0,
         }),

@@ -26,11 +26,16 @@ export function renderGrowthPlanEmail(plan: GrowthPlan, signupUrl: string): stri
     ? `<ul>${plan.gaps.map((g) => li(`<strong>${esc(g.keyword)}</strong> — ${n(g.volume)}/mo, ranked by ${g.rankedBy.map((r) => `${esc(r.domain)} at #${r.position}`).join(", ")}`)).join("")}</ul>`
     : p(plan.competitors.length ? "Nothing on page one for your competitors that you lack." : "No domain shares enough ranking keywords with yours yet to compare against.");
 
-  const failing = plan.readiness.failing;
+  const { failing, unread = [] } = plan.readiness;
+  const named = (checks: typeof failing) => checks.map((f) => esc(f.check.replace(/_/g, " "))).join(", ");
+  const verdict = [
+    failing.length ? `Failing: ${named(failing)}.` : unread.length ? "" : "Every check passes.",
+    unread.length ? `Could not be read, so not counted: ${named(unread)}.` : "",
+  ];
   const artifacts = plan.readiness.artifacts;
   const readiness = plan.readiness.error
     ? p(esc(plan.readiness.error))
-    : p(`Score <strong>${plan.readiness.score}/100</strong>. ${failing.length ? `Failing: ${failing.map((f) => esc(f.check.replace(/_/g, " "))).join(", ")}.` : "Every check passes."}`) +
+    : p([`Score <strong>${plan.readiness.score}/100</strong>.`, ...verdict].filter(Boolean).join(" ")) +
       artifacts
         .map((a) =>
           a.body

@@ -25,11 +25,34 @@ cd apps/web
 npm run readiness -- example.com          # check + generate the missing artifacts
 ```
 
+The two must give the same verdict on the same site.
+`apps/web/lib/audit/__tests__/both-checkers.test.ts` runs both on the same
+invented sites: change them together, and add a site there for every bug.
+
 ## Two tiers, and only one of them is scored
 
 **Stable tier (scored).** robots.txt, AI-crawler directives, sitemap, structured
 data, Organization schema, machine-readable content, title/meta, single h1,
-content signals. Severity-weighted into a 0-100 score.
+content signals. Weighted into a 0-100 score by `CHECK_IMPACT`, which follows an
+expert survey about Google AI answers.
+
+The crawler check fails only for a crawler that AI answers depend on
+(`AI_SEARCH_CRAWLERS`: OAI-SearchBot, Claude-SearchBot, Claude-User,
+PerplexityBot, Google-Extended). Blocking a training crawler such as GPTBot is
+reported and passes: OpenAI says it has no bearing on ChatGPT search.
+
+A file the server refused, or did not answer for in time, is unknown. The report
+lists it under "Non verificabili", the CSV has `?`, and no score or pass rate
+counts it. Only a 404, a 410 or a web page in its place says that there is no
+such file.
+
+`--report`, `--summary` and `--csv` read stored runs with today's crawler lists
+and weights. Until 2026-12-28 a blocked training crawler failed the check, and a
+run stored before then is not reported that way any more. Such a run did not look
+for Claude-SearchBot or Claude-User, so its crawler line says nothing about those
+two. It also stored a `sitemap.xml` or `llms.txt` that was refused, and any file
+that never answered, as missing, which cannot be told apart afterwards. Check the
+site again before you send its report.
 
 **Advanced tier (probed, never scored).** MCP server card, agent-skills index,
 api-catalog, OAuth protected-resource, markdown negotiation.
@@ -44,12 +67,14 @@ ranking outreach targets, which is its whole job.
 
 ## What the last full run found
 
-274 agency sites analysed, 2026-08-16. Results in
-`results/agency-agent-readiness-2026-08-16.csv`.
+274 agency sites analysed, 2026-08-16. Scores and gaps below were recounted on
+2026-12-28 with today's weights and crawler lists. The run did not look for
+Claude-SearchBot or Claude-User, and it had bugs 7 to 10 below, so a new run would
+give other numbers.
 
 | | |
 |---|---|
-| Stable-tier mean | **83/100** |
+| Stable-tier mean | **88/100** |
 | Advanced-tier probes passing | **3%** |
 | Agencies at `AGENT_TIER 0/5` | **238 of 274 (86%)** |
 | Agencies at `2/5` or better | **5** |
@@ -67,9 +92,10 @@ essentially nobody has done the agent-era work. The stable-tier score is not the
 story; the advanced tier is.
 
 `TOP_GAP` names the most useful single thing to say to each agency, ordered by
-conversational usefulness rather than raw severity. Across the run: 95 have no
-machine-readable version, 35 are not resolvable entities, 14 block AI crawlers
-outright.
+conversational usefulness rather than raw severity. Across the run: 96 have no
+machine-readable version, 35 have no Organization schema, 6 block a crawler that
+AI answers depend on (Google-Extended on 5, OAI-SearchBot on 1). Another 8 block
+only training crawlers.
 
 ## Sampling caveat, which matters if you publish any of this
 
@@ -105,8 +131,8 @@ declarable if anyone asks.
 
 ## Bugs already found and fixed, so they are not re-introduced
 
-Every one of these was found by running against live sites, not by unit tests,
-and each has a regression test:
+The first six were found by running against live sites, the others by a review on
+2026-12-28. Each has a regression test:
 
 1. **JSON-LD `@type` must be collected recursively.** Yoast and most WordPress
    schema plugins emit `{"@context":..., "@graph":[...]}`. Reading only
@@ -123,9 +149,18 @@ and each has a regression test:
    copyright line → title segment matching the domain.
 6. **Logo `alt` is not a name source.** `datodigitale.it`'s logo alt is "Enel", a
    *client's* brand.
+7. **An error is not a missing file, for the sitemap and `llms.txt` either.** Both
+   were called missing after a 403, a 5xx or a timeout, and a refused robots.txt
+   still read as absent in the Italian report.
+8. **HTML has more than one spelling.** A meta description with `content` first, or
+   attributes without quotes, was not found, and an h1 inside a comment counted.
+9. **A site that answers every address with its homepage has no robots.txt and no
+   sitemap.** Both passed on the 200.
+10. **Restaurant, Dentist and OnlineStore name a business too.** Only four types
+    counted as Organization schema.
 
 ## Not implemented, deliberately
 
-Client-domain discovery. Agency sites average 83/100, so the sharper findings
+Client-domain discovery. Agency sites average 88/100, so the sharper findings
 almost certainly live on their **clients'** sites. Scraping portfolio pages for
 outbound client links is the obvious next increment and is not built.

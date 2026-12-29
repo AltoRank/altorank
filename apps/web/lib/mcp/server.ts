@@ -45,6 +45,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runAgentReadiness } from "../audit/agent-readiness";
+import { sortFindings, unreadNote } from "../audit/readiness-findings";
 import { proposeSchema, renderJsonLd } from "../audit/schema-generator";
 import { htmlToMarkdown, buildLlmsTxt } from "../audit/markdown";
 import { buildReadinessReport } from "../audit/readiness-report";
@@ -137,9 +138,14 @@ server.registerTool(
       "Run the nine agent-readiness checks against a domain: AI-crawler rules in " +
       "robots.txt, sitemap, structured data, Organization schema, machine-readable " +
       "content (llms.txt / markdown), title+meta, single h1, content signals. " +
-      "Returns a 0-100 score and a finding per check. The score weights each " +
-      "check by measured effect on AI visibility, so crawler access moves it " +
-      "far more than structured data or llms.txt do. Reads " +
+      "Returns a 0-100 score and a finding per check. The weights follow a 2026 " +
+      "survey in which search practitioners rated what affects Google's AI " +
+      "answers (opinion, not measurement). It put letting Google crawl a page " +
+      "first. Giving that weight to the AI search crawlers, which this checks " +
+      "instead, is our judgement; they move the score far more than structured " +
+      "data or llms.txt do. A blocked " +
+      "training crawler (GPTBot, ClaudeBot) is reported, not failed: ChatGPT " +
+      "search follows OAI-SearchBot. Reads " +
       "public site configuration only. Use this first; the other tools generate " +
       "fixes for what this reports as failing.",
     inputSchema: domainArg,
@@ -147,12 +153,12 @@ server.registerTool(
   async ({ domain }) => {
     const result = await runAgentReadiness(domain);
     if (result.error) return asError("upstream_error", `${domain}: ${result.error}`, UNREACHABLE_GUIDANCE);
-    const failing = result.findings.filter((f) => !f.passed);
+    const { failed, unread } = sortFindings(result.findings);
     return asResult(
       result,
-      failing.length
-        ? `Score ${result.score}/100, ${failing.length} failing. Run altorank_readiness_report for the fixes, and lead with the high-severity findings when you tell the human.`
-        : `Score ${result.score}/100 with every check passing. Say so plainly; there is nothing to fix.`,
+      (failed.length
+        ? `Score ${result.score}/100, ${failed.length} failing. Run altorank_readiness_report for the fixes, and lead with the high-severity findings when you tell the human.`
+        : `Score ${result.score}/100 with no failing check. Say so plainly; there is nothing to fix.`) + unreadNote(unread),
     );
   },
 );
@@ -237,7 +243,7 @@ server.registerTool(
       "The whole loop in one call: run the checks, generate every artifact the " +
       "failures need (JSON-LD, llms.txt), and attach a placement instruction to " +
       "each, including instruction-only entries for things no artifact can fix " +
-      "(blocked crawlers, missing robots.txt). This is what the dashboard " +
+      "(blocked AI search crawlers, missing robots.txt). This is what the dashboard " +
       "/readiness page and the `npm run readiness` CLI produce; prefer it when " +
       "the goal is 'fix this site' rather than a single measurement.",
     inputSchema: domainArg,
@@ -247,9 +253,9 @@ server.registerTool(
     if (report.error) return asError("upstream_error", `${domain}: ${report.error}`, UNREACHABLE_GUIDANCE);
     return asResult(
       report,
-      report.artifacts.length
+      (report.artifacts.length
         ? `${report.artifacts.length} artifact(s) with placement instructions. You cannot change the site; give each to the human with its placement, high severity first.`
-        : "No artifacts needed. Report the score and stop.",
+        : "No artifacts needed. Report the score and stop.") + unreadNote(sortFindings(report.result.findings).unread),
     );
   },
 );

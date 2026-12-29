@@ -16,6 +16,7 @@
 //
 // Client-safe and pure.
 
+import { AI_SEARCH_CRAWLERS, nameSearchCrawlers } from "@/lib/audit/ai-crawlers";
 import type { KvItem } from "@/lib/public-tools/blocks";
 
 /** What setup can answer. Each tool below asks one of these. */
@@ -116,12 +117,19 @@ export function metadataResult(domain: string, items: readonly KvItem[]): ToolRe
   };
 }
 
-export function crawlersResult(domain: string, r: { blocked: readonly string[]; checked: number; google: boolean; sitemap: boolean }): ToolResult {
-  const count = r.blocked.length;
+/** A blocked training crawler is worth showing, but it is not a problem: only a search crawler makes the headline. */
+export function crawlersResult(domain: string, r: { blocked: readonly string[]; google: boolean; sitemap: boolean }): ToolResult {
+  const search = r.blocked.filter((bot) => bot in AI_SEARCH_CRAWLERS);
   return {
-    headline: count ? `${domain}’s robots.txt blocks ${count} of ${r.checked} AI crawlers` : `${domain}’s robots.txt lets AI crawlers in`,
+    headline: search.length
+      ? `${domain}’s robots.txt blocks ${search.length} of ${Object.keys(AI_SEARCH_CRAWLERS).length} AI search crawlers`
+      : `${domain}’s robots.txt lets AI search crawlers in`,
     rows: [
-      ...(count ? [{ label: "Blocked", value: r.blocked.join(", "), status: "warn" as const }] : []),
+      ...(search.length
+        ? [{ label: "Blocked", value: nameSearchCrawlers(search), status: "warn" as const }]
+        : r.blocked.length
+          ? [{ label: "Blocked, but not used for AI search", value: r.blocked.join(", "), status: "info" as const }]
+          : []),
       { label: "Google", value: r.google ? "Allowed" : "Blocked", status: r.google ? "pass" : "fail" },
       { label: "Sitemap in robots.txt", value: r.sitemap ? "Listed" : "Not listed", status: r.sitemap ? "pass" : "warn" },
     ],

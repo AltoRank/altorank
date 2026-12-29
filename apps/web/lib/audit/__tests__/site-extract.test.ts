@@ -161,6 +161,9 @@ describe("extractSitePage — English", () => {
     );
     const x = extractSitePage(html, "https://acme-agency.example/company/who", { now: NOW });
     expect(x).toMatchObject({ role: "about", roleFrom: "schema" });
+    // A script tag without quotes holds the same facts.
+    const unquoted = html.replace('type="application/ld+json"', "type=application/ld+json");
+    expect(extractSitePage(unquoted, "https://acme-agency.example/company/who", { now: NOW })).toEqual(x);
     expect(x!.stated).toEqual([
       // Values, not sentences: the page's JSON-LD has no words of the site's
       // to quote, and an English sentence around a value would be ours.

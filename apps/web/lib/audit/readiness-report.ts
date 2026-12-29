@@ -3,6 +3,7 @@ import {
   type ReadinessCheckId,
   type ReadinessResult,
 } from "./agent-readiness";
+import { sortFindings } from "./readiness-findings";
 import { proposeSchema, renderJsonLd, type SchemaProposal } from "./schema-generator";
 import { htmlToMarkdown, buildLlmsTxt } from "./markdown";
 import { fetchLenient, isTlsChainError } from "./lenient-fetch";
@@ -61,7 +62,7 @@ const PLACEMENT: Record<string, string> = {
   machine_readable:
     "Serve at /llms.txt as text/plain. A static file, no build step.",
   ai_crawlers_allowed:
-    "Edit robots.txt: remove the Disallow rules blocking the listed AI crawlers, or scope them to paths that genuinely should not be indexed.",
+    "Edit robots.txt: remove the Disallow rules blocking the AI search crawlers named here, or scope them to paths that genuinely should not be read. Blocking training crawlers such as GPTBot is the owner's choice and does not affect this check.",
   content_signals:
     "Add a Content-Signal line to robots.txt declaring ai-train / search / ai-input preferences.",
   sitemap:
@@ -124,7 +125,7 @@ export async function buildReadinessReport(rawDomain: string): Promise<Readiness
 
   const { proposals, notes } = proposeSchema(html, url);
   const md = htmlToMarkdown(html, url);
-  const failed = new Set(result.findings.filter((f) => !f.passed).map((f) => f.check));
+  const failed = new Set(sortFindings(result.findings).failed.map((f) => f.check));
 
   const artifacts: ReadinessArtifact[] = proposals.map((p) => ({
     name: `${p.type.toLowerCase()}.html`,
@@ -158,7 +159,7 @@ export async function buildReadinessReport(rawDomain: string): Promise<Readiness
     artifacts.push({
       name: check,
       body: "",
-      placement: `${finding?.detail ?? ""} ${PLACEMENT[check]}`.trim(),
+      placement: [finding?.detail, PLACEMENT[check]].filter(Boolean).join(". "),
     });
   }
 

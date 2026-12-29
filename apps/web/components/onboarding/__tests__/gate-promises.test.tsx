@@ -34,7 +34,7 @@ describe("the site report's line", () => {
     expect(line).not.toMatch(/\/100|readability/i);
   });
 
-  it("calls a site blocked only when its robots.txt turns AI crawlers away, never for advice", () => {
+  it("calls a site blocked only when its robots.txt turns AI search crawlers away, never for advice", () => {
     // The recorded run: 96/100, every AI crawler allowed, and only the
     // optional content-signal directive missing. That is not a blocker.
     const advice = report({
@@ -51,9 +51,9 @@ describe("the site report's line", () => {
     });
     expect(reportLine(advice, "acme-shop.example")).toBe("25 existing pages with something to fix");
     const blocked = report({
-      readiness: { score: 60, partial: false, error: null, findings: [{ check: "ai_crawlers_allowed", passed: false, severity: "high", detail: "blocked: GPTBot", inconclusive: false }] },
+      readiness: { score: 60, partial: false, error: null, findings: [{ check: "ai_crawlers_allowed", passed: false, severity: "high", detail: "blocked: OAI-SearchBot (ChatGPT search)", inconclusive: false }] },
     });
-    expect(reportLine(blocked, "acme-shop.example")).toBe("25 existing pages with something to fix · some AI assistants are blocked from reading it");
+    expect(reportLine(blocked, "acme-shop.example")).toBe("25 existing pages with something to fix · some AI assistants are blocked from using it");
     // Unknown is not blocked: robots.txt refused to answer.
     const unknown = report({
       readiness: { score: 60, partial: false, error: null, findings: [{ check: "ai_crawlers_allowed", passed: false, severity: "high", detail: "", inconclusive: true }] },

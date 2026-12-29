@@ -34,6 +34,7 @@ import {
   type ReadinessFinding,
   type ReadinessResult,
 } from "../lib/audit/agent-readiness";
+import { sortFindings } from "../lib/audit/readiness-findings";
 import { proposeSchema, renderJsonLd, type ProposalSet } from "../lib/audit/schema-generator";
 import { htmlToMarkdown, buildLlmsTxt, type MarkdownResult } from "../lib/audit/markdown";
 
@@ -58,7 +59,7 @@ function fixInstruction(check: string): string | null {
     case "machine_readable":
       return "Serve at https://<domain>/llms.txt as text/plain. Static file, no build step needed.";
     case "ai_crawlers_allowed":
-      return "Edit robots.txt: remove the Disallow rules blocking the listed AI crawlers, or scope them to paths that genuinely should not be indexed.";
+      return "Edit robots.txt: remove the Disallow rules blocking the AI search crawlers named here, or scope them to paths that genuinely should not be read. Blocking training crawlers such as GPTBot is the owner's choice and does not affect this check.";
     case "content_signals":
       return "Add a Content-Signal line to robots.txt declaring ai-train / search / ai-input preferences.";
     case "sitemap":
@@ -101,25 +102,29 @@ function renderReport(
   md: MarkdownResult,
   artifacts: Artifact[],
 ): string {
-  const blocking = readiness.findings.filter((f) => !f.passed && f.severity !== "low");
-  const minor = readiness.findings.filter((f) => !f.passed && f.severity === "low");
-  const passed = readiness.findings.filter((f) => f.passed);
+  const { failed, unread, passed } = sortFindings(readiness.findings);
+  const blocking = failed.filter((f) => f.severity !== "low");
+  const minor = failed.filter((f) => f.severity === "low");
 
   const out: string[] = [
     `# Agent readiness: ${domain}`,
     "",
     `**Score ${readiness.score}/100** (${scoreLabel(readiness.score)}), ` +
-      `${passed.length} of ${readiness.findings.length} checks passed.`,
+      `${passed.length} of ${passed.length + failed.length} checks passed` +
+      (unread.length ? `, ${unread.length} could not be read.` : "."),
     "",
   ];
 
   const line = (f: ReadinessFinding) => `- **${f.check}** (${f.severity}): ${f.detail}`;
 
   if (blocking.length) {
-    out.push("## Blocking", "", ...blocking.map(line), "");
+    out.push("## To fix", "", ...blocking.map(line), "");
   }
   if (minor.length) {
     out.push("## Minor", "", ...minor.map(line), "");
+  }
+  if (unread.length) {
+    out.push("## Could not be checked", "", ...unread.map(line), "");
   }
   out.push("## Already in place", "", ...passed.map(line), "");
 
@@ -157,7 +162,7 @@ function renderReport(
     "---",
     "",
     "Checks follow the stable tier of Cloudflare's agent-readiness guidance.",
-    "Read from public site configuration only: robots.txt, sitemap, homepage.",
+    "Read from public site configuration only: robots.txt, sitemap, llms.txt, homepage.",
     "",
     "This tool generates artifacts and says where they go. It does not publish to the site.",
   );
@@ -213,7 +218,8 @@ async function main(): Promise<void> {
   await mkdir(join(runDir, "schema"), { recursive: true });
   const artifacts: Artifact[] = [];
 
-  const failed = new Set(readiness.findings.filter((f) => !f.passed).map((f) => f.check));
+  const sorted = sortFindings(readiness.findings);
+  const failed = new Set(sorted.failed.map((f) => f.check));
 
   for (const p of proposals.proposals) {
     const file = join("schema", `${p.type.toLowerCase()}.html`);
@@ -223,7 +229,7 @@ async function main(): Promise<void> {
       placement: fixInstruction(p.type === "Organization" ? "entity_schema" : "structured_data")!,
       reason:
         p.type === "Organization"
-          ? "The site has no Organization schema, so an assistant cannot resolve who it belongs to and will not name it."
+          ? "The homepage has no Organization schema, so the markup does not say which business the site belongs to."
           : `Adds ${p.type} markup built from content already on the page.`,
     });
   }
@@ -285,11 +291,10 @@ async function main(): Promise<void> {
           domain: clean,
           score: readiness.score,
           findings: readiness.findings,
-          passed: readiness.findings.filter((f) => f.passed).length,
-          failed: readiness.findings.filter((f) => !f.passed).length,
-          blocking: readiness.findings.filter(
-            (f) => !f.passed && f.severity !== "low",
-          ).length,
+          passed: sorted.passed.length,
+          failed: sorted.failed.length,
+          unread: sorted.unread.length,
+          blocking: sorted.failed.filter((f) => f.severity !== "low").length,
           artifacts,
           runDir,
         },
