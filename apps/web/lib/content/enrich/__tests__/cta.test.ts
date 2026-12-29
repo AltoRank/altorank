@@ -72,7 +72,7 @@ describe("cta", () => {
   // The editor keeps the section's heading and links, and not the section.
   it("does not close a stored article a second time, in any language", () => {
     for (const language of ["en", "tr", "pt", "ja"]) {
-      for (const conversion of [null, "tel:+351 210 000 000", "https://www.loja-verde.example/contacto"]) {
+      for (const conversion of [null, "tel:+351 210 000 000", "https://www.loja-verde.example/contacto", "https://booking.example/loja-verde"]) {
         const opts = { domain: "loja-verde.example", businessName: "Loja Verde", language, conversion };
         const stored = tiptapToHtml(htmlToTiptapJson(addCallToAction("<h2>Chá</h2><p>Corpo.</p>", opts).html));
         expect(stored, language).not.toContain("<section");
@@ -86,6 +86,8 @@ describe("cta", () => {
     const link = '<a href="https://loja-verde.example">loja-verde.example</a>';
     expect(addCallToAction(`<h2>Loja Verde</h2><p>${link}</p><h2>Chá</h2><p>${link}</p>`, opts).added).toBe(true);
     expect(addCallToAction('<h2>Loja Verde</h2><p>Leia <a href="https://revista.example/cha">a revista</a>.</p>', opts).added).toBe(true);
+    // A section of the owner's under the shop's name, that says where to call or write, closes it.
+    for (const href of ["tel:+351210000000", "mailto:ola@loja-verde.example"]) expect(addCallToAction(`<h2>Loja Verde</h2><p><a href="${href}">Fale connosco</a></p>`, opts).added, href).toBe(false);
   });
 
   it("gives its heading an id no other has", () => {

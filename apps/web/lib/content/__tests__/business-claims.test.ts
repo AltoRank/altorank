@@ -148,7 +148,7 @@ describe("whether the article names the business", () => {
     // No space before a name in Latin letters either.
     expect(namesBusiness("この記事ではAcmeの製品を紹介します。", { names: ["Acme"] })).toBe(true);
     expect(namesBusiness("您可以在Acme购买绿茶。", { names: ["Acme"] })).toBe(true);
-    for (const form of ["GmbH & Co. KG", "e.K.", "S.n.c.", "S.r.l.", "S.L.U.", "N.V.", "Ltd. Şti.", "Oy"]) {
+    for (const form of ["GmbH & Co. KG", "e.K.", "S.n.c.", "S.r.l.", "S.L.U.", "N.V.", "Ltd. Şti.", "Oy", "Pty Ltd", "Pte. Ltd.", "Pvt Limited"]) {
       expect(namesBusiness("Bei Müller finden Sie beide.", { names: [`Müller ${form}`] }), form).toBe(true);
     }
   });
@@ -167,13 +167,17 @@ describe("whether the article names the business", () => {
     expect(namesBusiness("Dal Forno Rosso esce caldo.", { names: ["Il Forno Rosso S.r.l."] })).toBe(true);
   });
 
-  it("tells the reviewer when only the closing section names it", () => {
+  it("tells the reviewer that it did not find the name, which the closing section does not change", () => {
     const body = "<p>O chá escolhe-se pelo sabor.</p>";
     const closing = '<section class="cta"><h2>A Loja Verde</h2><p>a-loja-verde.example</p></section>';
     expect(unnamedBusinessNote(body + closing, shop)).toBe(
-      "The article's own text never names A Loja Verde; only its closing section does. Name it where the reader decides what to do next.",
+      `We did not find the business's name, "A Loja Verde", in the article's own text, before its closing section. Check that the text names the business where the reader decides what to do next.`,
     );
-    expect(unnamedBusinessNote(body, shop)).toMatch(/never names A Loja Verde\. /);
+    expect(unnamedBusinessNote(body, shop)).toBe(
+      `We did not find the business's name, "A Loja Verde", in the article's own text. Check that the text names the business where the reader decides what to do next.`,
+    );
+    // The name is there, as Polish declines it: the note may not say that it never is.
+    expect(unnamedBusinessNote("<p>W Zielonym Sklepie znajdziesz obie.</p>", { names: ["Zielony Sklep"] })).not.toMatch(/never|does not name/);
     expect(unnamedBusinessNote(`<p>Na Loja Verde há dois tipos.</p>${closing}`, shop)).toBeNull();
     expect(unnamedBusinessNote(body, { names: [] })).toBeNull();
   });

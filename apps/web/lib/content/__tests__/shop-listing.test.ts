@@ -49,14 +49,35 @@ describe("shopLinks", () => {
   });
 });
 
+describe("readPage", () => {
+  const h1 = (html: string) => readPage(`${S}/loja`, html, D).h1;
+
+  it("calls a page by its heading, and not by what only a screen reader is told", () => {
+    expect(h1(shell("Produtos", `<span class="visually-hidden">Coleção: </span>Produtos`, ""))).toBe("Produtos");
+    expect(readPage(`${S}/loja`, shell("Chás &amp; cafés", "", ""), D)).toMatchObject({ title: "Chás & cafés | Loja Verde", h1: null });
+  });
+
+  it("reads the main part's heading before the cart's, and the first there is where that part has none", () => {
+    const cart = "<aside><h1>O seu carrinho</h1></aside>";
+    expect(h1(`${cart}<main><h1>Produtos</h1></main>`)).toBe("Produtos");
+    expect(h1(`${cart}<main><p>Produtos</p></main>`)).toBe("O seu carrinho");
+    expect(h1("<h1>Produtos</h1>")).toBe("Produtos");
+    // A theme's own element is not that part.
+    expect(h1(`<h1>Produtos</h1><main-menu><h1>Menu</h1></main-menu>`)).toBe("Produtos");
+  });
+});
+
 describe("pageIsFor", () => {
   const topic = { query: "chá verde benefícios", offering: "Chá verde a granel" };
   /** Read as a draft reads it: without the shop's own name in the title. */
   const read = (path: string, html: string, cut = false) => withoutSiteName(readPage(`${S}${path}`, html, D, cut), { business: "Loja Verde", domain: D });
   const page = (path: string, title: string, main = "") => read(path, shell(title, title, main));
-  const others = card("cafe-moido", "Café moído") + card("cacau", "Cacau") + card("caneca", "Caneca");
-  /** The shop's own pages for its teas and for its coffees, as a list of links beside the products. */
-  const groups = `<ul><li><a href="/categoria/cha-verde">Chá verde</a></li><li><a href="/categoria/cafe">Café</a></li></ul>`;
+  /** Teas by names that do not say so. */
+  const TEAS = ["Sencha", "Gyokuro", "Bancha", "Tencha"];
+  const cards = (...names: string[]) => names.map((n) => card(n.toLowerCase().replace(/ /g, "-"), n)).join("");
+  const others = card("cafe-moido", "Café moído") + card("cafe-em-grao", "Café em grão") + card("caneca-azul", "Caneca azul");
+  /** The shop's own pages for its teas, its coffees and its mugs, as a list of links beside the products. */
+  const groups = `<ul><li><a href="/categoria/cha-verde">Chá verde</a></li><li><a href="/categoria/cafes">Cafés</a></li><li><a href="/categoria/canecas">Canecas</a></li></ul>`;
 
   it("is true when the page's own name says so", () => {
     expect(pageIsFor(page("/catalogo/cha-verde", "Chá verde"), topic)).toBe(true);
@@ -66,7 +87,7 @@ describe("pageIsFor", () => {
   it("is false for the page of everything, in a shop with pages for the product and for something else", () => {
     expect(pageIsFor(page("/catalogo", "Catálogo", groups + others), topic)).toBe(false);
     // Those pages may be in the menu, and be named by the link alone.
-    const menu = shell("Catálogo", "Catálogo", others).replace("<nav>", `<nav><a href="/categoria/c-7">Ver todo o chá verde</a><a href="/categoria/c-7"><img alt="Folhas secas">Chá verde</a><a href="/categoria/c-8">Café</a>`);
+    const menu = shell("Catálogo", "Catálogo", others).replace("<nav>", `<nav><a href="/categoria/c-7">Ver todo o chá verde</a><a href="/categoria/c-7"><img alt="Folhas secas">Chá verde</a><a href="/categoria/c-8">Cafés e canecas</a>`);
     expect(pageIsFor(read("/catalogo", menu), topic)).toBe(false);
     // The search may name no product: then what the shop offers does.
     expect(pageIsFor(page("/catalogo", "Catálogo", groups + others), { query: "como dormir melhor", offering: "Chá verde" })).toBe(false);
@@ -83,16 +104,37 @@ describe("pageIsFor", () => {
     const answer = (links: string) => pageIsFor(page("/catalogo", "Catálogo", links + others), topic);
     expect(answer("")).toBeNull();
     // Only for something else, though its name has the product's in it.
-    expect(answer(`<a href="/categoria/bules-de-cha-verde">Bules de chá verde</a><a href="/categoria/cafe">Café</a>`)).toBeNull();
-    // Nor without a product here of something else: its name may say no more than "Cacau" does.
+    expect(answer(`<a href="/categoria/bules-de-cha-verde">Bules de chá verde</a><a href="/categoria/cafes">Cafés e canecas</a>`)).toBeNull();
+    // Nor without products here of something else: their names may say no more than "Cacau" does.
     const its = `<a href="/categoria/cha-verde">Chá verde</a>`;
     expect(answer(`${its}<a href="/categoria/acessorios">Acessórios</a>`)).toBeNull();
     // A filter is no group of other things, and a mug for tea may be a tea.
-    expect(answer(`${its}<a href="/catalogo?filter_origem=cacau">Cacau</a>`)).toBeNull();
-    const teas = ["Sencha", "Gyokuro", "Bancha"].map((t) => card(t.toLowerCase(), t)).join("");
-    expect(pageIsFor(page("/catalogo", "Catálogo", `${its}<a href="/categoria/canecas">Canecas</a>${teas}${card("caneca-de-cha", "Caneca de chá")}`), topic)).toBeNull();
+    expect(answer(`${its}<a href="/catalogo?filter_tipo=cafes">Cafés</a><a href="/catalogo?filter_tipo=canecas">Canecas</a>`)).toBeNull();
+    const mugs = `${its}<a href="/categoria/canecas">Canecas</a>` + cards(...TEAS, "Caneca de chá azul", "Caneca de chá branca", "Caneca de chá grande");
+    expect(pageIsFor(page("/catalogo", "Catálogo", mugs), topic)).toBeNull();
+    // Nor is a group with the product in its name one.
+    const pots = `${its}<a href="/categoria/bules-de-cha">Bules de chá</a>` + cards(...TEAS, "Bule azul", "Bule branco", "Bule grande");
+    expect(pageIsFor(page("/catalogo", "Catálogo", pots), topic)).toBeNull();
     // For the product and nothing else: the same page twice, the listing's second page and other views of it.
     expect(answer(`<a href="/categoria/cha-verde">Chá verde</a><a href="/categoria/cha-verde">Os favoritos</a><a href="/catalogo/page/2/">2</a><a href="/catalogo?view=grid">Grelha</a>`)).toBeNull();
+  });
+
+  it("does not answer for one gift card or two, nor for a series named after a group", () => {
+    const answer = (links: string, ...names: string[]) => pageIsFor(page("/catalogo", "Catálogo", `<a href="/categoria/cha-verde">Chá verde</a>${links}${cards(...names)}`), topic);
+    const gifts = `<a href="/categoria/cartoes">Cartões-presente</a>`;
+    expect(answer(gifts, ...TEAS, "Cartão 25 euros", "Cartão 50 euros")).toBeNull();
+    expect(answer(gifts, ...TEAS, "Cartão 25 euros", "Cartão 50 euros", "Cartão 100 euros")).toBe(false);
+    // By the very word: from one place each, and all of them teas.
+    expect(answer(`<a href="/categoria/uji">Uji</a><a href="/categoria/yame">Yame</a>`, "Uji 1", "Uji 2", "Yame 1", "Yame 2")).toBeNull();
+  });
+
+  it("is quick, however many products and groups a shop has", () => {
+    const word = (kind: string, i: number) => `${kind}${[...String(i)].map((d) => "abcdefghij"[Number(d)]).join("")}zz`;
+    const products = Array.from({ length: 50_000 }, (_, i) => ({ url: `${S}/produto/${i}`, words: [word("pro", i)] }));
+    const shop = { url: `${S}/catalogo`, products, groups: [[["cha", "verde"]], ...Array.from({ length: 60_000 }, (_, i) => [[word("gru", i)]])] };
+    const started = Date.now();
+    expect(pageIsFor(shop, topic)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it("does not answer when the page speaks of the product, by any of its name", () => {
@@ -120,8 +162,9 @@ describe("pageIsFor", () => {
 
   it("does not take a page's cookies for its products, except where it sells some", () => {
     const shop = (query: string, name: string) => {
-      const links = `<a href="/shop/${name.replace(/ /g, "-")}">${name}</a><a href="/shop/bread">Bread</a>`;
-      return pageIsFor(page("/shop", "Shop", `${links}<p>Functional cookies remember your basket.</p>${others}${card("rye", "Rye bread")}`), { query, offering: name });
+      const links = `<a href="/shop/${name.replace(/ /g, "-")}">${name}</a><a href="/shop/breads">Breads</a>`;
+      const breads = ["Rye", "Oat", "Spelt"].map((flour) => card(flour.toLowerCase(), `${flour} bread`)).join("");
+      return pageIsFor(page("/shop", "Shop", `${links}<p>Functional cookies remember your basket.</p>${breads}`), { query, offering: name });
     };
     expect(shop("what are functional mushrooms", "functional mushrooms")).toBe(false);
     expect(shop("best cookies for tea", "cookies")).toBeNull();
@@ -147,7 +190,7 @@ describe("pageIsFor", () => {
     expect(pageIsFor({ url: `${S}/catalogo`, title: "Catálogo" }, topic)).toBeNull();
     expect(pageIsFor(page("/shop", "Shop", `${groups}<a href="/shop/soy-candle">Soy candle</a><a href="/shop/wax-melts">Wax melts</a><a href="/shop/wicks">Wicks</a>`), topic)).toBeNull();
     // Too few to go by, a page that lists nothing, and one product's own page.
-    expect(pageIsFor(page("/catalogo", "Catálogo", groups + card("cafe-moido", "Café") + card("cacau", "Cacau")), topic)).toBeNull();
+    expect(pageIsFor(page("/catalogo", "Catálogo", groups + card("cafe-moido", "Café moído") + card("caneca-azul", "Caneca azul")), topic)).toBeNull();
     expect(pageIsFor(page("/contacto", "Contacto", groups + others), topic)).toBeNull();
     expect(pageIsFor(page("/produto/luna", "Luna", groups + others), topic)).toBeNull();
   });

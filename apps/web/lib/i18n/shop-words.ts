@@ -34,11 +34,14 @@ export const LISTING_NOUNS: ReadonlySet<string> = new Set([
   "winkel", "webshop", "webwinkel", "catalogus", "producten", "categorieen", "collectie", "collecties", "assortiment", "selectie", "aanbod",
 ]);
 
+/** The Dutch ones that name what is in them with no "of": "ons assortiment wandlampen". In no other language: "shop wall lamps" says what to do. */
+export const LISTING_THEN_SUBJECT: ReadonlySet<string> = new Set(["catalogus", "collectie", "collecties", "assortiment", "selectie", "aanbod"]);
+
 /** Stands beside a listing's name and names nothing: "shop all", "our products", "loja online", "boutique en ligne". */
 export const LISTING_EXTRAS: ReadonlySet<string> = new Set([
   "all", "online", "ligne", "linea", "our", "browse",
   "tutti", "tutte", "nostri", "nostro", "nostra", "nostre", "todos", "todas", "nuestros", "nuestro", "nuestra", "nuestras",
-  "tous", "toutes", "nos", "notre", "alle", "unsere", "unser", "unserem", "unseren", "tum", "nossos", "nossas", "nosso", "nossa", "onze",
+  "tous", "toutes", "nos", "notre", "alle", "unsere", "unser", "unserem", "unseren", "tum", "nossos", "nossas", "nosso", "nossa", "onze", "ons",
 ]);
 
 /** Every word a shop's listings are named with, and no product. */

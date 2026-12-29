@@ -59,6 +59,16 @@ describe("the shop page of a shop that sells one kind of thing", () => {
     }
   });
 
+  it("is left alone where it also sells a gift card, or has a page for each place or line", async () => {
+    const coffees = ["Kenya AA", "Kenya Peaberry", "Huila Supremo", "Huila Decaf", "Guji Natural", "Travel Tin"];
+    for (const groups of [menu("Coffee beans", "Gift cards"), menu("Coffee beans", "Kenya", "Huila", "Travel", "Gift cards")]) {
+      const { page: sent, told, linked } = await article("best coffee beans for espresso", "coffee beans", page([...coffees, "Gift Card"], groups));
+      expect(sent, groups).toMatchObject({ offering: "coffee beans" });
+      expect(told, groups).not.toContain("not one of this article's subject");
+      expect(linked("our range of coffee beans"), groups).toEqual({ html: `<a href="${SHOP}">our range of coffee beans</a>`, miscalled: [] });
+    }
+  });
+
   it("is left alone where nothing says what it sells, whatever else the shop has pages for", async () => {
     // The white one is no proof of other goods: "White wine" is one more kind of wine.
     const wines = ["Barolo 2019", "Chianti Classico", "Montepulciano", "Soave White"];
@@ -72,10 +82,10 @@ describe("the shop page of a shop that sells one kind of thing", () => {
 });
 
 describe("the shop page of a shop that sells many", () => {
-  const GOODS = ["Blue Mug", "Glass Pot", "Honey Jar", "Steel Spoon", "Linen Apron"];
+  const GOODS = ["Blue Mug", "White Mug", "Glass Pot", "Steel Spoon", "Linen Apron"];
 
   it("is not called a page of one of them, by the writer or by a link", async () => {
-    const { page: sent, told, linked } = await article("herbal tea for sleep", "herbal teas with personal advice", page(GOODS, menu("Herbal teas", "Mugs", "Kitchen linen")));
+    const { page: sent, told, linked } = await article("herbal tea for sleep", "herbal teas with personal advice", page(GOODS, menu("Herbal teas", "Mugs", "Pots and spoons")));
     expect(sent).toMatchObject({ url: SHOP, offering: null, general: true });
     expect(told).toContain("It is the page of everything the shop sells, not one of this article's subject.");
     expect(told).not.toContain("personal advice");
@@ -85,7 +95,7 @@ describe("the shop page of a shop that sells many", () => {
   });
 
   it("is the same where its groups have a number for a name, and the links to those are right", async () => {
-    const numbered = page(GOODS, `<a href="/shop?cat=12">Herbal teas</a><a href="/shop?cat=13">Mugs</a>`);
+    const numbered = page(GOODS, `<a href="/shop?cat=12">Herbal teas</a><a href="/shop?cat=13">Mugs</a><a href="/shop?cat=14">Pots and spoons</a>`);
     const { page: sent, linked } = await article("herbal tea for sleep", "herbal teas", numbered);
     expect(sent).toMatchObject({ general: true });
     expect(linked("herbal tea range", `${SHOP}?cat=12`)).toEqual({ html: `<a href="${SHOP}?cat=12">herbal tea range</a>`, miscalled: [] });

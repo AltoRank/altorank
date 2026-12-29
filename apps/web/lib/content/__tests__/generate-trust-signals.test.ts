@@ -175,8 +175,8 @@ describe("the clinic's first article, through the whole generation path", () => 
     expect(notes.join("\n")).toMatch(/state no figure this draft could cite/);
     expect(notes.join("\n")).toMatch(/Title shortened from 77 to 33 characters/);
     expect(notes.join("\n")).toMatch(/No FAQ section, although the search results show 3 questions/);
-    // The writer never said whose article this is; only the closing section does.
+    // The writer never said whose article this is, and the closing section does not count.
     expect(prompts[0].site?.name).toBe("Acme Physio");
-    expect(notes.join("\n")).toMatch(/never names Acme Physio; only its closing section does/);
+    expect(notes.join("\n")).toContain(`We did not find the business's name, "Acme Physio", in the article's own text, before its closing section.`);
   });
 });
