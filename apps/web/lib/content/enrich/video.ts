@@ -14,7 +14,7 @@
 // no video rather than someone else's.
 
 import { searchYouTubeVideos, type YouTubeVideo } from "@/lib/youtube/search";
-import { illnessesNamed } from "@/lib/i18n/health-words";
+import { titleNamesIllness } from "@/lib/i18n/health-words";
 import { resolveLocale, matchesAnyHeading } from "@/lib/i18n/locale";
 import { splitSections, firstParagraph, hasVideoEmbed, escapeAttr, escapeHtml } from "./html";
 
@@ -78,7 +78,7 @@ export async function addHowToVideo(
   const results = await search(target.headingText);
   const video = results[0];
   if (!video?.videoId) return { html, added: false };
-  if (opts.noIllness && illnessesNamed(video.title, opts.language).length) return { html, added: false };
+  if (opts.noIllness && titleNamesIllness(video.title, opts.language)) return { html, added: false };
 
   const figure = renderVideoFigure(video, opts.language);
   // After the section's first paragraph, so the reader gets the sentence that

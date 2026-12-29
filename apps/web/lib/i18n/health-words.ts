@@ -191,6 +191,14 @@ export function illnessesNamed(text: string, language: string | null | undefined
   return hasHealthWords(language) ? wordsIn(text, `illness ${code}`, () => healthTerms(["illnesses"], [code])) : [];
 }
 
+/**
+ * Whether the title of someone else's video names an illness, in its
+ * article's language or in English, which many are in. English writes no
+ * marks, so a word with one is not English: "goût" is not gout.
+ */
+export const titleNamesIllness = (title: string, language: string | null | undefined): boolean =>
+  illnessesNamed(title, language).length > 0 || illnessesNamed(title.normalize("NFC").replace(/\p{L}*[^\P{L}A-Za-z]\p{L}*/gu, " "), "en").length > 0;
+
 /** What a line says that points at the table under it, in any of those languages: "The table below", "Ecco un confronto". */
 const DOWN: readonly string[] = words`tab(?:le|la|lo|ela|ella|elle|leau)\p{L}{0,4}; below|following|here; sotto|seguent[ei]|seguito|ecco; abajo|siguientes?|continuacion|aqui; dessous|suivante?s?|voici;
   unten|folgende?[nrs]?; asagida\p{L}*|iste; abaixo|seguintes?|eis`;

@@ -1424,9 +1424,10 @@ async function writeArticle(
         healthNote = healthClaimsNote(research.healthReview);
       }
       if (healthNote) console.warn(`[generate] health claims: ${held ? `${held.removed.length} without a source left out, ${held.left.length} kept` : "not read"}`);
-      // A stranger's video prints its title under it, and nobody has read that.
+      // A stranger's video prints its title under it, and nobody has read that:
+      // none where the article says anything of health, with a source or not.
       noIllnessInVideo = !reading?.treatsPeople;
-      if ((aboutHealth || healthNote) && noIllnessInVideo) withVideo = false;
+      if ((aboutHealth || healthNote || reading?.lines.size) && noIllnessInVideo) withVideo = false;
     }
 
     // Everything a finished article has beyond prose: heading ids, a table of

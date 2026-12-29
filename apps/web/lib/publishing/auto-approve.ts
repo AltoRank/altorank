@@ -103,7 +103,7 @@ export function healthBlockerOf(review: HealthReview | null | undefined): string
   if (!review) return null;
   if (!review.read) return "touches on health and was not checked for claims without a source; read it and approve it yourself";
   const n = review.left.length;
-  return n ? `says ${n} thing${n === 1 ? "" : "s"} about an illness or how to treat it without a source; check ${n === 1 ? "it" : "them"} and approve it yourself` : null;
+  return n ? `has ${n} line${n === 1 ? "" : "s"} about an illness, or how to use something on or in the body, without a source; check ${n === 1 ? "it" : "them"} and approve it yourself` : null;
 }
 
 /**

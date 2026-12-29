@@ -26,11 +26,15 @@
 // A line that only sends the reader to the label, a pharmacist or a doctor
 // needs no source and is never taken out, nor are the signs listed under it:
 // with the instructions gone, it is what tells the reader where to find them.
+// "Ask your pharmacist before you try these:" can stand over a list of claims,
+// so one found there is listed for a person. An instruction is no sign, and is
+// judged there like anywhere.
 //
 // An article that is not about health keeps every instruction and warning in
 // it, and what it says can make someone ill. "Never mix bleach with vinegar"
 // and "garlic in oil can grow botulism" sell nothing, and a cleaning guide or
-// a recipe is worse without them.
+// a recipe is worse without them. A dose without a source is listed there: "How
+// much magnesium a day" is on no list of health topics.
 //
 // The model judges what a line says, not whether it is true: nobody opens the
 // source here, so a linked claim is still the reviewer's to check.
@@ -226,8 +230,9 @@ export function parseHealthReading(raw: string | null, draft: HealthDraft): Heal
     if (line && link) sources.set(line.n, [...(sources.get(line.n) ?? []), link.n]);
   }
   const lines: HealthReading["lines"] = new Map();
-  // The last list a line is on decides. A doctor's line that points back stays a doctor's line.
-  for (const why of ["depends", "warning", "refers", "harm", "illness", "use"] as const) {
+  // The last list a line is on decides. A doctor's line that points back stays
+  // a doctor's line, and "for a cough, a cup every two hours" is for a cough.
+  for (const why of ["depends", "warning", "refers", "harm", "use", "illness"] as const) {
     for (const line of listed(answer[why]).map(at)) {
       // "Who should not take it?" over a section tells nobody what to do: what is under it does.
       const asks = (why === "warning" || why === "use") && ["title", "heading"].includes(line?.label ?? "") && ASKS.test(line!.text);
@@ -319,10 +324,10 @@ export function leaveOutHealthClaims(
 
   // --- What has no source
   const said = (l: Line) => reading.lines.get(l.n);
-  /** What is listed under "Call a doctor if you notice:" says when to go to one, however it was read. */
+  /** What is listed under "Call a doctor if you notice:" says when to go to one, however it was read. An instruction does not. */
   const signs = new Set([...over].flatMap(([i, list]) => {
     const l = lastOf(pieces[i]);
-    return l && said(l)?.why === "refers" && (l.label === "heading" || ANNOUNCES.test(l.text)) ? linesIn(list, listEnd(list)) : [];
+    return l && said(l)?.why === "refers" && (l.label === "heading" || ANNOUNCES.test(l.text)) ? linesIn(list, listEnd(list)).filter((x) => said(x)?.why !== "use") : [];
   }));
   const refers = (l: Line) => said(l)?.why === "refers" || signs.has(l);
   // Saying what something is good for makes an article one about health,
@@ -330,8 +335,11 @@ export function leaveOutHealthClaims(
   // with no word list nobody could tell the topic.
   const isHealth = about.isHealth || !hasHealthWords(about.language) || reading.subject.length > 0 || [...reading.lines.values()].some(({ why }) => why === "illness");
   const claimed = (l: Line): HealthClaimKind | null => {
-    const why = refers(l) ? "refers" : said(l)?.why;
-    if (!isHealth || !why || why === "refers" || why === "depends") return null;
+    const why = said(l)?.why;
+    if (!why || why === "refers" || why === "depends") return null;
+    if (!isHealth) return why === "use" ? why : null;
+    // A sign is something that goes wrong. What something helps with is none.
+    if (signs.has(l) && why !== "illness") return null;
     return why === "harm" ? "illness" : why;
   };
   const cites = (l: Line) => l.links.some(about.isSource);
@@ -339,10 +347,16 @@ export function leaveOutHealthClaims(
   const isSourcedClaim = (l: Line) => claimed(l) !== null && sourced(l);
   /** A claim under this line has a source, so the line has something to stand over. */
   const overSourced = (l: Line) => under(l).some(isSourcedClaim);
-  /** It has the source of what is under it: a heading, when every claim there has one; what announces a list or a table, when everything in it has. */
+  /**
+   * It has the source of what is under it: a heading, when every claim there
+   * has one; what announces a list or a table, when everything in it has. A
+   * dose, only the source of a dose: "ten drops of one of these:" over links
+   * that say which plant each comes from has none.
+   */
   const sharesSource = (l: Line) => {
+    const gives = (x: Line) => sourced(x) && (claimed(l) !== "use" || claimed(x) === "use");
     const below = under(l).filter((x) => x.text && !refers(x) && (l.label !== "heading" || claimed(x)));
-    return below.length > 0 && below.every((x) => (l.label === "heading" ? sourced(x) : pieces[x.piece].lines.some(sourced)));
+    return below.length > 0 && below.every((x) => (l.label === "heading" ? gives(x) : pieces[x.piece].lines.some(gives)));
   };
 
   const illnesses = (l: Line) => namingWords(illnessesNamed(l.text, about.language).join(" "));
@@ -360,7 +374,7 @@ export function leaveOutHealthClaims(
   }
   // Not one that names no more than what the article is about: "Eczema dries the skin."
   if ([...claims].filter(([l, why]) => why === "illness" && !overSourced(l)).length >= MANY_CLAIMS) {
-    for (const l of numbered) if (!said(l) && !sourced(l) && !overSourced(l) && missingWords(illnesses(l), subject).length) claims.set(l, "illness");
+    for (const l of numbered) if (!said(l) && !signs.has(l) && !sourced(l) && !overSourced(l) && missingWords(illnesses(l), subject).length) claims.set(l, "illness");
   }
 
   // --- What goes
@@ -371,7 +385,7 @@ export function leaveOutHealthClaims(
   const namesSubject = (l: Line) =>
     claims.get(l) === "illness" && ["heading", "description"].includes(l.label) &&
     subject.some((w) => coversWords(namingWords(l.text), [w])) && !missingWords(illnesses(l), subject).length;
-  const goes = (l: Line) => claims.has(l) && l !== title && !namesSubject(l) && !overSourced(l);
+  const goes = (l: Line) => isHealth && claims.has(l) && l !== title && !signs.has(l) && !namesSubject(l) && !overSourced(l);
 
   const gone = new Set<Line>();
   /** The last claim went, and a line that leans on it goes too. */

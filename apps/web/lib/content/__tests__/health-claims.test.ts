@@ -164,7 +164,11 @@ describe("an article that is not about health", () => {
   const a = { harm: ["Garlic kept"], use: ["Boil the jars"], warning: ["Never taste"] };
 
   it("keeps its instructions and warnings, and what it says can make someone ill", () => {
-    expect(cut(pesto, a, "en", false)).toMatchObject({ html: pesto.html, removed: [], left: [] });
+    // How much of something to take is on no list of health topics, so what
+    // the model took for that is for a person to look at.
+    expect(cut(pesto, a, "en", false)).toMatchObject({ html: pesto.html, removed: [], left: [{ sentence: "Boil the jars for ten minutes.", why: "use" }] });
+    const powder = draft(`<p>Take two scoops a day.</p><p>Children take one, <a href="${SOURCE}">the agency says</a>.</p>`, { title: "Magnesium powder: how much a day" });
+    expect(cut(powder, { use: ["Take two", "Children take"] }, "en", false)).toMatchObject({ html: powder.html, removed: [], left: [{ sentence: "Take two scoops a day." }] });
     // On a health topic, what causes an illness is a claim about one.
     const r = cut(pesto, a);
     expect(body(r)).toBe("<p>Blend the basil with the oil.</p>");
@@ -178,9 +182,13 @@ describe("an article that is not about health", () => {
     const use = { use: ["Wear them"] };
     expect(cut(insoles, use, "en", false).removed).toEqual([]);
     expect(body(cut(insoles, { ...use, subject: "plantar fasciitis" }, "en", false))).toBe("<p>They come in three lengths.</p>");
-    // One line can say both.
+    // One line can say both, or what for and how much.
     const both = draft("<p>Ginger tea settles nausea and can bring on heartburn. Drink three cups a day.</p>", { title: "How to make ginger tea" });
     expect(cut(both, { illness: ["Ginger tea"], harm: ["Ginger tea"], use: ["Drink three"] }, "en", false).removed).toHaveLength(2);
+    const thyme = draft("<p>It tastes green. For a cough, drink a cup every two hours.</p>", { title: "How to make thyme tea" });
+    const r = cut(thyme, { illness: ["For a cough"], use: ["For a cough"], warning: ["For a cough"] }, "en", false);
+    expect(body(r)).toBe("<p>It tastes green.</p>");
+    expect(r.removed).toEqual([{ sentence: "For a cough, drink a cup every two hours.", why: "illness" }]);
     // No list of words could tell what a Dutch one is about.
     expect(cut(insoles, use, "nl", false).removed).toHaveLength(1);
   });
@@ -206,11 +214,25 @@ describe("a line that only sends the reader to someone who knows", () => {
 
   it("stays with the signs listed under it, however those were read", () => {
     const signs = "<ul><li>Red streaks around the wound</li><li>A fever</li></ul>";
-    const illness = ["Red streaks", "A fever"];
     for (const over of ["<p>Clean it first. Call a doctor if you notice:</p>", "<h2>When should you see a doctor?</h2>"]) {
       const d = draft(over + signs);
-      expect(cut(d, { illness, refers: [over.startsWith("<h2>") ? "When should" : "Call a"] }), over).toMatchObject({ html: d.html, removed: [], left: [] });
+      const refers = [over.startsWith("<h2>") ? "When should" : "Call a"];
+      expect(cut(d, { harm: ["Red streaks"], warning: ["A fever"], refers }), over).toMatchObject({ html: d.html, removed: [], left: [] });
+      // Passed over among claims, one is a sign still.
+      const claims = ["Pine clears", "Mint clears", "Sage clears"];
+      expect(body(cut(draft(`${over}${signs}<p>${claims.map((c) => `${c} a cough.`).join(" ")}</p>`), { illness: claims, refers })), over).toBe(over + signs);
     }
+  });
+
+  it("does not stand for what is listed under it when that is no sign", () => {
+    const d = draft("<p>Ask your pharmacist before you try one of these:</p><ul><li>Sage, for a sore throat</li><li>Mint</li></ul>");
+    expect(cut(d, { illness: ["Sage, for"], refers: ["Ask your"] })).toMatchObject({ html: d.html, removed: [], left: [{ sentence: "Sage, for a sore throat", why: "illness" }] });
+    // An instruction there goes like any other, and the line that announced only such.
+    const rows = "<table><tbody><tr><td>Lavender</td><td>15 drops</td></tr><tr><td>Pine</td><td>8 drops</td></tr></tbody></table>";
+    const bath = draft(`<p>Fill the tub. Discuss these amounts with your doctor first:</p>${rows}`);
+    const r = cut(bath, { use: ["Lavender · 15", "Pine · 8"], refers: ["Discuss these"] });
+    expect(body(r)).toBe("<p>Fill the tub.</p>");
+    expect(r.removed.map((c) => c.sentence)).toEqual(["Lavender · 15 drops", "Pine · 8 drops"]);
     // Not what is listed after a line that announces nothing.
     const oils = draft("<p>Clean it first. Ask your doctor.</p><ul><li>Lavender heals burns</li><li>Tea tree</li></ul>");
     expect(body(cut(oils, { illness: ["Lavender heals"], refers: ["Ask your"] }))).toBe("<p>Clean it first. Ask your doctor.</p><ul><li>Tea tree</li></ul>");
@@ -353,6 +375,15 @@ describe("what goes with a line", () => {
     const row = `<a href="${SOURCE}">Thyme</a>`;
     expect(cut(table(row, "Pine"), { illness: ["Oil · For", "Thyme · Yes"] }).left.map((c) => c.sentence)).toEqual(["Oil · For a cough"]);
     expect(cut(table(row, row), { illness: ["Oil · For", "Thyme · Yes"] }).left).toEqual([]);
+
+    // A dose has the source of a dose alone, not of what it is a dose of.
+    const drops = (item: string) => draft(`<p>Pour ten drops of one of these into the bath:</p><ul><li>${item}</li><li>${item.replace("Thyme", "Sage")}</li></ul>`);
+    const pressed = `Thyme, pressed from <a href="${SOURCE}">the leaves</a>`;
+    expect(body(cut(drops(pressed), { use: ["Pour ten"] }))).toBe("");
+    expect(cut(drops(thyme), { use: ["Pour ten"], illness: ["Thyme"] }).left.map((c) => c.why)).toEqual(["use"]);
+    expect(cut(drops(`Thyme: ten at most, says the <a href="${SOURCE}">agency</a>`), { use: ["Pour ten", "Thyme", "Sage"] })).toMatchObject({ removed: [], left: [] });
+    const dose = (why: "use" | "illness") => cut(draft(`<h2>Ten drops a day</h2><p>${thyme}.</p>`), { use: ["Ten drops"], [why]: why === "use" ? ["Ten drops", "Thyme, used"] : ["Thyme, used"] }).left.length;
+    expect([dose("illness"), dose("use")]).toEqual([1, 0]);
 
     // A heading is not said of every line under it: of the claims there.
     const section = (last: string) => draft(`<h2>Which oil for a cough?</h2><p>${thyme}. It grows wild. ${last}</p>`);

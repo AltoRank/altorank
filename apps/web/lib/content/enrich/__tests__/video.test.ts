@@ -29,9 +29,14 @@ describe("video", () => {
   it("leaves out one whose title names an illness, when told to", async () => {
     const search = async () => [{ ...VIDEO, title: "Fennel tea cures baby colic: 3 spoons a day" }];
     expect(await addHowToVideo(ARTICLE, { search, noIllness: true, language: "en" })).toEqual({ html: ARTICLE, added: false });
-    // A practice may show one, and the word is another language's.
+    // A practice may show one.
     expect((await addHowToVideo(ARTICLE, { search, language: "en" })).added).toBe(true);
-    expect((await addHowToVideo(ARTICLE, { search: async () => [{ ...VIDEO, title: "Quel goût a le thé" }], noIllness: true, language: "fr" })).added).toBe(true);
+    // In its article's language or in English, whatever that language is.
+    const added = async (title: string, language: string) => (await addHowToVideo(ARTICLE, { search: async () => [{ ...VIDEO, title }], noIllness: true, language })).added;
+    expect(await Promise.all(["it", "nl"].map((l) => added("Fennel tea CURES baby colic", l)))).toEqual([false, false]);
+    expect(await added("Tisana contro l'insonnia", "it")).toBe(false);
+    // The word is another language's, with its mark written either way.
+    for (const title of ["Quel goût a le thé", "Quel goût a le thé".normalize("NFD")]) expect(await added(title, "fr")).toBe(true);
   });
 
   it("does nothing when the site has turned video off", async () => {

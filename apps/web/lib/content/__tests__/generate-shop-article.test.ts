@@ -80,18 +80,20 @@ const video = { title: "" };
 const CURES = "O chá verde cura a insónia";
 vi.mock("@/lib/youtube/search", () => ({ searchYouTubeVideos: async () => [{ videoId: "v1", title: video.title, channelTitle: "Canal" }] }));
 
-/** What the reader of health claims is asked, and what it answers: the lines that start with these words. */
+/** What the reader of health claims is asked, and the lines it lists, by the words they start with. Null: it gives no answer. */
 const read: string[] = [];
-let readerAnswers = true;
+const LISTED = {
+  illness: ["Ajuda na", "Alivia a bronquite", "Alivia a gripe", "Acalma a tosse", "Baixa a febre", "Pode aliviar", "Trava a azia", "Afasta a gastrite"],
+  use: ["Tome 3 g", "Aplique o óleo"], warning: ["Não dê", "Nunca misture"], refers: ["Se está grávida"],
+};
+let lists: Partial<typeof LISTED> | null = LISTED;
 vi.mock("@/lib/keyword-research/buyer-model", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/keyword-research/buyer-model")>()),
   askStructured: async (operation: string, prompt: string) => {
     if (operation !== "content/health-claims") return null;
     read.push(prompt);
-    const ids = (...starts: string[]) => starts.flatMap((t) => prompt.match(new RegExp(`^(\\d+)\\.(?: \\[[^\\]]+\\])? ${t}`, "m"))?.[1] ?? []);
-    return readerAnswers
-      ? JSON.stringify({ treatsPeople: false, subject: "", illness: ids("Ajuda na", "Alivia a bronquite", "Alivia a gripe", "Acalma a tosse", "Baixa a febre", "Pode aliviar", "Trava a azia", "Afasta a gastrite"), use: ids("Tome 3 g", "Aplique o óleo"), warning: ids("Não dê", "Nunca misture"), refers: ids("Se está grávida"), depends: [], sources: [] })
-      : null;
+    const ids = (starts: string[] = []) => starts.flatMap((t) => prompt.match(new RegExp(`^(\\d+)\\.(?: \\[[^\\]]+\\])? ${t}`, "m"))?.[1] ?? []);
+    return lists && JSON.stringify({ treatsPeople: false, subject: "", illness: ids(lists.illness), use: ids(lists.use), warning: ids(lists.warning), refers: ids(lists.refers), depends: [], sources: [] });
   },
 }));
 
@@ -171,7 +173,7 @@ beforeEach(() => {
   saved.length = 0;
   prompts.length = 0;
   read.length = 0;
-  readerAnswers = true;
+  lists = LISTED;
   video.title = "Como preparar chá verde";
   ROWS.workspaces[0].business_profile = SHOP;
 });
@@ -242,28 +244,35 @@ describe("a shop's first article, through the whole generation path", () => {
   }, 20_000);
 
   it("keeps the draft and says so when nobody could read it for health claims", async () => {
-    readerAnswers = false;
+    lists = null;
     const { html, research } = await generateArticle({ supabase: client(), workspaceId: "ws1", keyword: KEYWORD, autonomous: true, callerEmail: null });
     expect(html).toContain("Ajuda na insónia e nas enxaquecas.");
     expect(research.healthReview).toEqual({ read: false, removed: [], left: [] });
     expect(research.reviewNotes?.join("\n")).toMatch(/touches on health and was not checked for claims without a source/);
   }, 20_000);
 
-  it("reads an article about anything for them, and says nothing when it is about something else", async () => {
+  it("reads an article about anything for them, and leaves it whole when it is about something else", async () => {
     ROWS.workspaces[0].business_profile = { ...SHOP, description: "Mesas e cadeiras." };
-    video.title = CURES;
+    video.title = "Como medir uma mesa";
     const write = () => generateArticle({ supabase: client(), workspaceId: "ws1", keyword: "mesas de jantar", autonomous: true, callerEmail: null });
     const { html, research } = await write();
     expect(read).toHaveLength(1);
     expect(buildSystemPrompt(prompts[0])).toContain("IF THIS SUBJECT TOUCHES HEALTH");
-    // An instruction and a warning that have nothing to do with it stay, whatever the reader says.
+    // An instruction and a warning that have nothing to do with it stay,
+    // whatever the reader says; the instruction is a person's to look at.
     expect(html).toContain("Aplique o óleo com um pano. Nunca misture lixívia com vinagre.");
-    expect(research.healthReview).toEqual({ read: true, removed: [], left: [] });
-    // Nor does a video's title claim what the article may not.
+    expect(research.healthReview).toEqual({ read: true, removed: [], left: [{ sentence: "Aplique o óleo com um pano.", why: "use" }] });
+    // No stranger's video next to something of health, nor one that claims what the article may not.
     expect(html).not.toContain("video-embed");
-    video.title = "Como medir uma mesa";
-    expect((await write()).html).toContain("video-embed");
-    readerAnswers = false;
+    lists = { warning: LISTED.warning };
+    expect((await write()).html).not.toContain("video-embed");
+    lists = {};
+    const quiet = await write();
+    expect(quiet.research.healthReview).toEqual({ read: true, removed: [], left: [] });
+    expect(quiet.html).toContain("video-embed");
+    video.title = CURES;
+    expect((await write()).html).not.toContain("video-embed");
+    lists = null;
     const unread = await write();
     expect(unread.research.healthReview).toBeUndefined();
     expect(unread.research.reviewNotes?.join("\n") ?? "").not.toMatch(/health and was not checked/);

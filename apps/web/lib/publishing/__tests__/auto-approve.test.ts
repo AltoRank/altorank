@@ -125,7 +125,7 @@ describe("a draft that touches on health (lib/content/health-claims.ts)", () => 
   it("is held when nobody read it for claims, or one is still in it without a source", () => {
     expect(held({ read: false, removed: [], left: [] })).toMatchObject({ approve: false, reason: expect.stringContaining("was not checked for claims without a source") });
     expect(held({ read: true, removed: [], left: [{ sentence: "It relieves a cough.", why: "illness" }] }))
-      .toMatchObject({ approve: false, reason: expect.stringContaining("says 1 thing about an illness or how to treat it without a source") });
+      .toMatchObject({ approve: false, reason: expect.stringContaining("has 1 line about an illness, or how to use something on or in the body, without a source") });
   });
 
   it("is not held once they were taken out, nor when it says nothing about health", () => {
