@@ -388,7 +388,10 @@ describe("the brief's page, by what it is", () => {
   const profile = { name: "Loja Verde", conversionUrl: `${S}/catalogo` };
   const brief = { conversionPath: `${S}/catalogo`, offering: "Catálogo de chá verde com aconselhamento personalizado" };
   const product = (slug: string) => `<a href="/produto/${slug}">${slug.replace(/-/g, " ")}</a>`;
-  const listing = (title: string, slugs: string[]) => ({ body: `<title>${title} | Loja Verde</title><main><h1>Catálogo</h1>${slugs.map(product).join("")}</main>` });
+  /** With the shop's menu: a page for its green teas, and one for its coffees. */
+  const listing = (title: string, slugs: string[]) => ({
+    body: `<title>${title} | Loja Verde</title><nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafe">Café</a></nav><main><h1>Catálogo</h1>${slugs.map(product).join("")}</main>`,
+  });
   const stored = (path: string, title: string): SitePageRow => ({ url: `${S}${path}`, title: `${title} | Loja Verde`, h1: "Catálogo", page_type: "page", status: 200, extract: null });
   const db = (rows: SitePageRow[]) => ({ from: () => ({ select: () => ({ eq() { return this; }, or() { return this; }, limit: async () => ({ data: rows, error: null }) }) }) }) as never;
   const DRINKS = ["cafe-moido", "cacau-puro", "caneca-azul"];

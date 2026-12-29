@@ -47,8 +47,10 @@ vi.mock("@/lib/keyword-research/opportunity", async (importOriginal) => ({
   }),
 }));
 
-// The shop as it answers: everything on one page, and no green tea on it.
-const listing = `<html><head><title>Catálogo de bebidas | Loja Verde</title></head><body><main><h1>Catálogo de bebidas</h1>
+// The shop as it answers: everything on one page, no green tea on it, and in
+// the menu a page for that and one for its coffees.
+const listing = `<html><head><title>Catálogo de bebidas | Loja Verde</title></head><body>
+  <nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafe">Café</a></nav><main><h1>Catálogo de bebidas</h1>
   <a href="/produto/cafe-moido">Café moído</a><a href="/produto/cacau-puro">Cacau puro</a><a href="/produto/caneca-azul">Caneca azul</a></main></body></html>`;
 vi.mock("@/lib/public-tools/safe-fetch", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/public-tools/safe-fetch")>();

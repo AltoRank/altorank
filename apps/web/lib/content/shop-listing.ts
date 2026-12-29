@@ -10,25 +10,27 @@
 
 import { decodeEntities } from "@/lib/audit/html-utils";
 import { classifyHref, WHOLE_LINK } from "@/lib/seo/links";
-import { addressNames, coversWords, fold, identityWords, isFurtherPage, missingWords, namingWords, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
+import { addressNames, coversWords, fold, identityWords, isFurtherPage, isListingView, missingWords, namingWords, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
 import { NO_PRODUCTS, PRICE } from "@/lib/i18n/shop-words";
 
 /** Enough of a shop's listing page to hold the products it shows. */
 export const LISTING_BYTES = 2_000_000;
+/** Products a page lists before what is not among them says anything, and a site shows before it is read as a shop. */
+export const MIN_PRODUCTS = 3;
 
 export interface ListedProduct {
   /** The product page, absolute. */
   url: string;
-  /** The words of its address and of every link to it. */
+  /** The words of its address, of every link to it and of the pictures in those. */
   words: string[];
 }
 
 /** An own page that was opened, with what it lists when it is a shop page. */
 export interface ReadPage extends OwnPage {
   products?: ListedProduct[];
-  /** What the shop calls each group of products it has a page of its own for, by the links to those pages. */
-  groups?: string[][];
-  /** The words of its text: not its title, its menus or its links. */
+  /** The groups of products the shop has a page of their own for, each by the names the links to that page give it. */
+  groups?: string[][][];
+  /** The words of its text: not its title, its menus or its links, nor a filter that only names one of the groups. */
   text?: string[];
   /** Only the first part of it arrived: what is not in it may be on the page. */
   cut?: boolean;
@@ -41,6 +43,20 @@ export interface ReadPage extends OwnPage {
  */
 const CHROME = /<(script|style|template|noscript|nav|header|footer)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/gi;
 const SCRIPTS = /<(script|style|template|noscript)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/gi;
+// The page is the site's, and as long as it likes: each of these reads it
+// once, however many of its tags are never closed.
+/** One tag, a `>` between quotes included. */
+const TAG = /<(?:"[^"]*"|'[^']*'|[^'"<>])*>/g;
+/** Any tag, for the text of a whole page: there, one quote too many would take in all up to the next. */
+const ANY_TAG = /<[^<>]*>/g;
+const TITLE = /<title\b[^<>]*>((?:(?!<title\b)[\s\S])*?)<\/title\s*>/gi;
+const H1 = /<h1\b[^<>]*>((?:(?!<h1\b)[\s\S])*?)<\/h1\s*>/gi;
+/** A tag, or the start of the page, and the text up to the next tag: "ages < 12" is all text. */
+const TAG_AND_TEXT = /(^(?!<)|<[a-z/!?][^<>]*>)([^<]*(?:<(?![a-z/!?])[^<]*)*)/gi;
+/** A tag inside a line of text; any other ends the line. */
+const INLINE = /^<\/?(?:b|em|i|span|strong)\b/i;
+/** What a picture shows: on many a product's card, the only place that says what it is. */
+const ALT = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 
 /** A link's address. Not a script's own attribute, `:href` or `data-href`. */
 const HREF = /(?<![\w:.-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
@@ -49,6 +65,8 @@ const HREF = /(?<![\w:.-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 export interface OwnLink {
   url: string;
   text: string;
+  /** What the pictures in it show. */
+  pictured: string;
   /** Where in the HTML it starts. */
   at: number;
 }
@@ -58,7 +76,8 @@ function ownLinks(html: string, pageUrl: string, domain: string): OwnLink[] {
     const href = decodeEntities(m[1].match(HREF)?.slice(1).find(Boolean) ?? "").trim();
     if (!href || classifyHref(href, domain) !== "internal") return [];
     try {
-      return [{ url: new URL(href, pageUrl).href, text: decodeEntities(m[2].replace(/<[^>]*>/g, " ")), at: m.index }];
+      const pictured = [...m[2].matchAll(ALT)].map((alt) => decodeEntities(alt[1] ?? alt[2])).join(" ");
+      return [{ url: new URL(href, pageUrl).href, text: decodeEntities(m[2].replace(TAG, " ")), pictured, at: m.index }];
     } catch {
       return [];
     }
@@ -75,12 +94,12 @@ export interface ShopLink extends ListedProduct {
 /** The shop's own pages a page links to, one entry each: menus and footer aside, unless asked for. */
 export function shopLinks(html: string, pageUrl: string, domain: string, opts: { menus?: boolean } = {}): ShopLink[] {
   const byPage = new Map<string, Omit<ShopLink, "words"> & { words: Set<string> }>();
-  for (const { url, text } of ownLinks(html.replace(opts.menus ? SCRIPTS : CHROME, " "), pageUrl, domain)) {
+  for (const { url, text, pictured } of ownLinks(html.replace(opts.menus ? SCRIPTS : CHROME, " "), pageUrl, domain)) {
     const kind = shopPageKind(url);
     if (!kind) continue;
     const key = shopPageKey(url, domain);
     const entry = byPage.get(key) ?? { url: shopPageAddress(url), kind, words: new Set(identityWords({ url })), names: addressNames(url) };
-    for (const w of namingWords(text)) entry.words.add(w);
+    for (const w of namingWords(`${text} ${pictured}`)) entry.words.add(w);
     const name = productTerms(text);
     if (name.length) entry.names.push(name);
     byPage.set(key, entry);
@@ -96,14 +115,39 @@ export function listedProducts(html: string, pageUrl: string, domain: string): L
     .map(({ url, words }) => ({ url, words }));
 }
 
-const plainText = (html: string) => decodeEntities(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
-const inside = (html: string, tag: "title" | "h1") => plainText(html.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i"))?.[1] ?? "") || null;
+const plainText = (html: string, tag = ANY_TAG) => decodeEntities(html.replace(tag, " ")).replace(/\s+/g, " ").trim();
+const inside = (html: string, element: RegExp) => plainText(html.matchAll(element).next().value?.[1] ?? "", TAG) || null;
 
-/** Parts of a page nobody sees, as "No products match your filters" often is. */
-const UNSEEN = /<(\w+)\b[^>]*?(?:\shidden(?=[\s>=/])|\sstyle\s*=\s*["'][^"'>]*display\s*:\s*none)[^>]*>[\s\S]{0,20000}?<\/\1\s*>/gi;
+const HIDDEN = /\shidden(?=[\s=/]|$)|\sstyle\s*=\s*["'][^"']*display\s*:\s*none/i;
+/** An element that holds more than this is the page itself, shown once its script has run. */
+const HIDDEN_LENGTH = 20_000;
+/** A page without what nobody sees on it, as "No products match your filters" often is. */
+function seenOf(html: string): string {
+  /** Where the hidden elements still open start, by tag, and the parts that turned out to be hidden. */
+  const open = new Map<string, number[]>();
+  const parts: Array<[from: number, to: number]> = [];
+  for (const { 0: tag, 1: closes, 2: name, 3: attributes, index } of html.matchAll(/<(\/?)(\w+)\b([^<>]*)>/g)) {
+    const key = name.toLowerCase();
+    if (closes) {
+      const from = open.get(key)?.find((at) => index - at <= HIDDEN_LENGTH);
+      if (from !== undefined) parts.push([from, index + tag.length]);
+      open.delete(key);
+    } else if (HIDDEN.test(attributes)) {
+      open.set(key, open.get(key) ?? []);
+      open.get(key)!.push(index);
+    }
+  }
+  let seen = "";
+  let end = 0;
+  for (const [from, to] of parts.sort((a, b) => a[0] - b[0])) {
+    if (from >= end) seen += `${html.slice(end, from)}\n`;
+    end = Math.max(end, to);
+  }
+  return seen + html.slice(end);
+}
 /** The text of a page, folded, with a line for each block of it. */
 const linesOf = (html: string) =>
-  fold(decodeEntities(html.replace(UNSEEN, "\n").replace(/<\/?(?:a|b|em|i|span|strong)\b[^>]*>/gi, " ").replace(/<[^>]*>/g, "\n")))
+  fold(decodeEntities(seenOf(html).replace(/<\/?(?:a|b|em|i|span|strong)\b[^<>]*>/gi, " ").replace(ANY_TAG, "\n")))
     .replace(/[^\S\n]+/g, " ").replace(/ ?\n[ \n]*/g, "\n");
 /** A button that loads a listing's next page: no link to it. */
 const NEXT_PAGE = /\sdata-[\w-]+\s*=\s*["'][^"']*[?&](?:page|paged|product-page)=\d/i;
@@ -146,8 +190,8 @@ export function readShelf(html: string, pageUrl: string, domain: string): Shelf 
   const heading = Math.max(0, own.search(/<h1\b/i));
   const links = ownLinks(html.replace(SCRIPTS, " "), pageUrl, domain);
   return {
-    title: inside(html, "title"),
-    h1: inside(html, "h1"),
+    title: inside(html, TITLE),
+    h1: inside(html, H1),
     links,
     main,
     priced: [...new Set(cards.filter(({ at }, i) => priced(at, cards[i + 1]?.at)).map(({ key }) => key))],
@@ -156,24 +200,61 @@ export function readShelf(html: string, pageUrl: string, domain: string): Shelf 
     // Its links to them may be in a <nav>.
     more: links.some((l) => isFurtherPage(l.url)) || NEXT_PAGE.test(html),
     said: namingWords(plainText(own)),
-    scripts: [...html.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']([^"'?#]+)/gi)].map((m) => m[1]),
+    scripts: [...html.matchAll(/<script\b[^<>]*?\ssrc\s*=\s*["']([^"'?#]+)/gi)].map((m) => m[1]),
   };
+}
+
+/**
+ * The words of what a page says in its own text. A line or a link that is
+ * only the name of one of the shop's groups says no more than that there is
+ * one, as in a list of filters, until it comes back: then it is on the
+ * products' cards. And what a page says of its cookies is of nothing it
+ * sells: "functional cookies", in a shop with functional mushrooms.
+ */
+function textWords(html: string, groups: readonly string[][][]): string[] {
+  const nameIn = (text: string) => productTerms(text).join(" ");
+  const times = new Map(groups.flat().map((name) => [name.join(" "), 0]));
+  const words = new Set<string>();
+  let line = "";
+  let heading = false;
+  const end = () => {
+    const said = decodeEntities(line);
+    line = "";
+    const seen = times.get(nameIn(said));
+    if (seen !== undefined) times.set(nameIn(said), seen + 1);
+    // A heading does say more: that some are under it.
+    if (seen !== undefined && seen + 1 < MIN_PRODUCTS && !heading) return;
+    for (const w of /cookie/i.test(said) ? ["cookies"] : namingWords(said)) words.add(w);
+  };
+  const own = html.replace(CHROME, " ").replace(TITLE, " ").replace(WHOLE_LINK, (_, __, inner: string) => {
+    const text = inner.replace(TAG, " ");
+    return times.has(nameIn(decodeEntities(text))) ? `<p>${text}</p>` : " ";
+  });
+  for (const [, tag, text] of own.matchAll(TAG_AND_TEXT)) {
+    if (!INLINE.test(tag)) {
+      end();
+      heading = /^<h\d/i.test(tag);
+    }
+    line += ` ${text}`;
+  }
+  end();
+  return [...words];
+}
+
+/** What a shop's page lists, what else the shop has pages for, and what the page says. */
+function shownOn(url: string, html: string, domain: string): Pick<ReadPage, "products" | "groups" | "text"> {
+  const groups = shopLinks(html, url, domain, { menus: true }).filter((l) => l.kind === "category" && !isListingView(l.url)).map((l) => l.names);
+  return { products: listedProducts(html, url, domain), groups, text: textWords(html, groups) };
 }
 
 /** The page an address opened, as its HTML says it is. `cut`: that is not all of it. */
 export function readPage(url: string, html: string, domain: string, cut = false): ReadPage {
   return {
     url,
-    title: inside(html, "title"),
-    h1: inside(html, "h1"),
+    title: inside(html, TITLE),
+    h1: inside(html, H1),
     ...(cut ? { cut } : {}),
-    ...(shopPageKind(url)
-      ? {
-          products: listedProducts(html, url, domain),
-          groups: shopLinks(html, url, domain, { menus: true }).filter((l) => l.kind === "category").flatMap((l) => l.names),
-          text: namingWords(plainText(html.replace(CHROME, " ").replace(/<(a|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "))),
-        }
-      : {}),
+    ...(shopPageKind(url) ? shownOn(url, html, domain) : {}),
   };
 }
 
@@ -184,13 +265,15 @@ export interface ListedTopic {
 
 /** What a page is held against: the topic's product. */
 interface Product {
-  /** The words of its name. */
-  words: string[];
-  /** Whether words name it. */
+  /** Whether words name it: all of its name. */
   said: (have: readonly string[]) => boolean;
-  /** Whether the shop has a page of its own for it: one called that, and nothing the plan does not say. "Knife care" is not where the knives are. */
-  hasOwnPage: (page: ReadPage) => boolean;
+  /** Whether they have any of its name: a "Cork Mat" may be a yoga mat. */
+  hinted: (have: readonly string[]) => boolean;
+  /** Whether a name is its own: all of it, and nothing the plan does not say. "Knife care" is not where the knives are. */
+  isCalled: (name: string[]) => boolean;
 }
+
+const hasAny = (have: readonly string[], words: readonly string[]) => words.some((w) => coversWords(have, [w]));
 
 /** The topic's product, or null when the topic names none. */
 function productOf(topic: ListedTopic): Product | null {
@@ -199,51 +282,36 @@ function productOf(topic: ListedTopic): Product | null {
   // then any of what the offering names will do.
   const words = asked.length ? asked : productTerms(topic.offering ?? "");
   if (!words.length) return null;
-  const said: Product["said"] = (have) => (asked.length ? coversWords(have, words) : words.some((w) => coversWords(have, [w])));
+  const hinted: Product["hinted"] = (have) => hasAny(have, words);
+  const said: Product["said"] = (have) => (asked.length ? coversWords(have, words) : hinted(have));
   const planned = productTerms(`${topic.query} ${topic.offering ?? ""}`);
-  return { words, said, hasOwnPage: (page) => Boolean(page.groups?.some((name) => said(name) && missingWords(name, planned).length === 0)) };
+  return { said, hinted, isCalled: (name) => said(name) && missingWords(name, planned).length === 0 };
 }
 
-/** Products a page lists before what is not among them says anything, and a site shows before it is read as a shop. */
-export const MIN_PRODUCTS = 3;
-
 /**
- * Whether a page is about the product an article is: its own name says so, or
- * it is the page of everything the shop sells, and most of that is.
+ * Whether a page is about the product an article is: true when its own name
+ * says so, false when it is known to be the page of everything the shop sells
+ * and not of that product, null when neither is known. The caller acts on
+ * false alone, and leaves any other page, and every link to it, as it is.
  *
- * False is said only of the page of everything, and only for a reason: some
- * of its products are the topic's and most are not; or none is, and the shop
- * has a page of their own for them, or the page does not mention them. That
- * no product says so is no reason by itself: a roaster's coffees are called
- * "Guji" and "Huila".
+ * False needs the shop's word for it. The shop has a page of its own for the
+ * product, and this one shows something else: a product called after another
+ * of the shop's groups. And it hardly speaks of the topic's: no word of its
+ * name in the title or the text, nor in half of the products.
  *
- * Null for every other page, and when there is nothing to tell by: no product
- * named, a page never opened or cut short, or one on which no list of
- * products was recognised. The caller then does nothing about it: a page that
- * is not known to be the wrong one is left alone.
+ * That no product here is called by the product's name is no reason. A yoga
+ * shop's mats are "Cork Mat" and "Travel Mat", a roaster's coffees "Guji" and
+ * "Huila", and their shop page is where to send a reader who wants one.
  */
 export function pageIsFor(page: ReadPage, topic: ListedTopic): boolean | null {
   const product = productOf(topic);
   if (!product) return null;
-  if (product.said(identityWords(page))) return true;
-  const listed = page.products ?? [];
-  if (shopPageKind(page.url) !== "catalogue" || listed.length < MIN_PRODUCTS) return null;
-  const matching = listed.filter((p) => product.said(p.words)).length;
-  if (matching * 2 >= listed.length) return true;
-  if (page.cut) return null;
-  if (matching || product.hasOwnPage(page)) return false;
-  return product.said(page.text ?? []) ? null : false;
-}
-
-/**
- * Whether a page of everything may show the topic's product all the same: a
- * product on it is one, or its text has part of the name and the shop has no
- * other page for it. "Freshly roasted coffee" stands over coffees called
- * "Guji" and "Huila", for an article about coffee beans.
- */
-export function mayShow(page: ReadPage, topic: ListedTopic): boolean {
-  const product = productOf(topic);
-  if (!product) return false;
-  if (page.products?.some((p) => product.said(p.words))) return true;
-  return !product.hasOwnPage(page) && product.words.some((w) => coversWords(page.text ?? [], [w]));
+  const itself = identityWords(page);
+  if (product.said(itself)) return true;
+  const { products = [], groups = [], text = [] } = page;
+  if (shopPageKind(page.url) !== "catalogue" || page.cut || products.length < MIN_PRODUCTS) return null;
+  const others = products.filter((p) => !product.hinted(p.words));
+  if (product.hinted([...itself, ...text]) || others.length * 2 <= products.length) return null;
+  const besides = groups.filter((names) => !names.some(product.hinted)).flat(2);
+  return groups.some((names) => names.some(product.isCalled)) && others.some((p) => hasAny(p.words, besides)) ? false : null;
 }

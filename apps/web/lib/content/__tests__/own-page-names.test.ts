@@ -89,6 +89,18 @@ describe("a shop page's address", () => {
     for (const path of ["/shop", "/catalogo/chas", "/shop?product_cat=green-tea", "/shop?filter=teas", "/shop/teas?lang=en", "/shop/pages", "/produto/pagina-em-branco"]) expect(isListingView(S + path), path).toBe(false);
   });
 
+  it("is not a page of its own on a listing's second page, nor for a filter or a search", () => {
+    for (const path of ["/shop/page/2/", "/catalogo/chas/pagina/3", "/shop/teas?page=2", "/shop?paged=2", "/shop?filter_color=green", "/shop/?view=grid", "/shop?stock_status=instock", "/collections/teas?filter.v.price.gte=5", "/shop?s=tea&post_type=product"]) expect(isListingView(S + path), path).toBe(true);
+    for (const path of ["/shop", "/catalogo/chas", "/shop?product_cat=green-tea", "/shop?filter=teas", "/shop/teas?lang=en", "/shop/pages", "/produto/pagina-em-branco"]) expect(isListingView(S + path), path).toBe(false);
+  });
+
+  it("may ask for a group by its number, or by two letters", () => {
+    for (const query of ["cat=12", "category_id=7", "product_cat=3", "categoria=9", "c=tv"]) expect(shopPageKind(`${S}/shop?${query}`), query).toBe("category");
+    for (const query of ["page=2", "min_price=10", "add-to-cart=44", "cat=all"]) expect(shopPageKind(`${S}/shop?${query}`), query).toBe("catalogue");
+    expect(new Set(["/shop", "/shop?cat=12", "/shop?cat=13"].map((path) => shopPageKey(S + path, "loja-verde.example"))).size).toBe(3);
+    expect(addressNames(`${S}/shop?cat=tv`)).toEqual([["tv"]]);
+  });
+
   it("names the page by its last part, and by the group", () => {
     expect(addressNames(`${S}/catalogo/bem-estar/chas-verdes`)).toEqual([["chas", "verdes"]]);
     expect(addressNames(`${S}/catalogo?categoria=chas-verdes`)).toEqual([["chas", "verdes"]]);

@@ -12,28 +12,30 @@
 // of the page - "our X [range]", "the [catalogue] of X with personalised
 // advice" - and the others stay as text, because the sentence may turn on
 // them: "with a nut allergy, start with our nut-free range" must not end up
-// sending that reader to "our range". The subject's bare name, which holds no
-// such word, stops being a link when the page shows nothing of it.
+// sending that reader to "our range". No link is ever taken away: one that is
+// only the subject's name holds no such word, and is left for the reviewer to
+// check, because a shop does not say on every product what it is.
 //
 // It acts only on what is known: a page of the shop that was opened for this
-// draft, that lists products, and that is not mostly the article's subject
-// (`pageIsFor`), under words that call it a listing of that subject. Any
-// other link is left as written: "buy X in our shop" is true of a shop, and
-// what an unread page holds is not known.
+// draft, that lists products, and that the shop itself shows is not the
+// subject's (`pageIsFor`), under words that call it a page of that subject.
+// Any other link is left as written: "buy X in our shop" is true of a shop,
+// and what an unread page holds is not known.
 
 import { decodeEntities } from "@/lib/audit/html-utils";
 import { classifyHref, extractLinks, normaliseSiteUrl, WHOLE_LINK } from "@/lib/seo/links";
 import { FUNCTION_WORDS, LISTING_EXTRAS, LISTING_NOUNS, LISTING_OF, NAME_BREAKS } from "@/lib/i18n/shop-words";
 import { fold, identityWords, missingWords, namingWords, productTerms, sameStem, shopPageKind } from "@/lib/content/own-page-names";
 import { spokenNames } from "@/lib/content/business-claims";
-import { mayShow, type ListedTopic, type ReadPage } from "@/lib/content/shop-listing";
+import type { ListedTopic, ReadPage } from "@/lib/content/shop-listing";
 
-export interface ChangedLinkText {
+/** A link that calls the page of everything a page of the subject. */
+export interface MiscalledLink {
   url: string;
   /** What the link said. */
-  from: string;
-  /** The word that is still a link; null when none is. The others stay as text. */
-  to: string | null;
+  said: string;
+  /** The word that is still a link, the others being text now; null when the link was left as it is. */
+  kept: string | null;
 }
 
 export interface GeneralLinkOptions {
@@ -57,9 +59,12 @@ interface Word {
   end: number;
 }
 
+/** A tag, a `>` between quotes in it included. */
+const TAG = /<(?:"[^"]*"|'[^']*'|[^'">])*>/g;
+
 /** The words of a piece of HTML: a tag or an entity is not one. */
 const wordsOf = (html: string): Word[] =>
-  [...html.matchAll(/<[^>]*>|&#?\w+;|[\p{L}\p{N}]+/gu)]
+  [...html.matchAll(new RegExp(`${TAG.source}|&#?\\w+;|[\\p{L}\\p{N}]+`, "gu"))]
     .filter((m) => !/^[<&]/.test(m[0]))
     .map((m) => ({ word: fold(m[0]), start: m.index, end: m.index + m[0].length }));
 
@@ -78,7 +83,7 @@ function besidesName(words: Word[], names: readonly string[][]): Word[] {
 function listingWord(inner: string, words: readonly Word[], planned: (word: string) => boolean): Word | null {
   const is = (i: number, set: ReadonlySet<string>) => i in words && set.has(words[i].word);
   /** From one word to another with nothing between them but spaces and hyphens, tags aside. */
-  const together = (from: number, to: number) => /^[\s\p{L}\p{N}\u2010-\u2015'’-]+$/u.test(inner.slice(words[from].end, words[to].start).replace(/<[^>]*>|&nbsp;/g, " "));
+  const together = (from: number, to: number) => /^[\s\p{L}\p{N}\u2010-\u2015'’-]+$/u.test(inner.slice(words[from].end, words[to].start).replace(TAG, " ").replace(/&nbsp;/g, " "));
   for (const [i, w] of words.entries()) {
     if (!LISTING_NOUNS.has(w.word)) continue;
     // The subject right before it: "our X range", "our X online shop".
@@ -95,14 +100,14 @@ function listingWord(inner: string, words: readonly Word[], planned: (word: stri
 }
 
 /** Every link to a shop's page of everything, held to what that page is. */
-export function describeGeneralLinks(html: string, opts: GeneralLinkOptions): { html: string; changed: ChangedLinkText[] } {
-  const changed: ChangedLinkText[] = [];
+export function describeGeneralLinks(html: string, opts: GeneralLinkOptions): { html: string; miscalled: MiscalledLink[] } {
+  const miscalled: MiscalledLink[] = [];
   const same = (a: string, b: string) => normaliseSiteUrl(a, opts.domain) === normaliseSiteUrl(b, opts.domain);
   const plan = productTerms(`${opts.topic.query} ${opts.topic.offering ?? ""}`);
   const names = spokenNames(opts.business ?? "").map((n) => wordsOf(n).map((w) => w.word)).filter((n) => n.length);
   const out = html.replace(WHOLE_LINK, (whole, attrs: string, inner: string) => {
     const [ref] = extractLinks(whole, opts.domain);
-    const anchor = decodeEntities(inner.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+    const anchor = decodeEntities(inner.replace(TAG, " ")).replace(/\s+/g, " ").trim();
     if (!ref || !anchor || classifyHref(ref.href, opts.domain) !== "internal" || /<(?:img|picture|svg)\b/i.test(inner)) return whole;
     // A category named in the address's query is a page of its own.
     const page = shopPageKind(ref.href) === "catalogue" && opts.pages.find((p) => same(p.url, ref.href));
@@ -112,27 +117,26 @@ export function describeGeneralLinks(html: string, opts: GeneralLinkOptions): { 
     const words = besidesName(wordsOf(inner), names);
     const promised = missingWords(plan, identityWords(page));
     const planned = (w: string) => !FUNCTION_WORDS.has(w) && promised.some((p) => sameStem(p, w));
-    const kept = listingWord(inner, words, planned);
-    if (!kept) {
-      const said = namingWords(words.map((w) => w.word).join(" "));
-      if (!said.length || !said.every(planned) || mayShow(page, opts.topic)) return whole;
-      changed.push({ url: page.url, from: anchor, to: null });
-      return inner;
+    const at = listingWord(inner, words, planned);
+    if (!at) {
+      const named = namingWords(words.map((w) => w.word).join(" "));
+      if (named.length && named.every(planned)) miscalled.push({ url: page.url, said: anchor, kept: null });
+      return whole;
     }
-    const to = inner.slice(kept.start, kept.end);
-    changed.push({ url: page.url, from: anchor, to });
-    return `${inner.slice(0, kept.start)}<a${attrs}>${to}</a>${inner.slice(kept.end)}`;
+    const kept = inner.slice(at.start, at.end);
+    miscalled.push({ url: page.url, said: anchor, kept });
+    return `${inner.slice(0, at.start)}<a${attrs}>${kept}</a>${inner.slice(at.end)}`;
   });
-  return { html: out, changed };
+  return { html: out, miscalled };
 }
 
-/** What the reviewer is told, or null when no link had to change. */
-export function generalLinkNote(changed: readonly ChangedLinkText[]): string | null {
-  if (!changed.length) return null;
-  const said = changed.slice(0, 4).map((c) => `"${c.from}" is ${c.to ? `now a link on "${c.to}" only` : "no longer a link"}`);
-  const pages = [...new Set(changed.map((c) => c.url))].join(", ");
+/** What the reviewer is told, or null when there is no such link. */
+export function generalLinkNote(miscalled: readonly MiscalledLink[]): string | null {
+  if (!miscalled.length) return null;
+  const said = miscalled.slice(0, 4).map((l) => `"${l.said}" ${l.kept ? `is now a link on "${l.kept}" only` : "was left as it is"}`);
+  const pages = [...new Set(miscalled.map((l) => l.url))].join(", ");
   return (
-    `${changed.length === 1 ? "A link" : `${changed.length} links`} to the page of everything the shop sells (${pages}) called it a page of one thing: ` +
-    `${said.join("; ")}${changed.length > 4 ? "; …" : ""}. The words are unchanged: check that they are true of the shop.`
+    `${miscalled.length === 1 ? "A link" : `${miscalled.length} links`} to the page of everything the shop sells (${pages}) called it a page of one thing: ` +
+    `${said.join("; ")}${miscalled.length > 4 ? "; …" : ""}. The words are unchanged: check that they are true of the shop.`
   );
 }

@@ -8,7 +8,7 @@ const D = "loja-verde.example";
 const S = `https://${D}`;
 const item = (...words: string[]) => ({ url: `${S}/produto/${words.join("-")}`, words });
 const NO_TEA = [item("cafe", "moido"), item("cacau", "puro"), item("caneca", "azul")];
-const page = (path: string, title: string, products = NO_TEA, more: { text?: string[]; groups?: string[][] } = {}) => ({ url: `${S}${path}`, title, h1: null, products, ...more });
+const page = (path: string, title: string, products = NO_TEA) => ({ url: `${S}${path}`, title, h1: null, products });
 
 const shop = (query: string, offering: string, over: Partial<GeneralLinkOptions> = {}): GeneralLinkOptions => ({
   domain: D, business: "Loja Verde", topic: { query, offering }, pages: [page("/shop", "Shop")], ...over,
@@ -69,16 +69,12 @@ describe("describeGeneralLinks", () => {
     expect(after(opts, "/shop", text)).toBe(reads);
   });
 
-  it("takes the link off the subject's bare name only when the page shows none of it", () => {
-    expect(after(pt, "/catalogo", "[chá verde]")).toBe("chá verde");
-    const some = { ...pt, pages: [page("/catalogo", "Catálogo", [...NO_TEA, item("cha", "verde", "100g")])] };
-    expect(after(some, "/catalogo", "[chá verde]")).toBe("[chá verde]");
-    // Named on it, with no other page for it: its teas may go by names of their own.
-    const spoken = { text: ["cha", "folha"] };
-    expect(after({ ...pt, pages: [page("/catalogo", "Catálogo", NO_TEA, spoken)] }, "/catalogo", "[chá verde]")).toBe("[chá verde]");
-    expect(after({ ...pt, pages: [page("/catalogo", "Catálogo", NO_TEA, { ...spoken, groups: [["cha", "verde"]] })] }, "/catalogo", "[chá verde]")).toBe("chá verde");
-    // It is still not a catalogue of it.
-    expect(after(some, "/catalogo", "[catálogo de chá verde]")).toBe("[catálogo] de chá verde");
+  it("leaves the subject's bare name a link, for the reviewer to check", () => {
+    for (const text of ["chá verde", "Chás <em>verdes</em>"]) {
+      expect(describeGeneralLinks(link("/catalogo", text), pt)).toEqual({ html: link("/catalogo", text), miscalled: [{ url: `${S}/catalogo`, said: text.replace(/<\/?em>/g, " ").replace(/ +/g, " ").trim(), kept: null }] });
+    }
+    // More than the name is a sentence's own business, and no word at all is no name.
+    for (const text of ["comprar chá verde", "→"]) expect(describeGeneralLinks(link("/catalogo", text), pt).miscalled, text).toEqual([]);
   });
 
   it.each([
@@ -115,13 +111,15 @@ describe("describeGeneralLinks", () => {
     const titled = `<a href="${S}/catalogo" title="Loja > Chá">catálogo de chá verde</a>`;
     expect(describeGeneralLinks(titled, pt)).toEqual({
       html: `<a href="${S}/catalogo" title="Loja > Chá">catálogo</a> de chá verde`,
-      changed: [{ url: `${S}/catalogo`, from: "catálogo de chá verde", to: "catálogo" }],
+      miscalled: [{ url: `${S}/catalogo`, said: "catálogo de chá verde", kept: "catálogo" }],
     });
+    const spanned = `<a href="${S}/catalogo"><span title="Loja > catálogo de chá verde">catálogo de chá verde</span></a>`;
+    expect(describeGeneralLinks(spanned, pt).html).toBe(`<span title="Loja > catálogo de chá verde"><a href="${S}/catalogo">catálogo</a> de chá verde</span>`);
   });
 
   it("leaves every page that is not one of the shop's general ones", () => {
-    const html = `<p>${["/catalogo/cafe", "/catalogo?categoria=cafe", "/blog/catalogo-de-cha-verde", "/produto/cafe-moido", "/loja"].map((p) => link(p, "catálogo de chá verde")).join(" ")} <a href="https://estudo.example/catalogo">catálogo de chá verde</a></p>`;
-    expect(describeGeneralLinks(html, pt)).toEqual({ html, changed: [] });
+    const html = `<p>${["/catalogo/cafe", "/catalogo?categoria=cafe", "/catalogo?cat=12", "/blog/catalogo-de-cha-verde", "/produto/cafe-moido", "/loja"].map((p) => link(p, "catálogo de chá verde")).join(" ")} <a href="https://estudo.example/catalogo">catálogo de chá verde</a></p>`;
+    expect(describeGeneralLinks(html, pt)).toEqual({ html, miscalled: [] });
   });
 
   it("leaves the words the owner chose for the page", () => {
@@ -140,12 +138,12 @@ describe("describeGeneralLinks", () => {
 describe("generalLinkNote", () => {
   it("tells the reviewer what each link said, what is left of it, and what to check", () => {
     expect(generalLinkNote([])).toBeNull();
-    const { changed } = describeGeneralLinks(`${link("/catalogo", "catálogo de chá verde")} ${link("/catalogo", "chá verde")}`, pt);
-    expect(generalLinkNote(changed.slice(0, 1))).toBe(
+    const { miscalled } = describeGeneralLinks(`${link("/catalogo", "catálogo de chá verde")} ${link("/catalogo", "chá verde")}`, pt);
+    expect(generalLinkNote(miscalled.slice(0, 1))).toBe(
       `A link to the page of everything the shop sells (${S}/catalogo) called it a page of one thing: "catálogo de chá verde" is now a link on "catálogo" only. The words are unchanged: check that they are true of the shop.`,
     );
-    expect(generalLinkNote(changed)).toBe(
-      `2 links to the page of everything the shop sells (${S}/catalogo) called it a page of one thing: "catálogo de chá verde" is now a link on "catálogo" only; "chá verde" is no longer a link. The words are unchanged: check that they are true of the shop.`,
+    expect(generalLinkNote(miscalled)).toBe(
+      `2 links to the page of everything the shop sells (${S}/catalogo) called it a page of one thing: "catálogo de chá verde" is now a link on "catálogo" only; "chá verde" was left as it is. The words are unchanged: check that they are true of the shop.`,
     );
   });
 });

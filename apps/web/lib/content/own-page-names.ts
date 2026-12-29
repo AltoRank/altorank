@@ -104,6 +104,8 @@ const LOCALE_SEGMENT = /^[a-z]{2}(?:-[a-z]{2})?$/;
 /** `index.php`, which some sites put in every address, and the ending of a page's own file. */
 const INDEX_FILE = /^(?:index|default)(?:\.\w+)?$/i;
 const FILE_ENDING = /\.(?:html?|php|aspx?)$/i;
+/** Asks for one group of the shop, which may be a number or two letters: `?cat=12`, `?category_id=7`, `?c=tv`. */
+const GROUP_KEY = /^(?:c|(?:product_?)?cat(?:egor(?:y|ie|ia))?|kategorie|kategori|collection)(?:_?id)?$/i;
 
 function addressOf(url: string): { segments: string[]; query: string[] } {
   try {
@@ -118,7 +120,10 @@ function addressOf(url: string): { segments: string[]; query: string[] } {
     return {
       segments: u.pathname.split("/").filter((s) => s && !INDEX_FILE.test(s)).map((s) => decode(s).replace(FILE_ENDING, "")),
       // `?category=teas` is a page of its own; a campaign tag, a sort order or a language is not.
-      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order|currency|lang|locale)/i.test(k)).flatMap(([, v]) => productTerms(v)),
+      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order|currency|lang|locale)/i.test(k)).flatMap(([k, v]) => {
+        const named = productTerms(v);
+        return named.length || !GROUP_KEY.test(k) ? named : tokens(v).filter((w) => !LISTING_WORDS.has(w));
+      }),
     };
   } catch {
     return { segments: [], query: [] };
@@ -185,8 +190,11 @@ export function addressTexts(url: string): string[] {
   return [segments.at(-1) ?? "", query.join(" ")];
 }
 
-/** The same, without the words for a listing. */
-export const addressNames = (url: string): string[][] => addressTexts(url).map(productTerms).filter((name) => name.length);
+/** The same, without the words for a listing: there are none in the query, and its group may be two letters. */
+export function addressNames(url: string): string[][] {
+  const { segments, query } = addressOf(url);
+  return [productTerms(segments.at(-1) ?? ""), query].filter((name) => name.length);
+}
 
 /** Every word a page says it is by: its title, its heading and its address. */
 export function identityWords(page: OwnPage): string[] {
