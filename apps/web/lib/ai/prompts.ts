@@ -354,17 +354,19 @@ export function buildSiteFactsSection(facts: SiteFacts, topic?: { keyword: strin
           "  the homepage from the body: the closing section already points the reader to the business.",
         ]
       : []),
-    // A shop's first article put the brief's offering, "X catalogue with
-    // personalised advice", on two links to the page of everything it sells.
-    "- The words of a link say what the reader finds on the page it opens. The brief's offering is a",
-    "  planning note, not a page: never use its wording as the text of a link.",
+    "- The words of a link say what the reader finds on the page it opens.",
     ...(facts.conversion
       ? [`- Where the article tells a ready reader what to do next, link ${facts.conversion.url} exactly as written${facts.conversion.name ? `, as "${facts.conversion.name}"` : ""}.`]
       : []),
+    // A shop's first article put the brief's offering, "X catalogue with
+    // personalised advice", on two links to the page of everything it sells.
+    // For any other page the offering may be the very name to link.
     ...(facts.briefPage?.general
       ? [
           `- Link ${facts.briefPage.url} only by its own name${facts.briefPage.name ? `, "${facts.briefPage.name}"` : ""}. Never put this article's subject on that`,
           "  link, and do not write that the page holds a range, a category or advice on the subject.",
+          "- The brief's offering is a planning note: never use its wording as the text of a link, and do not",
+          "  present it as something a page of the site holds.",
         ]
       : facts.briefPage
         ? [

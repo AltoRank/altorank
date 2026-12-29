@@ -48,10 +48,10 @@ vi.mock("@/lib/keyword-research/opportunity", async (importOriginal) => ({
 }));
 
 // The shop as it answers: everything on one page, no green tea on it, and in
-// the menu a page for that and one for its coffees.
+// the menu a page for that, one for its coffees and one for its mugs.
 const listing = `<html><head><title>Catálogo de bebidas | Loja Verde</title></head><body>
-  <nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafe">Café</a></nav><main><h1>Catálogo de bebidas</h1>
-  <a href="/produto/cafe-moido">Café moído</a><a href="/produto/cacau-puro">Cacau puro</a><a href="/produto/caneca-azul">Caneca azul</a></main></body></html>`;
+  <nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafes">Cafés</a><a href="/catalogo/canecas">Canecas</a></nav><main><h1><span class="visually-hidden">Coleção: </span>Catálogo de bebidas</h1>
+  <a href="/produto/cafe-moido">Café moído</a><a href="/produto/cafe-em-grao">Café em grão</a><a href="/produto/caneca-azul">Caneca azul</a></main></body></html>`;
 vi.mock("@/lib/public-tools/safe-fetch", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/public-tools/safe-fetch")>();
   return {
@@ -191,7 +191,7 @@ describe("a shop's first article, through the whole generation path", () => {
       `<section class="cta"><h2 id="loja-verde">Loja Verde</h2><p><a href="${S}/catalogo">Catálogo de bebidas</a> · <a href="${S}">${DOMAIN}</a></p></section>`,
     );
     expect(html).not.toMatch(/Learn more|published by|Get in touch|Visit /);
-    expect(notes).toMatch(/never names Loja Verde; only its closing section does/);
+    expect(notes).toContain(`We did not find the business's name, "Loja Verde", in the article's own text, before its closing section.`);
 
     // 2. Both links to the page of everything say no more than that, in the
     // sentences the writer wrote; the one to a post is left alone.
@@ -205,7 +205,7 @@ describe("a shop's first article, through the whole generation path", () => {
     expect(prompts[0].siteFacts?.briefPage).toMatchObject({ name: "Catálogo de bebidas", offering: null, general: true });
     expect(asked).toContain(`- Link ${S}/catalogo only by its own name, "Catálogo de bebidas".`);
     expect(asked).toContain("- Say the business's name, Loja Verde, in the article's own text at least once");
-    expect(asked).toContain("The offering is a planning note: do not present it as something a page of the site holds.");
+    expect(asked.match(/offering is a planning note/g)).toHaveLength(1);
 
     // 4. Read for health claims, in a language the contract does not describe:
     // no illness, dose or warning without a source, and the reader still sent to a doctor.

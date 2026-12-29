@@ -277,9 +277,9 @@ export function businessClaimsNote(removed: RemovedBusinessClaim[]): string | nu
   return `Removed ${removed.length} sentence${removed.length === 1 ? "" : "s"} stating something about the business that its own pages and profile do not say (${list}${removed.length > 5 ? ", …" : ""}). Add it back only if it is true.`;
 }
 
-/** The company form after a name ("Acme Ltd", "Acme S.r.l.", "Acme GmbH & Co. KG"), which a sentence leaves out. */
+/** The company form after a name ("Acme Pty Ltd", "Acme S.r.l.", "Acme GmbH & Co. KG"), which a sentence leaves out. */
 const LEGAL_FORM =
-  / (?:(?:gmbh|ug|ag) & co (?:kg|ohg)|ltd(?: sti)?|limited|inc|llc|llp|plc|gmbh|ag|ug|kg|ohg|e ?k|s ?r ?l(?: ?s)?|s ?p ?a|s ?n ?c|s ?a(?: ?s)?|sasu|sarl|eurl|s ?l(?: ?u)?|ltda|lda|b ?v|n ?v|v ?o ?f|oy|ab|aps|a ?s)$/;
+  / (?:(?:gmbh|ug|ag) & co (?:kg|ohg)|(?:(?:pty|pte|pvt) )?(?:ltd(?: sti)?|limited)|inc|llc|llp|plc|gmbh|ag|ug|kg|ohg|e ?k|s ?r ?l(?: ?s)?|s ?p ?a|s ?n ?c|s ?a(?: ?s)?|sasu|sarl|eurl|s ?l(?: ?u)?|ltda|lda|b ?v|n ?v|v ?o ?f|oy|ab|aps|a ?s)$/;
 
 /**
  * The ways a sentence says a business's name, folded. "A Loja Verde" is named
@@ -306,15 +306,16 @@ export function namesBusiness(text: string, ev: Pick<BusinessEvidence, "names">)
 }
 
 /**
- * The review note when the article's own text never says who it is for, or
- * null. The closing section names the business whatever the writer did, so
- * it is left out of the reading: a reader who stops before it was never told
- * whose article this is.
+ * The review note when the name is not in the article's own text, or null. The
+ * closing section names the business whatever the writer did, so it is left
+ * out of the reading: a reader who stops before it was never told whose
+ * article this is. It says only what was looked for: the text may name the
+ * business another way, as in a language that declines names.
  */
 export function unnamedBusinessNote(html: string, ev: Pick<BusinessEvidence, "names">): string | null {
   const name = ev.names[0];
   if (!name) return null;
   const closing = html.search(/<section\b[^>]*class=["'][^"']*\bcta\b/i);
   if (namesBusiness(stripTags(closing === -1 ? html : html.slice(0, closing)), ev)) return null;
-  return `The article's own text never names ${name}${closing === -1 ? "" : "; only its closing section does"}. Name it where the reader decides what to do next.`;
+  return `We did not find the business's name, "${name}", in the article's own text${closing === -1 ? "" : ", before its closing section"}. Check that the text names the business where the reader decides what to do next.`;
 }

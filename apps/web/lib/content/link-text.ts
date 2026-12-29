@@ -24,7 +24,7 @@
 
 import { decodeEntities } from "@/lib/audit/html-utils";
 import { classifyHref, extractLinks, normaliseSiteUrl, WHOLE_LINK } from "@/lib/seo/links";
-import { FUNCTION_WORDS, LISTING_EXTRAS, LISTING_NOUNS, LISTING_OF, NAME_BREAKS } from "@/lib/i18n/shop-words";
+import { FUNCTION_WORDS, LISTING_EXTRAS, LISTING_NOUNS, LISTING_OF, LISTING_THEN_SUBJECT, NAME_BREAKS } from "@/lib/i18n/shop-words";
 import { fold, identityWords, missingWords, namingWords, productTerms, sameStem, shopPageKind } from "@/lib/content/own-page-names";
 import { spokenNames } from "@/lib/content/business-claims";
 import type { ListedTopic, ReadPage } from "@/lib/content/shop-listing";
@@ -90,10 +90,11 @@ function listingWord(inner: string, words: readonly Word[], planned: (word: stri
     let before = i - 1;
     while (is(before, LISTING_EXTRAS)) before--;
     if (before in words && planned(words[before].word) && together(before, i)) return w;
-    // The subject after it: "catalogue of X with Y", "complete range of X".
+    // The subject after it: "catalogue of X with Y", "complete range of X",
+    // and in Dutch "assortiment X".
     let next = i + 1;
     while (is(next, LISTING_EXTRAS)) next++;
-    if (!is(next, LISTING_OF) && !is(next, NAME_BREAKS) && !is(next + 1, LISTING_OF)) continue;
+    if (!is(next, LISTING_OF) && !is(next, NAME_BREAKS) && !is(next + 1, LISTING_OF) && !LISTING_THEN_SUBJECT.has(w.word)) continue;
     if (words.slice(next).some((x) => planned(x.word))) return w;
   }
   return null;
@@ -119,7 +120,8 @@ export function describeGeneralLinks(html: string, opts: GeneralLinkOptions): { 
     const planned = (w: string) => !FUNCTION_WORDS.has(w) && promised.some((p) => sameStem(p, w));
     const at = listingWord(inner, words, planned);
     if (!at) {
-      const named = namingWords(words.map((w) => w.word).join(" "));
+      // "Our X" is the subject's name too.
+      const named = namingWords(words.map((w) => w.word).join(" ")).filter((w) => !LISTING_EXTRAS.has(w));
       if (named.length && named.every(planned)) miscalled.push({ url: page.url, said: anchor, kept: null });
       return whole;
     }

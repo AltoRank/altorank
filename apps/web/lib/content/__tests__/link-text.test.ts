@@ -65,6 +65,11 @@ describe("describeGeneralLinks", () => {
     ["tr", shop("yeşil çay", "Yeşil çay"), "[yeşil çay ürünleri]", "yeşil çay [ürünleri]"],
     ["tr", shop("yeşil çay", "Yeşil çay"), "[yeşil çay kataloğumuz]", "yeşil çay [kataloğumuz]"],
     ["pt", shop("chá verde", "Chá verde"), "[seleção de chás verdes]", "[seleção] de chás verdes"],
+    ["nl", shop("groene thee", "Groene thee"), "[onze collectie van groene thee]", "onze [collectie] van groene thee"],
+    // In Dutch the subject follows with no "of" before it.
+    ["nl", shop("beste wandlampen", "Wandlampen"), "Bekijk [ons assortiment wandlampen].", "Bekijk ons [assortiment] wandlampen."],
+    ["nl", shop("beste wandlampen", "Wandlampen"), "[onze collectie messing wandlampen]", "onze [collectie] messing wandlampen"],
+    ["nl", shop("beste wandlampen", "Wandlampen"), "[bekijk ons hele assortiment]", "[bekijk ons hele assortiment]"],
   ])("knows what a listing is called in %s", (_, opts, text, reads) => {
     expect(after(opts, "/shop", text)).toBe(reads);
   });
@@ -75,6 +80,23 @@ describe("describeGeneralLinks", () => {
     }
     // More than the name is a sentence's own business, and no word at all is no name.
     for (const text of ["comprar chá verde", "→"]) expect(describeGeneralLinks(link("/catalogo", text), pt).miscalled, text).toEqual([]);
+  });
+
+  it.each([
+    [shop("best soy candles", "Soy candles"), "our soy candles"],
+    [shop("best soy candles", "Soy candles"), "all soy candles online"],
+    [shop("babytragen test", "Babytragen"), "unsere Babytragen"],
+    [shop("quel carnet choisir", "Carnets"), "nos carnets"],
+    [shop("beste wandlampen", "Wandlampen"), "onze wandlampen"],
+    [shop("vliesbehang", "Vliesbehang"), "ons vliesbehang"],
+  ])("and the name with \"our\" before it: %#", (opts, text) => {
+    expect(describeGeneralLinks(link("/shop", text), opts)).toEqual({ html: link("/shop", text), miscalled: [{ url: `${S}/shop`, said: text, kept: null }] });
+  });
+
+  it("leaves what is no name of it, and no more than \"our\"", () => {
+    for (const text of ["shop soy candles", "our story", "our range", "browse all"]) {
+      expect(describeGeneralLinks(link("/shop", text), shop("best soy candles", "Soy candles")), text).toEqual({ html: link("/shop", text), miscalled: [] });
+    }
   });
 
   it.each([

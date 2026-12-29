@@ -67,19 +67,22 @@ export function closingHeading(opts: Pick<CtaOptions, "enabled" | "domain" | "bu
 
 /**
  * Whether an article ends in this closing already, as one that is refreshed
- * does: the editor keeps the heading and the links to the site, not the
- * section they were in.
+ * does: the editor keeps the heading and the links, not the section they were
+ * in. "Learn more about X" heads nothing else, wherever its link goes. X alone
+ * may head a section of the article's own: it is the closing with a link to
+ * the site, or a way to write or call.
  */
-function endsInClosing(html: string, heading: string, host: string): boolean {
+function endsInClosing(html: string, opts: CtaOptions, heading: string, host: string): boolean {
   const last = splitSections(html).sections.at(-1);
   if (!last || foldCase(last.headingText) !== foldCase(heading)) return false;
+  if (resolveLocale(opts.language).supported) return true;
   return [...last.body.matchAll(/\shref\s*=\s*"([^"]*)"/gi)].some(([, href]) => /^(?:tel|mailto):/i.test(href) || classifyHref(href, host) === "internal");
 }
 
 export function addCallToAction(html: string, opts: CtaOptions = {}): { html: string; added: boolean } {
   const heading = closingHeading(opts);
   const host = normaliseDomain(opts.domain);
-  if (!heading || !host || hasCallToAction(html) || endsInClosing(html, heading, host)) return { html, added: false };
+  if (!heading || !host || hasCallToAction(html) || endsInClosing(html, opts, heading, host)) return { html, added: false };
 
   const locale = resolveLocale(opts.language);
   const link = (href: string, text: string) => `<a href="${escapeAttr(href)}">${escapeHtml(text)}</a>`;

@@ -388,13 +388,13 @@ describe("the brief's page, by what it is", () => {
   const profile = { name: "Loja Verde", conversionUrl: `${S}/catalogo` };
   const brief = { conversionPath: `${S}/catalogo`, offering: "Catálogo de chá verde com aconselhamento personalizado" };
   const product = (slug: string) => `<a href="/produto/${slug}">${slug.replace(/-/g, " ")}</a>`;
-  /** With the shop's menu: a page for its green teas, and one for its coffees. */
+  /** With the shop's menu: a page for its green teas, one for its coffees and one for its mugs. */
   const listing = (title: string, slugs: string[]) => ({
-    body: `<title>${title} | Loja Verde</title><nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafe">Café</a></nav><main><h1>Catálogo</h1>${slugs.map(product).join("")}</main>`,
+    body: `<title>${title} | Loja Verde</title><nav><a href="/catalogo/cha-verde">Chá verde</a><a href="/catalogo/cafes">Cafés</a><a href="/catalogo/canecas">Canecas</a></nav><main><h1>Catálogo</h1>${slugs.map(product).join("")}</main>`,
   });
   const stored = (path: string, title: string): SitePageRow => ({ url: `${S}${path}`, title: `${title} | Loja Verde`, h1: "Catálogo", page_type: "page", status: 200, extract: null });
   const db = (rows: SitePageRow[]) => ({ from: () => ({ select: () => ({ eq() { return this; }, or() { return this; }, limit: async () => ({ data: rows, error: null }) }) }) }) as never;
-  const DRINKS = ["cafe-moido", "cacau-puro", "caneca-azul"];
+  const DRINKS = ["cafe-moido", "cafe-em-grao", "cacau-puro", "caneca-azul"];
   const load = (routes: Parameters<typeof fakeFetch>[0], over: { rows?: SitePageRow[]; brief?: typeof brief; keyword?: string } = {}) =>
     loadSiteFacts(db(over.rows ?? [stored("/catalogo", "Catálogo de bebidas"), stored("/catalogo/cafe", "Café")]), "ws", SHOP, profile, {
       fetch: fakeFetch(routes), brief: over.brief ?? brief, keyword: over.keyword ?? "chá verde benefícios",
@@ -412,6 +412,7 @@ describe("the brief's page, by what it is", () => {
     expect(p).toContain(`The page the approved brief sends this article's reader to: "Catálogo de bebidas", ${S}/catalogo (`);
     expect(p).toContain("It is the page of everything the shop sells, not one of this article's subject.");
     expect(p).toContain(`- Link ${S}/catalogo only by its own name, "Catálogo de bebidas".`);
+    expect(p).toContain("- The brief's offering is a planning note: never use its wording as the text of a link, and do not\n  present it as something a page of the site holds.");
     expect(p).not.toContain("aconselhamento personalizado");
     expect(p).not.toContain("link that name, the first");
   });
@@ -476,9 +477,13 @@ describe("the brief's page, by what it is", () => {
     expect(refused.facts.briefPage).not.toHaveProperty("general");
   });
 
-  it("tells every writer that a link says what it opens, and the plan's offering is no link text", () => {
-    const p = buildSiteFactsSection(buildSiteFacts(ROWS, DOMAIN));
+  it("tells every writer that a link says what it opens, and never to avoid the very words it asks for", () => {
+    const facts = buildSiteFacts(ROWS, DOMAIN);
+    facts.briefPage = { url: `https://${DOMAIN}/massage`, name: "Massage", offering: "sports massage", check: "answered" };
+    const p = buildSiteFactsSection(facts, { keyword: "sports massage" });
     expect(p).toContain("- The words of a link say what the reader finds on the page it opens.");
-    expect(p).toContain("never use its wording as the text of a link.");
+    expect(p).toContain(`to, for sports massage: "Massage"`);
+    expect(p).toContain("link that name, the first\n  time,");
+    expect(p).not.toMatch(/planning note|never use its wording|something a page of the site holds/);
   });
 });

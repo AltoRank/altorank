@@ -113,5 +113,5 @@ export function conversionLinkText(url: string): string {
   };
   if (/^tel:/i.test(url)) return decoded(url.slice(4)).trim();
   if (/^mailto:/i.test(url)) return decoded(url.slice(7)).replace(/\?.*$/, "").trim();
-  return url.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/+$/, "");
+  return decoded(url.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/+$/, ""));
 }

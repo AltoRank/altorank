@@ -8,15 +8,18 @@
 //
 // Read off the page's HTML; nothing here fetches.
 
-import { decodeEntities } from "@/lib/audit/html-utils";
+import { decode, decodeEntities, headingText, TAG } from "@/lib/audit/html-utils";
 import { classifyHref, WHOLE_LINK } from "@/lib/seo/links";
 import { addressNames, coversWords, fold, identityWords, isFurtherPage, isListingView, missingWords, namingWords, productTerms, productWords, shopPageAddress, shopPageKey, shopPageKind, type OwnPage, type ShopPageKind } from "@/lib/content/own-page-names";
 import { NO_PRODUCTS, PRICE } from "@/lib/i18n/shop-words";
 
 /** Enough of a shop's listing page to hold the products it shows. */
 export const LISTING_BYTES = 2_000_000;
-/** Products a page lists before what is not among them says anything, and a site shows before it is read as a shop. */
+/** Products that show something: one gift card does not make a shop general, nor a site a shop. */
 export const MIN_PRODUCTS = 3;
+/** The products of a page, and the words for its shop's groups, that are held against each other: the first ones. */
+const MAX_PRODUCTS = 200;
+const MAX_GROUP_WORDS = 500;
 
 export interface ListedProduct {
   /** The product page, absolute. */
@@ -45,12 +48,11 @@ const CHROME = /<(script|style|template|noscript|nav|header|footer)(?![\w-])[\s\
 const SCRIPTS = /<(script|style|template|noscript)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/gi;
 // The page is the site's, and as long as it likes: each of these reads it
 // once, however many of its tags are never closed.
-/** One tag, a `>` between quotes included. */
-const TAG = /<(?:"[^"]*"|'[^']*'|[^'"<>])*>/g;
 /** Any tag, for the text of a whole page: there, one quote too many would take in all up to the next. */
 const ANY_TAG = /<[^<>]*>/g;
 const TITLE = /<title\b[^<>]*>((?:(?!<title\b)[\s\S])*?)<\/title\s*>/gi;
 const H1 = /<h1\b[^<>]*>((?:(?!<h1\b)[\s\S])*?)<\/h1\s*>/gi;
+const MAIN = /<main(?![\w-])/i;
 /** A tag, or the start of the page, and the text up to the next tag: "ages < 12" is all text. */
 const TAG_AND_TEXT = /(^(?!<)|<[a-z/!?][^<>]*>)([^<]*(?:<(?![a-z/!?])[^<]*)*)/gi;
 /** A tag inside a line of text; any other ends the line. */
@@ -115,8 +117,7 @@ export function listedProducts(html: string, pageUrl: string, domain: string): L
     .map(({ url, words }) => ({ url, words }));
 }
 
-const plainText = (html: string, tag = ANY_TAG) => decodeEntities(html.replace(tag, " ")).replace(/\s+/g, " ").trim();
-const inside = (html: string, element: RegExp) => plainText(html.matchAll(element).next().value?.[1] ?? "", TAG) || null;
+const plainText = (html: string) => decode(html.replace(ANY_TAG, " "));
 
 const HIDDEN = /\shidden(?=[\s=/]|$)|\sstyle\s*=\s*["'][^"']*display\s*:\s*none/i;
 /** An element that holds more than this is the page itself, shown once its script has run. */
@@ -153,9 +154,7 @@ const linesOf = (html: string) =>
 const NEXT_PAGE = /\sdata-[\w-]+\s*=\s*["'][^"']*[?&](?:page|paged|product-page)=\d/i;
 
 /** What the check of a shop's shelves (lib/onboarding/shop-stock.ts) reads off a page of it. */
-export interface Shelf {
-  title: string | null;
-  h1: string | null;
+export interface Shelf extends Pick<ReadPage, "title" | "h1"> {
   /** Every link to its own site, and the ones outside its menus and footer. */
   links: OwnLink[];
   main: OwnLink[];
@@ -190,8 +189,7 @@ export function readShelf(html: string, pageUrl: string, domain: string): Shelf 
   const heading = Math.max(0, own.search(/<h1\b/i));
   const links = ownLinks(html.replace(SCRIPTS, " "), pageUrl, domain);
   return {
-    title: inside(html, TITLE),
-    h1: inside(html, H1),
+    ...namesOf(html),
     links,
     main,
     priced: [...new Set(cards.filter(({ at }, i) => priced(at, cards[i + 1]?.at)).map(({ key }) => key))],
@@ -247,12 +245,18 @@ function shownOn(url: string, html: string, domain: string): Pick<ReadPage, "pro
   return { products: listedProducts(html, url, domain), groups, text: textWords(html, groups) };
 }
 
+/** What a page calls itself. Its heading is the main part's: a cart drawer before that may have one of its own. */
+function namesOf(html: string): Pick<ReadPage, "title" | "h1"> {
+  const first = (element: RegExp, part = html) => part.matchAll(element).next().value?.[1] ?? "";
+  const main = html.slice(Math.max(0, html.search(MAIN)));
+  return { title: decode(first(TITLE)) || null, h1: headingText(first(H1, main)) || headingText(first(H1)) || null };
+}
+
 /** The page an address opened, as its HTML says it is. `cut`: that is not all of it. */
 export function readPage(url: string, html: string, domain: string, cut = false): ReadPage {
   return {
     url,
-    title: inside(html, TITLE),
-    h1: inside(html, H1),
+    ...namesOf(html),
     ...(cut ? { cut } : {}),
     ...(shopPageKind(url) ? shownOn(url, html, domain) : {}),
   };
@@ -295,9 +299,11 @@ function productOf(topic: ListedTopic): Product | null {
  * false alone, and leaves any other page, and every link to it, as it is.
  *
  * False needs the shop's word for it. The shop has a page of its own for the
- * product, and this one shows something else: a product called after another
- * of the shop's groups. And it hardly speaks of the topic's: no word of its
- * name in the title or the text, nor in half of the products.
+ * product, and this one shows other things: three products or more that are
+ * each one of another of its groups, a "Fig Candle" where it has "Candles".
+ * The very word a group goes by says less: "Travel" and "Travel Mat" are a
+ * series of mats. And the page hardly speaks of the topic's product: no word
+ * of its name in the title or the text, nor in half of the products.
  *
  * That no product here is called by the product's name is no reason. A yoga
  * shop's mats are "Cork Mat" and "Travel Mat", a roaster's coffees "Guji" and
@@ -309,9 +315,11 @@ export function pageIsFor(page: ReadPage, topic: ListedTopic): boolean | null {
   const itself = identityWords(page);
   if (product.said(itself)) return true;
   const { products = [], groups = [], text = [] } = page;
-  if (shopPageKind(page.url) !== "catalogue" || page.cut || products.length < MIN_PRODUCTS) return null;
+  if (shopPageKind(page.url) !== "catalogue" || page.cut) return null;
   const others = products.filter((p) => !product.hinted(p.words));
   if (product.hinted([...itself, ...text]) || others.length * 2 <= products.length) return null;
-  const besides = groups.filter((names) => !names.some(product.hinted)).flat(2);
-  return groups.some((names) => names.some(product.isCalled)) && others.some((p) => hasAny(p.words, besides)) ? false : null;
+  if (!groups.some((names) => names.some(product.isCalled))) return null;
+  const besides = [...new Set(groups.filter((names) => !names.some(product.hinted)).flat(2))].slice(0, MAX_GROUP_WORDS);
+  const elsewhere = others.slice(0, MAX_PRODUCTS).filter((p) => besides.some((w) => !p.words.includes(w) && coversWords(p.words, [w])));
+  return elsewhere.length >= MIN_PRODUCTS ? false : null;
 }

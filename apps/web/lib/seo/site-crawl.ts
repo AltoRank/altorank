@@ -28,7 +28,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchSite } from "@/lib/audit/lenient-fetch";
 import { extractMainContent } from "@/lib/audit/markdown";
-import { decodeEntities } from "@/lib/audit/html-utils";
+import { decodeEntities, headingText } from "@/lib/audit/html-utils";
 import { collectJsonLdTypes } from "@/lib/audit/agent-readiness";
 import { scoreArticle } from "./scoring";
 import { scoreCitationReadiness } from "./aeo-scoring";
@@ -305,9 +305,7 @@ function isoOrNull(value: string | null): string | null {
 
 function textOf(html: string, tag: string): string | null {
   const m = html.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
-  if (!m) return null;
-  const t = decodeEntities(m[1].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
-  return t || null;
+  return m ? headingText(m[1]) || null : null;
 }
 
 /**
