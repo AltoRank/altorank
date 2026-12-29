@@ -79,11 +79,14 @@ describe("a shop page's address", () => {
     expect(key("/catalogo?categoria=chas")).toBe(key("/catalogo/?utm_source=x&categoria=Chás"));
     expect(new Set(["/catalogo", "/catalogo?categoria=chas", "/catalogo?categoria=cafe"].map(key)).size).toBe(3);
     expect(key("/catalogo?orderby=price")).toBe(key("/catalogo"));
+    // In another currency or language: on some sites, in every link.
+    expect(key("/catalogo?currency=EUR")).toBe(key("/catalogo"));
+    expect(key("/catalogo?locale=portuguese")).toBe(key("/catalogo"));
   });
 
   it("is not a page of its own on a listing's second page, nor for a filter or a search", () => {
-    for (const path of ["/shop/page/2/", "/catalogo/chas/pagina/3", "/shop/teas?page=2", "/shop?paged=2", "/shop?filter_color=green", "/shop/?view=grid", "/shop?stock_status=instock", "/shop?currency=USD", "/collections/teas?filter.v.price.gte=5", "/shop?s=tea&post_type=product"]) expect(isListingView(S + path), path).toBe(true);
-    for (const path of ["/shop", "/catalogo/chas", "/shop?product_cat=green-tea", "/shop?filter=teas", "/shop/pages", "/produto/pagina-em-branco"]) expect(isListingView(S + path), path).toBe(false);
+    for (const path of ["/shop/page/2/", "/catalogo/chas/pagina/3", "/shop/teas?page=2", "/shop?paged=2", "/shop?filter_color=green", "/shop/?view=grid", "/shop?stock_status=instock", "/collections/teas?filter.v.price.gte=5", "/shop?s=tea&post_type=product"]) expect(isListingView(S + path), path).toBe(true);
+    for (const path of ["/shop", "/catalogo/chas", "/shop?product_cat=green-tea", "/shop?filter=teas", "/shop/teas?lang=en", "/shop/pages", "/produto/pagina-em-branco"]) expect(isListingView(S + path), path).toBe(false);
   });
 
   it("names the page by its last part, and by the group", () => {

@@ -117,8 +117,8 @@ function addressOf(url: string): { segments: string[]; query: string[] } {
     };
     return {
       segments: u.pathname.split("/").filter((s) => s && !INDEX_FILE.test(s)).map((s) => decode(s).replace(FILE_ENDING, "")),
-      // `?category=teas` is a page of its own; a campaign tag or a sort order is not.
-      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order)/i.test(k)).flatMap(([, v]) => productTerms(v)),
+      // `?category=teas` is a page of its own; a campaign tag, a sort order or a language is not.
+      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order|currency|lang|locale)/i.test(k)).flatMap(([, v]) => productTerms(v)),
     };
   } catch {
     return { segments: [], query: [] };
@@ -171,7 +171,7 @@ export function shopPageAddress(url: string): string {
  */
 const FURTHER_PAGE = /\/(?:page|pagina|seite|sayfa)[/-]?\d+\/?(?:[?#]|$)|[?&](?:page|paged|product-page|pagina|seite|sayfa|p)=\d/i;
 export const isFurtherPage = (url: string) => FURTHER_PAGE.test(url);
-export const isListingView = (url: string) => isFurtherPage(url) || /[?&](?:filter[._]|pa_|pr_|m(?:in|ax)_price|q=|s=|search|(?:view|display|layout|dir|limit|per_?page|stock_status|on_sale|rating_filter|currency|lang)=)/i.test(url);
+export const isListingView = (url: string) => isFurtherPage(url) || /[?&](?:filter[._]|pa_|pr_|m(?:in|ax)_price|q=|s=|search|(?:view|display|layout|dir|limit|per_?page|stock_status|on_sale|rating_filter)=)/i.test(url);
 
 /** One key for every way a link writes a shop page's address. */
 export function shopPageKey(url: string, domain: string | null | undefined): string {

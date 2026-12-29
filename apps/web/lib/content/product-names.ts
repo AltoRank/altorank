@@ -22,6 +22,7 @@ const FORMS = new RegExp(`^(?:${[
   ".{2,}e\\|\\|n", // Kerzen
   ".{2,}u\\|\\|x", // cadeaux
   ".{2,}i\\|\\|o", // oli, olio
+  "ol\\|\\|e", // Öle
   "(?:.*[^aeiou])?[aeiou]([bdfgklmnprst])\\|\\|\\1en", // pannen, messen. Not "woollen"
   ".+a\\|o\\|es", // pães
   // vini, candele, funghi, naturais, chevaux, jardins, berries, lápices, sabões
@@ -59,6 +60,22 @@ export const says = (have: readonly string[], want: readonly string[]): boolean 
 /** Whether any word of `want` is in `have`, or one that looks like it. */
 export const hints = (have: readonly string[], want: readonly string[]): boolean =>
   want.some((w) => /^\p{L}{2,}$/u.test(w) && have.some((h) => sameWord(w, h) || (isNamingWord(w) && sameStem(w, h))));
+
+/** Whether two words may be one, spelled another way: "jewelry" and "jewellery", "moisturizer" and "moisturisers". */
+function isRespelled(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((w) => w.replace(/s$/, ""));
+  const short = Math.min(x.length, y.length);
+  if (short < 5 || x[0] !== y[0]) return false;
+  let start = 0;
+  while (start < short && x[start] === y[start]) start++;
+  let end = 0;
+  while (end < short - start && x[x.length - 1 - end] === y[y.length - 1 - end]) end++;
+  return start + end >= short - 1;
+}
+
+/** Whether `have` may name any word of `want` in some way: enough not to say that it does not. */
+export const mayName = (have: readonly string[], want: readonly string[]): boolean =>
+  hints(have, want) || want.some((w) => have.some((h) => isRespelled(w, h)));
 
 /** A text's words: "omega3" is two of them, and "t-shirt" one. */
 const parts = (s: string) =>

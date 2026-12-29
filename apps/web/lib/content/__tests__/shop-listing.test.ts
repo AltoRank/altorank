@@ -57,6 +57,9 @@ describe("readShelf", () => {
     expect(priced(amounts.map((a, i) => `${card(`cha-${"abcdefghi"[i]}`, "Chá")}<p>${a}</p>`).join(""))).toHaveLength(amounts.length);
     expect(priced(card("cha-verde", "Chá verde") + card("cha-preto", "Chá preto"))).toEqual([]);
     expect(priced(`${card("cha-verde", "Chá verde")}<p>1.-3. May</p>`)).toEqual([]);
+    expect(priced(`${card("cha-verde", "Chá verde")}<p>129.–</p>`)).toHaveLength(1);
+    // A list with numbers.
+    expect(priced(["Facturación", "Nóminas", "Inventario"].map((f, i) => `${i + 1}.- ${card(f, f)}`).join("") + "4.- Presupuestos")).toEqual([]);
   });
 
   it("does not take a software maker's prices, or its figures, for its features'", () => {
@@ -81,12 +84,16 @@ describe("readShelf", () => {
       "Aucun produit ne correspond à votre sélection.", "Il n'y a pas de produits dans cette catégorie", "Es wurden keine Produkte gefunden, die deiner Auswahl entsprechen.",
       "Nenhum produto foi encontrado que coincida com a sua selecção.", "Não existem produtos nesta categoria", "Geen producten gevonden die aan je zoekcriteria voldoen.", "Seçiminizle eşleşen ürün bulunamadı.",
       "This collection is empty.", "Questa categoria è al momento vuota", "Esta colección está vacía", "Cette collection est vide", "Diese Kategorie ist leider leer.", "Esta categoria está vazia", "Deze collectie is leeg", "Bu kategoride ürün bulunmamaktadır.",
+      "No results found", "There are no matching products in this collection.", "No products have been added yet", "There are no products to list in this category.", "This collection is currently empty", "Nessun risultato trovato", "Keine Ergebnisse gefunden",
     ]) expect(shelf(`<p>${none}</p>`).none, none).toBe(1);
     for (const some of [
       "10 products", "1.200 products", "Aucun produit chimique", "No products tested on animals", "All our products", "Your basket is empty",
       // Of the products there are.
       "No products in this range contain palm oil.", "Aucun produit de cette gamme ne contient d'huile de palme.", "Nessun prodotto di questa linea contiene olio di palma.", "Ningún producto de esta línea contiene parafina.",
       "Keine Produkte aus Palmöl in dieser Linie.", "Nenhum produto desta linha contém parafina.", "Non ci sono prodotti chimici nei nostri saponi",
+      "Nessun prodotto chimico presente nella formula.",
+      // A range of things that are empty, or in Dutch of leather.
+      "Browse our range of empty capsules for filling at home.", "Découvrez notre collection de vide-poches en cuir.", "Bekijk onze collectie riemen van echt leer.", "Deze collectie is echt leer.",
     ]) expect(shelf(`<p>${some}</p>`).none, some).toBe(0);
   });
 

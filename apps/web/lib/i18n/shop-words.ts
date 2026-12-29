@@ -121,30 +121,39 @@ export const NAME_BREAKS: ReadonlySet<string> = new Set([...NAME_JOINS, ...NAME_
 
 /** "Collection", "category": what a listing calls itself. */
 const PLACE = "(?:collection|category|section|range|collezione|categoria|sezione|coleccion|seccion|categorie|rubrique|colecao|seccao|kollektion|kategorie|rubrik|collectie|koleksiyon|kategori)";
-/** Where a sentence or its block ends. */
-const END = " ?(?:$|[\\n.,!:;…|–-])";
-/** What is said of products that are not there: "found", "available", "in this category". Not of the ones that are: "No products in this range contain palm oil". */
-const NOT_THERE = `(?=${END}| (?:[\\p{L}'’]+ ){0,3}(?:${[
-  "found", "available", "match\\p{L}*", "currently", "yet", "at the moment", "right now", "to (?:show|display|see)",
-  "trovat\\p{L}", "disponib\\p{L}+", "present[ei]", "corrispond\\p{L}+", "al momento",
-  "encontrad\\p{L}+", "coincid\\p{L}+", "correspond\\p{L}*", "todavia", "por ahora",
-  "trouves?", "pour (?:le moment|l['’]instant)", "gefunden", "verfugbar", "vorhanden", "entsprechen", "derzeit", "disponive\\p{L}+", "(?:de|no) momento", "gevonden", "beschikbaar", "momenteel",
-].join("|")}|${PLACE}${END})(?!\\p{L}))`;
+/** Where a sentence or its block ends. Not inside "vide-poches". */
+const END = " ?(?:$|[\\n.,!:;…|]|[–-](?!\\p{L}))";
+/** Said beside it, wherever: "currently", "leider". */
+const NOW = `(?:${[
+  "currently", "now", "right now", "still", "yet", "at the moment", "al momento", "attualmente", "ancora", "actualmente", "ahora", "por ahora", "todavia", "aun",
+  "actuellement", "encore", "pour (?:le moment|l['’]instant)", "derzeit", "aktuell", "momentan", "noch", "momenteel", "nog", "atualmente", "ainda", "(?:de|no|neste) momento",
+  "sadly", "purtroppo", "lamentablemente", "malheureusement", "leider", "helaas", "infelizmente",
+].join("|")})`;
+/**
+ * What is said of products that are not there: "were found", "available", "in
+ * this category". Not of the ones that are ("No products in this range contain
+ * palm oil"), nor of what is not in them ("nessun prodotto chimico presente").
+ */
+const NOT_THERE = `(?=${END}| (?:[\\p{L}'’]{1,5} ){0,3}(?:${[
+  "found", "available", "match\\p{L}*", "to (?:show|display|see|list)", "trovat\\p{L}", "disponib\\p{L}+", "present[ei]", "corrispond\\p{L}+",
+  "encontrad\\p{L}+", "coincid\\p{L}+", "correspond\\p{L}*", "trouves?", "gefunden", "verfugbar", "vorhanden", "entsprechen", "disponive\\p{L}+", "gevonden", "beschikbaar",
+].join("|")}|${NOW})(?!\\p{L})| (?:[\\p{L}'’]+ ){0,3}${PLACE}${END})`;
 
 /**
  * A listing that says it has nothing on it: "No products were found", "Nenhum
  * produto encontrado", "Es wurden keine Produkte gefunden", "This collection
- * is empty". Read on folded text with a line for each block: "0 products" is
- * all of one, and not the "(0 products)" of a filter.
+ * is empty". Not "a range of empty capsules", nor in Dutch "is leer", which is
+ * leather. Read on folded text with a line for each block: "0 products" is all
+ * of one, and not the "(0 products)" of a filter.
  */
 export const NO_PRODUCTS = new RegExp(
   `(?:${[
-    `(?<![\\p{L}\\p{N}])(?:no|nessun|aucun|ningun|nenhum|keine|geen|pas de) (?:products?|items?|prodott[oi]|articol[oi]|produits?|articles?|productos?|articulos?|produtos?|artigos?|produkte|artikel|producten)${NOT_THERE}`,
+    `(?<![\\p{L}\\p{N}])(?:no|nessun|aucun|ningun|nenhum|keine|geen|pas de) (?:matching )?(?:products?|items?|results?|prodott[oi]|articol[oi]|risultat[oi]|produits?|articles?|resultats?|productos?|articulos?|resultados?|produtos?|artigos?|produkte|artikel|ergebnisse|producten|resultaten)${NOT_THERE}`,
     `(?<!\\p{L})(?:non ci sono|non sono stati trovati|no hay|no se encontraron|no se han encontrado|nao ha|nao existem|nao foram encontrados) (?:prodotti|articoli|productos|articulos|produtos|artigos)${NOT_THERE}`,
     `(?<=^ ?|\\n ?)0 (?:products?|items?|prodotti|articoli|produits?|articles?|productos|articulos|produtos|artigos|produkte|artikel|producten|urun)(?=${END})`,
     "(?<!\\p{L})(?:can['’]?t|cannot|could not) find (?:any )?products",
     "(?<!\\p{L})urun(?:ler)? (?:bulunama|bulunmama|yok)",
-    `(?<!\\p{L})${PLACE} (?:\\p{L}+ ){0,3}(?:empty|vuota|vacia|vide|vazia|leer|leeg|bos)(?!\\p{L})`,
+    `(?<!\\p{L})${PLACE} (?:(?:(?:is|e|esta|est) (?:${NOW} )?)?(?:empty|leeg|vuota|vacia|vazia|vide)|ist (?:${NOW} )?leer|(?:su an )?bos)${END}`,
   ].join("|")})`, "gu");
 
 /** Currencies written in letters beside an amount; the rest have a sign. */
@@ -153,5 +162,5 @@ const CURRENCIES = [
   "INR", "Rs", "PKR", "ZAR", "R", "S\\/", "RM", "Rp", "KSh", "MAD", "DH", "AED", "SAR", "ر\\.س", "د\\.إ", "円",
 ].join("|");
 
-/** An amount of money as a shop writes it: "12,90 €", "$8", "249 TL", "CHF 15", "Rs. 499", "129,-". Not "$1.2M saved". */
-export const PRICE = new RegExp(`(?:\\p{Sc}|(?<!\\p{L})(?:${CURRENCIES})\\.?)\\s?\\d(?![\\d.,]*(?:[kKmMbB]|bn|mn)(?!\\p{L}))|\\d\\s?(?:\\p{Sc}|(?:${CURRENCIES})(?!\\p{L}))|\\d[.,][-–](?![\\p{L}\\p{N}])`, "u");
+/** An amount of money as a shop writes it: "12,90 €", "$8", "249 TL", "CHF 15", "Rs. 499", "129,-". Not "$1.2M saved", nor the "1.-" of a list. */
+export const PRICE = new RegExp(`(?:\\p{Sc}|(?<!\\p{L})(?:${CURRENCIES})\\.?)\\s?\\d(?![\\d.,]*(?:[kKmMbB]|bn|mn)(?!\\p{L}))|\\d\\s?(?:\\p{Sc}|(?:${CURRENCIES})(?!\\p{L}))|\\d(?:,|\\d\\.)[-–](?![\\p{L}\\p{N}])`, "u");

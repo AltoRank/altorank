@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distance, hints, nameWords, offered, pageNames, productAsked, sameWord, says, thingOf } from "../product-names";
+import { distance, hints, mayName, nameWords, offered, pageNames, productAsked, sameWord, says, thingOf } from "../product-names";
 
 // A shop has a product when a page of it is called that. Close is not that:
 // the article would send its reader to the wrong shelf.
@@ -8,7 +8,7 @@ describe("sameWord", () => {
   it.each([
     ["tea", "teas"], ["box", "boxes"], ["berry", "berries"], ["knife", "knives"], ["loaf", "loaves"], ["cha", "chas"], ["natural", "naturais"], ["jardim", "jardins"],
     ["sabao", "saboes"], ["locao", "locoes"], ["infusao", "infusoes"], ["biologico", "biologicas"], ["vino", "vini"], ["candela", "candele"], ["olio", "oli"], ["fungo", "funghi"],
-    ["flor", "flores"], ["lapiz", "lapices"], ["cadeau", "cadeaux"], ["animal", "animaux"], ["kerze", "kerzen"], ["bett", "betten"], ["schuh", "schuhe"], ["cay", "caylar"], ["kaars", "kaarsen"], ["pan", "pannen"], ["mes", "messen"], ["vaas", "vazen"], ["duif", "duiven"], ["maan", "manen"], ["pao", "paes"], ["tv", "tvs"],
+    ["flor", "flores"], ["lapiz", "lapices"], ["cadeau", "cadeaux"], ["animal", "animaux"], ["kerze", "kerzen"], ["bett", "betten"], ["schuh", "schuhe"], ["cay", "caylar"], ["kaars", "kaarsen"], ["ol", "ole"], ["pan", "pannen"], ["mes", "messen"], ["vaas", "vazen"], ["duif", "duiven"], ["maan", "manen"], ["pao", "paes"], ["tv", "tvs"],
   ])("%s and %s", (a, b) => {
     expect(sameWord(a, b)).toBe(true);
     expect(sameWord(b, a)).toBe(true);
@@ -63,6 +63,13 @@ describe("says and hints", () => {
     expect(hints(nameWords("Tè"), nameWords("tè sfuso"))).toBe(true);
     // A number is not a likeness.
     expect(hints(["omega", "3"], ["iphone", "3"])).toBe(false);
+  });
+  it("may be the same name spelled another way", () => {
+    for (const [a, b] of [["jewellery", "jewelry"], ["moisturisers", "moisturizer"], ["colours", "color"], ["yoghurt", "yogurt"], ["ole", "ol"], ["teas", "tea"]]) {
+      expect(mayName([a], ["silver", b]), a).toBe(true);
+      expect(mayName([b], ["silver", a]), a).toBe(true);
+    }
+    for (const [a, b] of [["wood", "wool"], ["blankets", "baskets"], ["cushions", "curtains"], ["mug", "rug"]]) expect(mayName([a], [b]), a).toBe(false);
   });
 });
 
