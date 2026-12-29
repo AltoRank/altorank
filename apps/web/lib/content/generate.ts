@@ -1351,15 +1351,15 @@ async function writeArticle(
     if (!refreshOf && siteFacts?.generalPages?.length) {
       const pages = siteFacts.generalPages;
       await enhance("shop link text", async (html) => {
-        const { html: described, changed } = describeGeneralLinks(html, {
+        const { html: described, miscalled } = describeGeneralLinks(html, {
           domain: workspace.domain,
           business: site?.name,
           topic: { query: keyword, offering: topicBrief?.offering ?? null },
           pages,
           ownerAnchors: linkTargets,
         });
-        linkTextNote = generalLinkNote(changed);
-        if (changed.length) console.warn(`[generate] ${changed.length} link(s) called the shop's page of everything one product's`);
+        linkTextNote = generalLinkNote(miscalled);
+        if (miscalled.length) console.warn(`[generate] ${miscalled.length} link(s) called the shop's page of everything one product's`);
         return described;
       });
     }

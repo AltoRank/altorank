@@ -101,6 +101,8 @@ const LOCALE_SEGMENT = /^[a-z]{2}(?:-[a-z]{2})?$/;
 /** `index.php`, which some sites put in every address, and the ending of a page's own file. */
 const INDEX_FILE = /^(?:index|default)(?:\.\w+)?$/i;
 const FILE_ENDING = /\.(?:html?|php|aspx?)$/i;
+/** Asks for one group of the shop, which may be a number or two letters: `?cat=12`, `?category_id=7`, `?c=tv`. */
+const GROUP_KEY = /^(?:c|(?:product_?)?cat(?:egor(?:y|ie|ia))?|kategorie|kategori|collection)(?:_?id)?$/i;
 
 function addressOf(url: string): { segments: string[]; query: string[] } {
   try {
@@ -115,7 +117,10 @@ function addressOf(url: string): { segments: string[]; query: string[] } {
     return {
       segments: u.pathname.split("/").filter((s) => s && !INDEX_FILE.test(s)).map((s) => decode(s).replace(FILE_ENDING, "")),
       // `?category=teas` is a page of its own; a campaign tag or a sort order is not.
-      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order)/i.test(k)).flatMap(([, v]) => productTerms(v)),
+      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order)/i.test(k)).flatMap(([k, v]) => {
+        const named = productTerms(v);
+        return named.length || !GROUP_KEY.test(k) ? named : tokens(v).filter((w) => !LISTING_WORDS.has(w));
+      }),
     };
   } catch {
     return { segments: [], query: [] };
@@ -160,6 +165,15 @@ export function shopPageAddress(url: string): string {
   const path = url.replace(/[?#].*$/, "");
   return shopPageKind(path) === "catalogue" && shopPageKind(url) === "category" ? url.replace(/#.*$/, "") : path;
 }
+
+/**
+ * A listing's further pages (`/shop/page/2`, `/teas?page=2`), and the listing
+ * filtered, searched or shown another way (`/shop?filter_color=green`,
+ * `/shop?view=grid`): no pages of their own.
+ */
+const FURTHER_PAGE = /\/(?:page|pagina|seite|sayfa)[/-]?\d+\/?(?:[?#]|$)|[?&](?:page|paged|product-page|pagina|seite|sayfa|p)=\d/i;
+export const isFurtherPage = (url: string) => FURTHER_PAGE.test(url);
+export const isListingView = (url: string) => isFurtherPage(url) || /[?&](?:filter[._]|pa_|pr_|m(?:in|ax)_price|q=|s=|search|(?:view|display|layout|dir|limit|per_?page|stock_status|on_sale|rating_filter)=)/i.test(url);
 
 /** One key for every way a link writes a shop page's address. */
 export function shopPageKey(url: string, domain: string | null | undefined): string {
