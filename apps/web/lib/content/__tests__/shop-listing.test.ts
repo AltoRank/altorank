@@ -93,7 +93,7 @@ describe("readShelf", () => {
       "Keine Produkte aus Palmöl in dieser Linie.", "Nenhum produto desta linha contém parafina.", "Non ci sono prodotti chimici nei nostri saponi",
       "Nessun prodotto chimico presente nella formula.",
       // A range of things that are empty, or in Dutch of leather.
-      "Browse our range of empty capsules for filling at home.", "Découvrez notre collection de vide-poches en cuir.", "Bekijk onze collectie riemen van echt leer.", "Deze collectie is echt leer.",
+      "Browse our range of empty capsules for filling at home.", "Shop by category Empty bottles and jars", "Découvrez notre collection de vide-poches en cuir.", "La collection vide-poches", "Bekijk onze collectie riemen van echt leer.", "Deze collectie is echt leer.", "Onze collectie leer",
     ]) expect(shelf(`<p>${some}</p>`).none, some).toBe(0);
   });
 

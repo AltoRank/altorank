@@ -441,7 +441,7 @@ export async function readShopStock(input: ShopInput): Promise<ShopStock | null>
       return elsewhere ? {} : { empty: pages[0] };
     }
     const said = (words: readonly string[], but: KnownPage) => [...known.values()].some((p) => p !== but && p.kind && hints([...p.words], words));
-    return { live: own.length || asksThing ? undefined : near.find(({ page, lacks }) => isFull(page) && !said(lacks, page))?.page };
+    return { live: asksThing ? undefined : near.find(({ page, lacks }) => isFull(page) && !said(lacks, page))?.page };
   };
 
   const judge = (topic: AskedTopic): OnSale => {
@@ -471,7 +471,7 @@ export async function readShopStock(input: ShopInput): Promise<ShopStock | null>
     const { products, purpose, planned } = aboutOf(topic);
     const names = products.map((p) => called(p, planned));
     return [...new Set([
-      ...names.flatMap((n) => n.own), ...(purpose ? called(purpose, planned).own : []), ...names.flatMap((n) => [...n.near.map(({ page }) => page), ...n.kind]),
+      ...names.flatMap((n) => n.own), ...(purpose ? called(purpose, planned).own : []), ...names.flatMap((n) => [...n.kind, ...n.near.map(({ page }) => page)]),
       ...products.flatMap((p) => productsNamed(p.name).slice(0, 2)), ...ofKind("category").filter((p) => products.some(({ name }) => hints([...p.words], name))),
     ])].filter((p) => !opened.has(p.key)).slice(0, 2).map((p) => p.url);
   };

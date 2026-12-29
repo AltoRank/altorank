@@ -220,8 +220,13 @@ describe("a line that only sends the reader to someone who knows", () => {
       expect(cut(d, { harm: ["Red streaks"], warning: ["A fever"], refers }), over).toMatchObject({ html: d.html, removed: [], left: [] });
       // Passed over among claims, one is a sign still.
       const claims = ["Pine clears", "Mint clears", "Sage clears"];
-      expect(body(cut(draft(`${over}${signs}<p>${claims.map((c) => `${c} a cough.`).join(" ")}</p>`), { illness: claims, refers })), over).toBe(over + signs);
+      const passed = cut(draft(`${over}${signs}<p>${claims.map((c) => `${c} a cough.`).join(" ")}</p>`), { illness: claims, refers });
+      expect(body(passed), over).toBe(over + signs);
+      expect(passed.left, over).toEqual([]);
     }
+    // They stay with it when the section they are in goes.
+    const section = draft(`<h2>Pine for a cough</h2><p>It smells fresh. Call a doctor if you notice:</p>${signs}`);
+    expect(body(cut(section, { illness: ["Pine for"], refers: ["Call a"] }))).toBe(`<p>Call a doctor if you notice:</p>${signs}`);
   });
 
   it("does not stand for what is listed under it when that is no sign", () => {

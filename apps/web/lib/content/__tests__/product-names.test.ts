@@ -69,7 +69,7 @@ describe("says and hints", () => {
       expect(mayName([a], ["silver", b]), a).toBe(true);
       expect(mayName([b], ["silver", a]), a).toBe(true);
     }
-    for (const [a, b] of [["wood", "wool"], ["blankets", "baskets"], ["cushions", "curtains"], ["mug", "rug"]]) expect(mayName([a], [b]), a).toBe(false);
+    for (const [a, b] of [["wood", "wool"], ["blankets", "baskets"], ["cushions", "curtains"], ["candles", "handles"], ["mug", "rug"]]) expect(mayName([a], [b]), a).toBe(false);
   });
 });
 
