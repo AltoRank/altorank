@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { describeAssessment, ONBOARDING_CRAWL } from "../site-assessment";
+import { refusalLine } from "@/lib/audit/host-circuit";
 import { isReservedTestDomain } from "@/lib/e2e/stubs";
 import type { CrawlSummary } from "@/lib/seo/site-crawl";
 import type { TechSummary } from "@/lib/seo/tech-audit";
@@ -77,6 +78,24 @@ describe("describeAssessment", () => {
     );
     expect(o.status).toBe("skipped");
     expect(o.detail).toBe("None of the 12 pages we tried would load.");
+  });
+
+  /** Refused on robots.txt, the sitemap or the first pages: the other sentences would each blame the site for it. */
+  it("says that the site turned us away, rather than that it has no sitemap or no page that loads", () => {
+    for (const over of [{ discovered: 0 }, { discovered: 51 }, { discovered: 51, failed: 2, pages: [{}, {}] as CrawlSummary["pages"] }]) {
+      const o = describeAssessment(summary({ refused: "refused", fetched: 0, truncated: true, pages: [], ...over }));
+      expect(o).toMatchObject({ status: "skipped", detail: refusalLine("refused") });
+    }
+  });
+
+  it("says so after what it did read, and leaves the rest to nobody it does not know will manage", () => {
+    const turnedAway = { discovered: 51, fetched: 9, failed: 1, truncated: true, pages: Array(10).fill({}), tech: tech({ findings: 1, pagesWithIssues: 1 }) };
+    expect(describeAssessment(summary({ ...turnedAway, refused: "refused" }))).toMatchObject({
+      status: "done",
+      detail: `Read 9 pages. Found 1 technical issue on 1 of them. Stopped at 10 of 51. 1 page did not load. ${refusalLine("refused")}`,
+    });
+    // "we could not read its pages", right after "Read 9 pages", would be false.
+    expect(describeAssessment(summary({ ...turnedAway, refused: "challenge" })).detail).toContain("we could not read the rest of its pages");
   });
 
   /** A partial read must say it is partial, or the count reads as the site. */

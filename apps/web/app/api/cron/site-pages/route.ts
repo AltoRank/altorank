@@ -178,6 +178,8 @@ async function run(request: Request) {
         discovered: summary.discovered,
         fetched: summary.fetched,
         failed: summary.failed,
+        // Pages the site turned us away from are in neither count.
+        ...(summary.refused ? { refused: summary.refused } : {}),
         unchanged: summary.skipped,
         links,
       });

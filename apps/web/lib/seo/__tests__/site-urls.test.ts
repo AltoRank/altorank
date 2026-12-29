@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import {
   childRank,
   feedEntries,
@@ -14,6 +14,7 @@ import {
   withSiteReads,
   type SiteGet,
 } from "../site-urls";
+import { clearRefusal, resetHostCircuit } from "@/lib/audit/host-circuit";
 import { intentWords, wordsCover } from "@/lib/keyword-research/intent";
 import { slugWords } from "../recommendations";
 
@@ -186,6 +187,67 @@ describe("withSiteReads", () => {
         expect((await getSiteFile("https://x.co/robots.txt")).body).toBe("ok");
       });
     } finally { globalThis.fetch = original; }
+  });
+});
+
+describe("a site that turns the walk away", () => {
+  const original = globalThis.fetch;
+  const asked: string[] = [];
+  /** `answer` gives a status, a body for a 200, or null to close the connection. */
+  const serve = (answer: (path: string, bot: boolean) => number | string | null) => {
+    asked.length = 0;
+    resetHostCircuit();
+    globalThis.fetch = (async (url: string, init: { headers: Record<string, string> }) => {
+      const path = new URL(url).pathname;
+      const bot = init.headers["User-Agent"].startsWith("AltoRankBot/");
+      asked.push(`${bot ? "AltoRankBot" : "own"} ${path}`);
+      const said = answer(path, bot);
+      if (said === null) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
+      return typeof said === "string" ? new Response(said) : new Response("no", { status: said });
+    }) as typeof fetch;
+  };
+  afterEach(() => { globalThis.fetch = original; resetHostCircuit(); });
+  const files: Record<string, string> = {
+    "/robots.txt": "User-agent: *\nSitemap: https://acme.example/sitemap.xml",
+    "/sitemap.xml": "<urlset><url><loc>https://acme.example/blog/a</loc></url></urlset>",
+  };
+
+  it("is walked as AltoRankBot when that is who it lets in", async () => {
+    for (const no of [403, null]) {
+      serve((path, bot) => (bot ? files[path] ?? 404 : no));
+      expect((await readSiteUrls("acme.example")).urls).toHaveLength(1);
+      expect(asked).toEqual(["own /robots.txt", "AltoRankBot /robots.txt", "AltoRankBot /sitemap.xml"]);
+    }
+  });
+
+  it("is not asked for the next file once the homepage is refused too", async () => {
+    serve(() => 403);
+    expect((await readSiteUrls("acme.example")).urls).toEqual([]);
+    expect(asked).toEqual(["own /robots.txt", "AltoRankBot /robots.txt", "own /"]);
+  });
+
+  it("is walked on when it only has no such file, on storage that says 403 for that", async () => {
+    serve((path) => (path === "/" ? "<html></html>" : path === "/sitemap.xml" ? files[path] : 403));
+    expect((await readSiteUrls("acme.example")).urls).toHaveLength(1);
+  });
+
+  it("is asked twice for robots.txt only when it closes every connection", async () => {
+    serve(() => null);
+    await readSiteUrls("acme.example");
+    expect(asked.filter((a) => a.startsWith("AltoRankBot"))).toEqual(["AltoRankBot /robots.txt"]);
+  });
+
+  // A run waited 45 seconds for a ban to clear, and then took the refused
+  // sitemap it had kept for the site's answer: "No sitemap we could read".
+  it("is asked again for a refused file once its ban has been waited out", async () => {
+    let banned = true;
+    serve((path) => (banned ? 403 : files[path] ?? 404));
+    await withSiteReads(async () => {
+      expect((await getSiteFile("https://acme.example/sitemap.xml")).status).toBe(403);
+      banned = false;
+      clearRefusal("https://acme.example/");
+      expect((await getSiteFile("https://acme.example/sitemap.xml")).status).toBe(200);
+    });
   });
 });
 

@@ -36,8 +36,8 @@ describe("crawlSite against a host that counts requests", () => {
     const host = hostWithBudget(3);
     const pages = await crawlSite("https://packhub.io", 40, 2, 0);
     expect(usablePages(pages)).toHaveLength(3);
-    // 3 answered + 1 refused (the crawler-UA try) + 1 refused (the fallback try) = 5, then it stopped.
-    expect(host.requests()).toBeLessThanOrEqual(5);
+    // 3 answered + 3 refused (the crawler-UA try, the fallback try, the homepage) = 6, then it stopped.
+    expect(host.requests()).toBeLessThanOrEqual(6);
     expect(pages.at(-1)?.status).toBe(403);
     expect(pages.at(-1)?.error).toContain("rate-limits");
   });

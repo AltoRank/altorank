@@ -29,7 +29,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fetchSite } from "@/lib/audit/lenient-fetch";
 import { decodeEntities } from "@/lib/audit/html-utils";
-import { refusing } from "@/lib/audit/host-circuit";
+import { askSite, hostRefuses, refusing, REFUSED_STATUSES, type AskAs } from "@/lib/audit/host-circuit";
 import { POST_SEGMENTS } from "@/lib/audit/site-extract";
 
 const UA = "Mozilla/5.0 (compatible; AltoRank-Auditor/1.0; +https://altorank.co; site audit)";
@@ -88,11 +88,22 @@ export function primeSiteReads(bodies: ReadonlyMap<string, string>): void {
   }
 }
 
+/** One request to the site as whichever of our agents `askSite` picks. */
+export function siteAsk(timeoutMs: number, redirect: RequestRedirect = "follow"): AskAs {
+  return (url, agent) => fetchSite(url, { headers: { "User-Agent": agent }, signal: AbortSignal.timeout(timeoutMs), timeoutMs, redirect });
+}
+
 async function plainGet(url: string, timeoutMs: number): Promise<SiteFetchResult> {
   // A host that refused this run is not asked again (lib/audit/host-circuit.ts).
   if (refusing(url)) return { status: 403, body: null, finalUrl: url };
+  const ask = siteAsk(timeoutMs);
   try {
-    const res = await fetchSite(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeoutMs), timeoutMs });
+    // A closed connection gets its second try for robots.txt only. Every walk
+    // asks for that file first, and what it learns holds for the rest: a host
+    // that lets AltoRankBot in is asked as AltoRankBot from then on, and one
+    // that closes on both is not asked twice for every file.
+    const { res, refused } = await askSite(url, UA, ask, { afterDrop: url.endsWith("/robots.txt") });
+    if (refused) await hostRefuses(url, refused, UA, ask);
     if (!res.ok) {
       await res.text().catch(() => "");
       return { status: res.status, body: null, finalUrl: res.url || url };
@@ -117,10 +128,13 @@ export function getSiteFile(url: string, timeoutMs: number = 10_000): Promise<Si
   const pending = plainGet(url, timeoutMs);
   s.bodies.set(url, pending);
   // No answer at all (a timeout, a reset) is not the file's answer: a later
-  // reader with more time left may ask again. Anything the host said - a 404,
-  // a refusal - stands for the run.
+  // reader with more time left may ask again. Nor is a host that refuses us
+  // everything: it is not asked again while it does, and once its ban has been
+  // waited out the file still has to be read. Anything the host said about the
+  // file - a 404, a 403 while its homepage answers - stands for the run.
   void pending.then((r) => {
-    if (r.status === 0 && s.bodies.get(url) === pending) s.bodies.delete(url);
+    const unread = r.status === 0 || (REFUSED_STATUSES.has(r.status) && refusing(url));
+    if (unread && s.bodies.get(url) === pending) s.bodies.delete(url);
   });
   return pending;
 }

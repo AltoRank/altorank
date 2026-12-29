@@ -107,6 +107,12 @@ describe("cron/site-pages with the found-on-site check", () => {
     expect(opts.budgetMs).toBeLessThanOrEqual(240_000);
   });
 
+  it("reports a night on which the site turned the crawl away, which counts no page as read or failed", async () => {
+    syncSitePages.mockResolvedValue({ discovered: 51, fetched: 0, failed: 0, skipped: 0, pages: [], tech: null, disallowed: 0, truncated: true, robotsBlocked: false, refused: "refused" });
+    const { results } = await (await GET(req())).json();
+    expect(results.find((r: { status: string }) => r.status === "crawled")).toMatchObject({ discovered: 51, fetched: 0, failed: 0, refused: "refused" });
+  });
+
   it("records nothing new on the second night", async () => {
     await GET(req());
     const writesAfterFirst = sb.writes.filter((w) => w.table === "articles").length;

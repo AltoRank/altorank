@@ -7,42 +7,10 @@ import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 export const CRAWLER_UA =
   "Mozilla/5.0 (compatible; AltoRank-Auditor/1.0; +https://altorank.co; site audit)";
 
-/**
- * The request shape the wizard's site reader uses, which some hosts admit
- * when they refuse the one above.
- *
- * packhub.io, 2026-09-09: from Vercel, this crawler and the readiness check
- * got HTTP 403 on every page, in the same invocation in which the wizard's
- * reader - "AltoRankBot/1.0 (content analysis)", no "Mozilla/5.0
- * (compatible; ...)" prefix - had just read the homepage. From a residential
- * address every agent got 200. That is the common bot-management rule:
- * datacenter address plus a "compatible;" agent string is treated as a scraper,
- * a plain product token is not. Two onboarding runs declared the site
- * unreadable on the strength of it. A 403 for this crawler is therefore tried
- * once more the way the reader asks, before it is believed.
- */
-export const FALLBACK_UA = "AltoRankBot/1.0 (content analysis)";
-
-import { noteRefusal, refusalOf, refusing } from "./host-circuit";
+import { askSite, FALLBACK_UA, hostRefuses, REFUSED_PAGES, REFUSED_STATUSES, refusing, type AskAs } from "./host-circuit";
 import { extractFetchedPage, type SitePageExtract } from "./site-extract";
 
-/** Statuses a bot rule returns; anything else is the site's real answer. */
-const REFUSED = new Set([403, 406, 429]);
-
-/**
- * The connection was closed under the request instead of answered: the other
- * way a bot rule turns an agent away.
- *
- * A SiteGround-hosted signup, 2026-11-04: every "Mozilla/5.0 (compatible; ...)"
- * agent, and a spoofed Chrome one, had the socket closed before any status
- * (undici's UND_ERR_SOCKET, "other side closed"); the reader's agent got 200
- * in the same minute. The 403 retry below never ran, because nothing came
- * back to have a status, and two onboarding runs read no page at all.
- */
-export function isDroppedConnection(err: unknown): boolean {
-  const code = (err as { cause?: { code?: string } } | null)?.cause?.code;
-  return code === "UND_ERR_SOCKET" || code === "UND_ERR_CLOSED" || code === "ECONNRESET" || code === "EPIPE";
-}
+export { FALLBACK_UA, isDroppedConnection } from "./host-circuit";
 
 const FALLBACK_HEADERS = { "User-Agent": FALLBACK_UA, Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" };
 
@@ -51,22 +19,10 @@ async function fetchPage(url: string, signal: AbortSignal): Promise<Response> {
   // that waits the window out says so (lib/audit/host-circuit.ts). Knocking
   // keeps a sliding-window ban alive.
   if (refusing(url)) return new Response("", { status: 403, headers: { "content-type": "text/html" } });
-  let res: Response;
-  try {
-    res = await fetch(url, { signal, headers: { "User-Agent": CRAWLER_UA }, redirect: "follow" });
-  } catch (err) {
-    // Dropped rather than refused: the same one more try, the way the
-    // wizard's reader asks. Dropped again, the crawl reports the reason.
-    if (!isDroppedConnection(err)) throw err;
-    return fetch(url, { signal, headers: FALLBACK_HEADERS, redirect: "follow" });
-  }
-  if (!REFUSED.has(res.status)) return res;
-  // One more try the way the wizard's reader asks - once. If that is refused
-  // too, it is the host's rule and not the agent string, and the run goes
-  // quiet on this host.
-  const again = await fetch(url, { signal, headers: FALLBACK_HEADERS, redirect: "follow" });
-  if (again.ok) return again;
-  noteRefusal(url, Date.now(), refusalOf(res, again));
+  const ask: AskAs = (address, agent) =>
+    fetch(address, { signal, headers: agent === FALLBACK_UA ? FALLBACK_HEADERS : { "User-Agent": agent }, redirect: "follow" });
+  const { res, refused } = await askSite(url, CRAWLER_UA, ask);
+  if (refused) await hostRefuses(url, refused, CRAWLER_UA, ask);
   return res;
 }
 
@@ -146,6 +102,7 @@ export async function crawlSite(
 
   type QueueItem = { url: string; depth: number };
   const queue: QueueItem[] = [{ url: base.href, depth: 0 }];
+  let refusedInARow = 0;
 
   while (queue.length > 0 && results.length < maxPages) {
     const item = queue.shift()!;
@@ -168,18 +125,26 @@ export async function crawlSite(
       clearTimeout(timeout);
       const loadTimeMs = Date.now() - start;
 
-      // A refusal after the site had been answering is the site closing the
-      // door, not a page that is missing: keep spending requests and every one
-      // of them is refused too, and the ban window only gets longer. Record it
-      // and stop; what was read is real, and the layer says why it is short.
-      if (REFUSED.has(res.status) && results.some((r) => r.status >= 200 && r.status < 400)) {
+      // A refusal after the site had been answering is recorded without its
+      // body: an error page's words are not the site's. When the homepage was
+      // refused too (`fetchPage`), it is the site closing the door: keep
+      // spending requests and every one of them is refused too, and the ban
+      // window only gets longer. So the crawl stops; what was read is real,
+      // and the layer says why it is short. It stops as well when page after
+      // page is refused and the homepage is not: each of them costs three
+      // requests, and that part of the site is not for us.
+      if (REFUSED_STATUSES.has(res.status) && results.some((r) => r.status >= 200 && r.status < 400)) {
+        const closed = refusing(item.url);
         results.push({
           url: item.url, status: res.status, title: "", metaDescription: "",
           h1: [], h2: [], images: [], links: [], loadTimeMs,
-          error: `HTTP ${res.status} after ${results.length} pages: the site rate-limits crawlers`,
+          ...(closed ? { error: `HTTP ${res.status} after ${results.length} pages: the site rate-limits crawlers` } : {}),
         });
-        break;
+        if (closed || ++refusedInARow === REFUSED_PAGES) break;
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
       }
+      refusedInARow = 0;
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!contentType.includes("text/html")) {

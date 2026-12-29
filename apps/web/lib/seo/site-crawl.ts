@@ -26,7 +26,10 @@
 
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchSite } from "@/lib/audit/lenient-fetch";
+import {
+  askSite, hostRefuses, isDroppedConnection, isHostRule, refusalKind, REFUSED_PAGES, refusing,
+  type Refusal, type RefusalKind,
+} from "@/lib/audit/host-circuit";
 import { extractMainContent } from "@/lib/audit/markdown";
 import { decodeEntities, headingText } from "@/lib/audit/html-utils";
 import { collectJsonLdTypes } from "@/lib/audit/agent-readiness";
@@ -41,7 +44,7 @@ import type { CrawlResult } from "@/lib/audit/crawler";
 import { hasDataForSEOCredentials } from "./client";
 import { ALLOW_EVERYTHING, isAllowed, loadRobots, type RobotsRules } from "./robots";
 import { readWorkspaceLanguage } from "@/lib/i18n/workspace-language";
-import { getSiteFile, looksLikePost, prioritiseSiteUrls, readSiteUrls, type SiteUrl } from "./site-urls";
+import { getSiteFile, looksLikePost, prioritiseSiteUrls, readSiteUrls, siteAsk, type SiteUrl } from "./site-urls";
 import {
   canonicalOf,
   checkPage,
@@ -112,6 +115,8 @@ export const DEFAULTS = {
 
 /** How the crawler names itself, everywhere. Also the name robots.txt matches. */
 export const CRAWLER_NAME = "AltoRank-Auditor";
+/** The name it goes by when it is turned away under its own (host-circuit.ts FALLBACK_UA). */
+const FALLBACK_NAME = "AltoRankBot";
 
 // Path segments that name a blog (POST_SEGMENTS) and the schema types that
 // say "this page is a piece of writing" (ARTICLE_SCHEMA; a page that declares
@@ -215,6 +220,11 @@ export interface CrawlSummary {
   truncated: boolean;
   /** Set when robots.txt itself refused us the site. */
   robotsBlocked: boolean;
+  /**
+   * How the site turned us away, when it did: the run stopped there, and
+   * `pages` leaves out the ones it was refused.
+   */
+  refused?: RefusalKind | null;
 }
 
 // ── Discovery ───────────────────────────────────────────────────────────────
@@ -436,6 +446,8 @@ interface FetchedPage {
   headers: Record<string, string>;
   body: string;
   tlsUnverified: boolean;
+  /** What each of our agents was told, when the page was refused to all of them. */
+  refused: Refusal[] | null;
 }
 
 /**
@@ -451,21 +463,22 @@ interface FetchedPage {
  * The TLS-lenient fallback inside `fetchSite` follows redirects internally, so
  * a page read that way reports no hops. That is stated rather than guessed:
  * `tlsUnverified` is on the result and is a finding of its own.
+ *
+ * Each hop is asked for the way every reader of a site asks (host-circuit.ts
+ * askSite): turned away, once more as AltoRankBot.
  */
 async function fetchChain(
   url: string,
-  opts: { timeoutMs: number; maxRedirects?: number },
+  opts: { timeoutMs: number; maxRedirects?: number; asBot?: (url: string) => boolean },
 ): Promise<FetchedPage> {
   const max = opts.maxRedirects ?? DEFAULTS.maxRedirects;
   const redirects: RedirectHop[] = [];
   let current = url;
 
   for (let hop = 0; ; hop++) {
-    const res = await fetchSite(current, {
-      headers: { "User-Agent": UA },
-      signal: AbortSignal.timeout(opts.timeoutMs),
-      redirect: "manual",
-    });
+    // A redirect into a host that has refused this run: not asked again.
+    if (refusing(current)) return { status: 403, finalUrl: current, redirects, headers: {}, body: "", tlsUnverified: false, refused: [] };
+    const { res, refused } = await askSite(current, UA, siteAsk(opts.timeoutMs, "manual"), { asBot: opts.asBot?.(current) });
     const location = res.headers.get("location");
     if (res.status >= 300 && res.status < 400 && location && hop < max) {
       const next = new URL(location, current).toString();
@@ -486,6 +499,7 @@ async function fetchChain(
       headers,
       body: res.ok && (headers["content-type"] ?? "").includes("text/html") ? await res.text() : "",
       tlsUnverified: headers["x-altorank-tls-unverified"] === "1",
+      refused,
     };
   }
 }
@@ -515,6 +529,10 @@ export interface PageContext {
    * rules. `syncSitePages` looks it up.
    */
   language?: string | null;
+  /** Whether robots.txt lets AltoRankBot ask for this address too. Yes when left out. */
+  asBot?: (url: string) => boolean;
+  /** The page was refused to every agent of ours: where, and what each was told (nothing, when the connection was closed on them). */
+  onRefused?: (address: string, told: Refusal[]) => void;
 }
 
 /** Fetch one page, extract its body, and score it. Never throws. */
@@ -560,8 +578,9 @@ export async function crawlPage(url: string, ctx: PageContext): Promise<SitePage
 
   let fetched: FetchedPage;
   try {
-    fetched = await fetchChain(url, { timeoutMs: ctx.timeoutMs ?? DEFAULTS.timeoutMs });
+    fetched = await fetchChain(url, { timeoutMs: ctx.timeoutMs ?? DEFAULTS.timeoutMs, asBot: ctx.asBot });
   } catch (err) {
+    if (isDroppedConnection(err)) ctx.onRefused?.(url, []);
     const e = err as { name?: string; cause?: { code?: string }; message?: string };
     return failure(
       0,
@@ -570,6 +589,7 @@ export async function crawlPage(url: string, ctx: PageContext): Promise<SitePage
         : e?.cause?.code ?? e?.message ?? "fetch failed",
     );
   }
+  if (fetched.refused) ctx.onRefused?.(fetched.finalUrl, fetched.refused);
   const status = fetched.status;
   if (status < 200 || status >= 400) return failure(status, `HTTP ${status}`);
   if (!(fetched.headers["content-type"] ?? "").includes("text/html")) {
@@ -778,16 +798,14 @@ export async function syncSitePages(
   // guarded fetch every other request here uses, so a robots.txt on a private
   // address is refused before it leaves.
   const origin = domain.startsWith("http") ? domain : `https://${domain}`;
-  const robots: RobotsRules =
-    opts.respectRobots === false
-      ? ALLOW_EVERYTHING
-      : await loadRobots(origin, CRAWLER_NAME, async (u) => {
-          // Status and body both: the RFC's 4xx/5xx split needs the status.
-          // Shared with every other reader of robots.txt in an onboarding run
-          // (./site-urls.ts withSiteReads).
-          const r = await getSiteFile(u, timeoutMs);
-          return { status: r.status, body: r.body };
-        });
+  // One file, read for both names we may ask under. Status and body both: the
+  // RFC's 4xx/5xx split needs the status. Shared with every other reader of
+  // robots.txt in an onboarding run (./site-urls.ts withSiteReads).
+  let robotsFile: ReturnType<typeof getSiteFile> | undefined;
+  const rulesFor = async (name: string): Promise<RobotsRules> =>
+    opts.respectRobots === false ? ALLOW_EVERYTHING : loadRobots(origin, name, (u) => (robotsFile ??= getSiteFile(u, timeoutMs)));
+  const robots = await rulesFor(CRAWLER_NAME);
+  const robotsForBot = await rulesFor(FALLBACK_NAME);
 
   const read = await readSiteUrls(domain, {
     timeoutMs,
@@ -826,9 +844,34 @@ export async function syncSitePages(
     (existing ?? []).map((r) => [r.url as string, r.content_hash as string | null]),
   );
 
-  const pages: SitePage[] = [];
+  const tried: SitePage[] = [];
   let skipped = 0;
   let done = 0;
+
+  // A site that starts refusing us part-way. A refused page is a finding about
+  // that page only once the homepage has answered after it (host-circuit.ts
+  // hostRefuses). It is asked after three of them, or at a rate limit, or at
+  // the end. Refused there too, it is the site: nothing more is asked, because
+  // each request keeps such a ban alive, and no refused page is stored,
+  // because "403" is what the site told us and not what is wrong with the
+  // page. A first look said "40 checked, 40 with something to fix" about a
+  // healthy site that had banned us after eight.
+  //
+  // Other pages that answer in between settle nothing: a cache goes on serving
+  // its copies in front of a server that refuses us.
+  type TurnedAway = { at: string; told: Refusal[] };
+  const turnedAway = new Map<SitePage, TurnedAway>();
+  /** An address nobody asked for, because its host was refusing us by then. */
+  let notAsked: string | null = null;
+  /** Refused pages since the homepage was last asked. */
+  let unsettled = 0;
+  let asking: Promise<unknown> | null = null;
+  /** One worker asks the homepage; the others wait for what it learns. */
+  const askHomepage = ({ at, told }: TurnedAway) => {
+    if (asking) return asking;
+    unsettled = 0;
+    return (asking = hostRefuses(at, told, UA, siteAsk(timeoutMs)).finally(() => { asking = null; }));
+  };
 
   const queue = [...urls];
   await Promise.all(
@@ -839,18 +882,41 @@ export async function syncSitePages(
         // timeout bounds it anyway.
         if (Date.now() >= deadline) return;
         const url = queue.shift()!;
-        const page = await crawlPage(url, { domain, rankedByPath, timeoutMs: opts.timeoutMs, techChecks, language });
+        if (refusing(url)) {
+          notAsked = url;
+          continue;
+        }
+        let away = null as TurnedAway | null;
+        const page = await crawlPage(url, {
+          domain, rankedByPath, timeoutMs: opts.timeoutMs, techChecks, language,
+          asBot: (u) => isAllowed(robotsForBot, u),
+          onRefused: (at, told) => { away = { at, told }; },
+        });
         // Unchanged pages still get their timestamp moved, so a later run can
         // tell "checked and identical" from "never looked at".
         if (skipUnchanged && page.content_hash && knownHash.get(url) === page.content_hash) {
           skipped++;
         }
-        pages.push(page);
+        tried.push(page);
         opts.onProgress?.(++done, urls.length);
+        if (away) {
+          turnedAway.set(page, away);
+          if (++unsettled >= REFUSED_PAGES || isHostRule(away.at, away.told)) await askHomepage(away);
+        }
+        if (asking) await asking;
         if (crawlDelayMs > 0 && queue.length) await new Promise((r) => setTimeout(r, crawlDelayMs));
       }
     }),
   );
+
+  const last = [...turnedAway.values()].at(-1);
+  if (unsettled && last) await askHomepage(last);
+  const pages = tried.filter((p) => !refusing(turnedAway.get(p)?.at ?? ""));
+  const awayFrom = [...turnedAway.values()].map(({ at }) => at);
+  // With no page to ask for, the refusal came earlier: robots.txt or the
+  // sitemap was refused, and "no sitemap" would be the wrong thing to say.
+  const refusedAt = [notAsked, ...awayFrom, urls.length ? null : origin].find((u) => u && refusing(u));
+  const refused = refusedAt ? refusalKind(refusedAt) : null;
 
   // Duplicates are the one question a single page cannot answer, so they are
   // asked here, over what this run actually read - which is the whole site
@@ -876,32 +942,23 @@ export async function syncSitePages(
   // have landed is reported as a write failure so the caller can retry
   // tomorrow instead of marking the site crawled.
   for (let i = 0; i < pages.length; i += SITE_PAGES_UPSERT_CHUNK) {
-    // Every row in a chunk carries the same keys. PostgREST refuses an array
-    // whose objects differ ("All object keys must match"), and the tech
-    // columns are set on some rows and not others - a page that was rendered
-    // by the provider has no findings, and a non-HTML response has none either.
-    const chunk = pages.slice(i, i + SITE_PAGES_UPSERT_CHUNK).map((p) => {
-      const row: Record<string, unknown> = {
-        ...p,
-        tech_findings: p.tech_findings ?? null,
-        tech_issue_count: p.tech_issue_count ?? null,
-        tech_checked_at: p.tech_checked_at ?? null,
+    // Every row in a statement carries the same keys: PostgREST refuses an
+    // array whose objects differ ("All object keys must match"). Rows that
+    // leave a column alone go in a statement of their own.
+    const statements = new Map<string, Record<string, unknown>[]>();
+    for (const page of pages.slice(i, i + SITE_PAGES_UPSERT_CHUNK)) {
+      const row = {
+        ...columnsToWrite(page, { stored: knownHash.has(page.url), techChecks }),
         workspace_id: workspaceId,
         last_crawled_at: new Date().toISOString(),
       };
-      // Not read this run: the key goes, so the upsert leaves the stored
-      // extract alone. An undefined value would still name the column, and
-      // supabase-js writes a named-but-missing column as null.
-      if (p.extract === undefined) delete row.extract;
-      return row;
-    });
-    // The same-keys rule again: rows that leave the extract alone go in a
-    // statement of their own.
-    for (const group of [chunk.filter((r) => "extract" in r), chunk.filter((r) => !("extract" in r))]) {
-      if (!group.length) continue;
+      const keys = Object.keys(row).sort().join();
+      statements.set(keys, [...(statements.get(keys) ?? []), row]);
+    }
+    for (const rows of statements.values()) {
       const { error } = await supabase
         .from("site_pages")
-        .upsert(group, { onConflict: "workspace_id,url" });
+        .upsert(rows, { onConflict: "workspace_id,url" });
       if (error) throw new SitePagesWriteError(`site_pages upsert: ${error.message}`, i);
     }
   }
@@ -920,7 +977,36 @@ export async function syncSitePages(
     disallowed,
     truncated,
     robotsBlocked,
+    refused,
   };
+}
+
+/**
+ * The columns one page's row may write.
+ *
+ * All of them, for a page that was read. A page that was not (refused, timed
+ * out, a 5xx) says nothing about itself, only that it did not load, and that
+ * is all its row says: the title, the description, the keyword and the scores
+ * of the last read stand, as its extract does (`SitePage.extract`). A column
+ * is left alone by not naming it; supabase-js writes a named-but-undefined one
+ * as null.
+ */
+function columnsToWrite(page: SitePage, { stored, techChecks }: { stored: boolean; techChecks: boolean }): Record<string, unknown> {
+  const tech = {
+    tech_findings: page.tech_findings ?? null,
+    tech_issue_count: page.tech_issue_count ?? null,
+    tech_checked_at: page.tech_checked_at ?? null,
+  };
+  const { extract, ...facts } = page;
+  if (extract === undefined && !page.rendered_by) {
+    return {
+      url: page.url, path: page.path, status: page.status, error: page.error,
+      // Guessed from the address, so only for a page nobody has read yet.
+      ...(stored ? {} : { page_type: page.page_type }),
+      ...(techChecks ? tech : {}),
+    };
+  }
+  return { ...facts, ...tech, ...(extract === undefined ? {} : { extract }) };
 }
 
 /**

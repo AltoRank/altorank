@@ -22,6 +22,7 @@
 
 import type { RankedKeyword } from "@/lib/seo/ranked-keywords";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { refusalLine } from "@/lib/audit/host-circuit";
 import { syncSitePages, type CrawlSummary } from "@/lib/seo/site-crawl";
 import { e2eStubsEnabled, isReservedTestDomain, stubAssessExistingPages } from "@/lib/e2e/stubs";
 import { plural } from "@/lib/utils";
@@ -72,6 +73,9 @@ export function describeAssessment(summary: CrawlSummary): PagesPhaseOutcome {
   if (summary.robotsBlocked) {
     return skip("Your robots.txt asks crawlers not to read these pages, so we did not.");
   }
+  // Before "no sitemap" and "none would load": a site that turned us away has
+  // not shown us whether it has either.
+  if (summary.refused && summary.fetched === 0) return skip(refusalLine(summary.refused));
   if (summary.discovered === 0) {
     // Two different facts, and "no sitemap" is the wrong one to report for a
     // site whose sitemap index we simply did not finish walking inside the
@@ -114,7 +118,7 @@ export function describeAssessment(summary: CrawlSummary): PagesPhaseOutcome {
 function tailNotes(summary: CrawlSummary): string {
   const notes: string[] = [];
   if (summary.truncated) {
-    notes.push(`Stopped at ${summary.pages.length} of ${summary.discovered}; the nightly pass reads the rest.`);
+    notes.push(`Stopped at ${summary.pages.length} of ${summary.discovered}${summary.refused ? "." : "; the nightly pass reads the rest."}`);
   }
   if (summary.disallowed > 0) {
     notes.push(`${plural(summary.disallowed, "page")} skipped because robots.txt says so.`);
@@ -122,6 +126,7 @@ function tailNotes(summary: CrawlSummary): string {
   if (summary.failed > 0) {
     notes.push(`${plural(summary.failed, "page")} did not load.`);
   }
+  if (summary.refused) notes.push(refusalLine(summary.refused, true));
   return notes.length ? ` ${notes.join(" ")}` : "";
 }
 
