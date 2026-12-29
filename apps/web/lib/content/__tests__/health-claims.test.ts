@@ -110,6 +110,16 @@ describe("a line that names an illness, passed over by the model", () => {
     expect(body(cut(own, { illness: many, refers }))).toBe("<p>It smells of pine.</p><p>If you have asthma, ask your doctor first.</p>");
   });
 
+  it("is not one with a source, or over one, and what stands over one is none of the three", () => {
+    const says = `<a href="${SOURCE}">an agency says</a>`;
+    const three = "<p>It clears a cough. It eases a migraine. It calms anxiety.</p>";
+    const sourced = `<p>It helps with insomnia, ${says}.</p><h2>And a fever?</h2><p>Willow bark lowers one, ${says}.</p>`;
+    const r = cut(draft(three + sourced), { illness: ["It clears", "It eases", "It calms", "Willow bark"] });
+    expect([body(r), r.left]).toEqual([sourced, []]);
+    const list = `<p>For a cough, choose one of these:</p><ul><li>Thyme, ${says}</li><li>Pine</li></ul><p>It suits people with asthma.</p>`;
+    expect(body(cut(draft(`<p>It eases a migraine. It calms anxiety.</p>${list}`), { illness: ["For a cough", "Thyme", "It eases", "It calms"] }))).toBe(list);
+  });
+
   it("takes the rest of its item in a list with it", () => {
     const d = draft(`<p>At every change:</p><ol><li><p>Pat the skin dry. Damp undoes the point of it.</p></li><li>Put on a thick layer. Ask a pharmacist which one.</li><li>Close the jar. It dries out.</li></ol><p>Buy two. One is soon empty.</p>`);
     const a = { use: ["Pat the", "Put on", "Buy two"], refers: ["Ask a"] };
@@ -168,6 +178,9 @@ describe("an article that is not about health", () => {
     const use = { use: ["Wear them"] };
     expect(cut(insoles, use, "en", false).removed).toEqual([]);
     expect(body(cut(insoles, { ...use, subject: "plantar fasciitis" }, "en", false))).toBe("<p>They come in three lengths.</p>");
+    // One line can say both.
+    const both = draft("<p>Ginger tea settles nausea and can bring on heartburn. Drink three cups a day.</p>", { title: "How to make ginger tea" });
+    expect(cut(both, { illness: ["Ginger tea"], harm: ["Ginger tea"], use: ["Drink three"] }, "en", false).removed).toHaveLength(2);
     // No list of words could tell what a Dutch one is about.
     expect(cut(insoles, use, "nl", false).removed).toHaveLength(1);
   });
@@ -320,6 +333,9 @@ describe("what goes with a line", () => {
     expect(body(cut(d, { illness: ["Insomnia", "Bronchitis"] }))).toBe("<h2>Scents</h2><p>They are floral.</p>");
     const announced = (last = "") => draft(`<p>They are fresh. For a cough, <strong>choose one of these:</strong></p>\n<ul><li>Eucalyptus</li><li>Pine<ul><li>Scots</li></ul></li>${last}</ul><p>They smell fresh.</p>`);
     expect(body(cut(announced(), { illness: ["For a cough"] }))).toBe("<p>They are fresh.</p>\n<p>They smell fresh.</p>");
+    // The heading of a section with something left in it stays, whatever it points at.
+    const below = draft("<h2>What each is for, in the table below</h2><table><tr><td>Pine</td><td>A cough</td></tr></table><p>They smell fresh.</p>");
+    expect(body(cut(below, { illness: ["Pine · A cough"] }))).toBe("<h2>What each is for, in the table below</h2><p>They smell fresh.</p>");
     // Over nothing it goes, whoever it names.
     expect(body(cut(draft(`<p>The <a href="${SOURCE}">agency</a> lists its uses:</p><ul><li>Pine clears a cough</li></ul><p>They smell fresh.</p>`), { illness: ["Pine clears"] }))).toBe("<p>They smell fresh.</p>");
   });
@@ -457,14 +473,14 @@ describe("the question and the answer", () => {
 
   it("is no answer when a list is missing or names no line there is, and ignores one number that is none", () => {
     const d = draft("<p>Pine is fresh.</p>");
-    for (const raw of [null, "", "I cannot help with that.", '{"illness":[1]}', '{"illness":3,"use":[]}', '{"illness":[],"use":[{"line":3}]}', '{"illness":[99],"use":[]}']) {
+    for (const raw of [null, "", "I cannot help with that.", '{"illness":[1]}', '{"illness":3,"use":[]}', '{"illness":[],"use":[{"line":3}]}', '{"illness":[99],"use":[]}', '{"illness":[],"harm":[99],"use":[]}']) {
       expect(parseHealthReading(raw, d), String(raw)).toBeNull();
     }
     const odd = parseHealthReading('```json\n{"illness":[0,99,"1",1.5,null,3],"use":[],"sources":[null,{"line":3},{"line":"3","link":"1"}]}\n```', d)!;
     expect([...odd.lines]).toEqual([[1, { why: "illness", sources: [] }], [3, { why: "illness", sources: [1] }]]);
     expect(odd.treatsPeople).toBe(false);
     // A run of lines, as far as there are any.
-    expect([...parseHealthReading('{"illness":["1-2","39 – 900"],"use":[]}', d)!.lines.keys()]).toEqual([1, 2, 39, 40]);
+    expect([...parseHealthReading('{"illness":["1-2","39 – 900","40-99999999999"],"use":[]}', d)!.lines.keys()]).toEqual([1, 2, 39, 40]);
   });
 
   it("is asked once, and no answer is not an empty one", async () => {
@@ -490,7 +506,7 @@ describe("a draft nobody could read", () => {
     for (const [language, text] of [
       ["en", "How to choose a CRM for a small team."], ["pt", "Como escolher uma mesa de jantar."],
       ["en", "We have built websites for restaurants, law firms and dental clinics."], ["en", "The most common injury on a roof."], ["it", "Siti per studi dentistici."],
-      ["de", "Webseiten für Zahnärzte."], ["es", "Páginas para clínicas dentales."],
+      ["de", "Webseiten für Zahnärzte."], ["es", "Páginas para clínicas dentales."], ["pt", "Sites para clínicas dentárias."],
     ]) expect(namesHealth(text, language), text).toBe(false);
   });
 });

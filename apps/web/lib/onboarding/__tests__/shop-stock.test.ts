@@ -147,6 +147,21 @@ describe("what a shop has on sale", () => {
     expect(await ask(await shop(without("/shop/diffusers")).read(), "how to clean a diffuser", "diffusers")).toEqual({ state: "missing" });
   });
 
+  it("opens a category beside ones that only lead to smaller listings", async () => {
+    const menu = nav(...["kitchen", "home", "bath", "outdoor"].map((c) => link(`/shop/${c}`, c)));
+    const parent = (title: string, path: string, text: string) => page(title, [], link(path, text)).replace(FAVOURITES, "");
+    const pages = {
+      "/": page("A shop for slow evenings", []),
+      "/shop/kitchen": parent("Kitchen", "/shop/kitchen/pans", "Pans"), "/shop/kitchen/pans": page("Pans", eight("Tin pan")),
+      "/shop/home": parent("Home", "/shop/home/rugs", "Rugs"), "/shop/home/rugs": page("Rugs", eight("Wool rug")),
+      "/shop/bath": parent("Bath", "/shop/bath/towels", "Towels"), "/shop/bath/towels": page("Towels", eight("Linen towel")),
+      "/shop/outdoor": page("Outdoor", eight("Rope hammock")),
+    };
+    const site = Object.fromEntries(Object.entries(pages).map(([path, html]) => [path, html.replace(MENU, menu)]));
+    const stock = await shop(site, { business: null, pages: [] }).read();
+    expect(await ask(stock, "how to hang a hammock", "rope hammocks")).toEqual({ state: "live", url: `${S}/shop/outdoor` });
+  });
+
   it("does not take the shop's own name for a product", async () => {
     const named = Object.fromEntries(Object.entries(SITE).map(([path, html]) => [path, html.replaceAll("Fern & Finch", "Diffuser House")]));
     const business = { name: "Diffuser House", offerings: [], conversionUrl: null };
@@ -155,7 +170,7 @@ describe("what a shop has on sale", () => {
     // shop of that name without a page for them may still have them.
     delete named["/shop/diffusers"];
     const pages = [{ url: `${S}/product/linen-apron`, title: "Linen apron | Diffuser House" }];
-    named["/shop"] = named["/shop"].replace("</main>", `${link("/product/oak-stool", "Oak stool | Diffuser House")}<p>€50</p></main>`);
+    named["/shop/wellness"] = named["/shop/wellness"].replace("</main>", `${link("/product/oak-stool", "Oak stool | Diffuser House")}<p>€50</p></main>`);
     for (const [path, name] of [["/product/linen-apron", "Linen apron"], ["/product/oak-stool", "Oak stool"]]) named[path] = page(name, [], "<p>€50</p>").replaceAll("Fern & Finch", "Diffuser House");
     expect(await ask(await shop(named, { business, pages }).read(), "how to clean a diffuser", "diffusers")).toEqual({ state: "unknown" });
   });
@@ -273,6 +288,10 @@ describe("what a shop has on sale", () => {
     const stock = await shop(everywhere).read();
     expect(await ask(stock, ...diffuser)).toEqual(empty);
     expect(await ask(stock, "how to store loose leaf tea", "teas")).toEqual({ state: "live", url: `${S}/shop/teas` });
+    // Nor when the page has fewer products than the others.
+    const few = { ...SITE, "/shop/diffusers": page("Diffusers", ["Reed diffuser", "Oak diffuser", "Clay diffuser"]) };
+    const searched = Object.fromEntries(Object.entries(few).map(([path, html]) => [path, html.replace("</main>", `${none}</main>`)]));
+    expect(await ask(await shop(searched).read(), ...diffuser)).toEqual({ ...empty, state: "live" });
   });
 
   it("does not call a full page empty for what its text or a filter has none of", async () => {

@@ -76,7 +76,8 @@ vi.mock("@/lib/seo/link-check", async (importOriginal) => {
     verifyOutboundLinks: async (html: string) => ({ html: real.unwrapLinks(html, DOMAIN, new Set([GONE])), checks: [{ url: GONE, status: 404, ok: false, verdict: "dead", removed: true, checkedAt: "" }] }),
   };
 });
-const video = { title: "O chá verde cura a insónia" };
+const video = { title: "" };
+const CURES = "O chá verde cura a insónia";
 vi.mock("@/lib/youtube/search", () => ({ searchYouTubeVideos: async () => [{ videoId: "v1", title: video.title, channelTitle: "Canal" }] }));
 
 /** What the reader of health claims is asked, and what it answers: the lines that start with these words. */
@@ -171,6 +172,7 @@ beforeEach(() => {
   prompts.length = 0;
   read.length = 0;
   readerAnswers = true;
+  video.title = "Como preparar chá verde";
   ROWS.workspaces[0].business_profile = SHOP;
 });
 
@@ -217,14 +219,21 @@ describe("a shop's first article, through the whole generation path", () => {
     expect(result.metaDescription).toBe("Benefícios do chá verde e como escolher.");
     expect(result.research.healthReview).toMatchObject({ read: true, removed: { length: 10 }, left: [] });
     expect(notes).toMatch(/Left out 10 lines that named an illness or gave a health instruction without a source, 1 of them a warning/);
-    // The count saved is of what is left, and no video comes in with a title nobody read.
+    // The count saved is of what is left, and no video comes in with a title
+    // nobody read, though this one names no illness.
     expect(result.wordCount).toBe(countWords(html.slice(0, html.indexOf('<section class="cta">'))));
     expect(html).not.toContain("video-embed");
     expect(asked).toMatch(/THIS IS A HEALTH TOPIC[\s\S]*Name an illness, a symptom or a complaint only in a sentence that links to the page saying it/);
     expect(prompts[0].research?.peopleAlsoAsk).toEqual(["Como se guarda o chá verde?"]);
   }, 20_000);
 
+  it("goes by the topic when no line says that something helps", async () => {
+    const { research } = await generateArticle({ supabase: client(), workspaceId: "ws1", keyword: "óleos essenciais", autonomous: true, callerEmail: null });
+    expect(research.healthReview?.left.map((c) => c.why)).toEqual(["use", "warning"]);
+  }, 20_000);
+
   it("leaves the claims of a page it rewrites to its owner", async () => {
+    video.title = CURES;
     const { html, research } = await generateArticle({ supabase: client(), workspaceId: "ws1", keyword: KEYWORD, autonomous: true, callerEmail: null, refreshOf: { existingHtml: MODEL_HTML, brief: "Keep it." } });
     expect(html).toContain("Ajuda na insónia e nas enxaquecas.");
     expect(html).toContain("video-embed");
@@ -242,6 +251,7 @@ describe("a shop's first article, through the whole generation path", () => {
 
   it("reads an article about anything for them, and says nothing when it is about something else", async () => {
     ROWS.workspaces[0].business_profile = { ...SHOP, description: "Mesas e cadeiras." };
+    video.title = CURES;
     const write = () => generateArticle({ supabase: client(), workspaceId: "ws1", keyword: "mesas de jantar", autonomous: true, callerEmail: null });
     const { html, research } = await write();
     expect(read).toHaveLength(1);
