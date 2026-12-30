@@ -55,7 +55,10 @@ WORKDIR /app
 # HOSTNAME: the standalone server listens on $HOSTNAME, and Docker sets that to
 # the container id, so without this it bound to the bridge address only and
 # the healthcheck's localhost request was refused on every install.
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+# KEEP_ALIVE_TIMEOUT: whatever stands in front reuses a connection for some
+# seconds. The server's own 5 are too close to that: a request that arrives as
+# it closes one is lost.
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 KEEP_ALIVE_TIMEOUT=65000
 
 # Never run the server as root.
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
