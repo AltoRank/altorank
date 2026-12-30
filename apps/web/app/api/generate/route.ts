@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { generateArticle } from "@/lib/content/generate";
 import { sessionTrialGate } from "@/lib/billing/body-lock";
@@ -98,6 +98,10 @@ export async function POST(request: NextRequest) {
 
   // --- Stream ---------------------------------------------------------------
   const encoder = new TextEncoder();
+  // A server that is told to stop waits for its open connections, and for what
+  // is registered here. Without this, a draft whose reader has left is cut off.
+  let finished = () => {};
+  after(new Promise<void>((resolve) => (finished = resolve)));
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -168,6 +172,8 @@ export async function POST(request: NextRequest) {
           error: err instanceof Error ? err.message : "Unknown generation error",
         });
         ifOpen(() => controller.close());
+      } finally {
+        finished();
       }
     },
   });

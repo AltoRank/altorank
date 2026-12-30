@@ -9,6 +9,12 @@ import { NextRequest } from "next/server";
 import { POST } from "../route";
 
 const generateArticle = vi.fn();
+/** What a server that is told to stop still waits for. */
+const { registered } = vi.hoisted(() => ({ registered: [] as Promise<void>[] }));
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  after: (work: Promise<void>) => void registered.push(work),
+}));
 const one = (data: unknown) => {
   const q = { select: () => q, eq: () => q, single: async () => ({ data, error: null }) };
   return q;
@@ -43,8 +49,16 @@ it("finishes the article after its reader has left", async () => {
   const reader = await ask();
   await reader.read();
   await reader.cancel();
+
+  // A deploy at this moment stops the server, which waits for this draft.
+  let over = false;
+  void registered.at(-1)!.then(() => (over = true));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(over).toBe(false);
+
   goOn();
-  await vi.waitFor(() => expect(saved).toBe(true));
+  await vi.waitFor(() => expect(over).toBe(true));
+  expect(saved).toBe(true);
 });
 
 it("leaves no error behind when the run fails after that", async () => {
@@ -60,7 +74,8 @@ it("leaves no error behind when the run fails after that", async () => {
   await reader.read();
   await reader.cancel();
   goOn();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await registered.at(-1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
   process.off("unhandledRejection", unhandled);
   expect(unhandled).not.toHaveBeenCalled();
 });
