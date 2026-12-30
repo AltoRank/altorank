@@ -107,11 +107,11 @@ async function plainGet(url: string, timeoutMs: number): Promise<SiteFetchResult
   try {
     const { res, refused } = await askSite(url, UA, siteAsk(timeoutMs));
     if (refused) return turnedAway(refused, res.status);
-    if (!res.ok) {
-      await res.text().catch(() => "");
-      return { status: res.status, body: null, finalUrl: res.url || url };
-    }
-    return { status: res.status, body: (await res.text()).slice(0, MAX_BODY_CHARS), finalUrl: res.url || url };
+    const text = await res.text().catch(() => null);
+    if (!res.ok) return { status: res.status, body: null, finalUrl: res.url || url };
+    // Breaking off in the middle is no refusal: the host had answered.
+    if (text === null) return { status: 0, body: null, finalUrl: url };
+    return { status: res.status, body: text.slice(0, MAX_BODY_CHARS), finalUrl: res.url || url };
   } catch (err) {
     return isDroppedConnection(err) ? turnedAway({ at: url, kind: "dropped" }, 0) : { status: 0, body: null, finalUrl: url };
   }
@@ -518,8 +518,10 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
   if (closed()) return turnedAwayBy(refusals.at(-1)!);
 
   // 3. No sitemap: the feed the homepage declares.
+  // Turned away by the homepage is turned away by the site, wherever its name
+  // leads: a domain that forwards to the company's other one has no other page.
   const { body: front, refused } = await homepage();
-  if (refused) return turnedAwayBy(refused);
+  if (refused) return turnedAwayBy({ ...refused, at: `${origin}/` });
   for (const feed of front ? feedLinksIn(front, origin).slice(0, 1) : []) {
     const xml = await body(feed);
     if (xml) for (const e of feedEntries(xml)) if (sameSite(e.loc, origin)) add(e.loc, e.lastmod, true);

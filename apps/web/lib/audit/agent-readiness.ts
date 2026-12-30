@@ -30,7 +30,7 @@
 
 import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 import { FALLBACK_UA, isDroppedConnection } from "./crawler";
-import { isSiteAnswer, noteRefusal, refusalOf, refusing, REFUSED_STATUSES } from "./host-circuit";
+import { isSiteAnswer, noteRefusal, refusalOf, refusing, REFUSED_STATUSES, turnsAway } from "./host-circuit";
 import { evaluateRobots, parseRobotsTxt } from "../robots/rfc9309";
 import { findTags, jsonLdBlocks, metaMap, stripScripts, titleOf } from "../public-tools/html";
 import { AI_CRAWLERS, crawlerVerdict } from "./ai-crawlers";
@@ -202,7 +202,7 @@ export async function fetchResource(
     // long as the homepage answers: storage such as S3 gives it for files that
     // do not exist, and closing the host on it left the crawl of such a site
     // with one page.
-    if (REFUSED_STATUSES.has(res.status)) {
+    if (turnsAway(res)) {
       // Read before anything else is asked: a request that then takes the rest
       // of the time must not turn this refusal into "did not answer".
       const refusal = new Response(await res.text(), { status: res.status, headers: res.headers });
@@ -214,7 +214,7 @@ export async function fetchResource(
       if (!answered) {
         const settled = new URL(url).href === homepage || refusalOf(refusal, again) !== "refused";
         const home = settled ? refusal : await ask(homepage, USER_AGENT).catch(() => refusal);
-        if (REFUSED_STATUSES.has(home.status)) noteRefusal(url, Date.now(), refusalOf(refusal, again, home));
+        if (turnsAway(home)) noteRefusal(url, Date.now(), refusalOf(refusal, again, home));
       }
     }
     const body = (await res.text()).slice(0, MAX_BODY_BYTES);
@@ -316,7 +316,8 @@ export function scoreFindings(findings: ReadinessFinding[]): number | null {
   return Math.round((100 * worth(known.filter((f) => f.passed).map((f) => f.check))) / total);
 }
 
-const answered = (r: FetchedResource) => r.status >= 200 && r.status < 300;
+/** The file itself came back, and not a bot check's waiting page. */
+export const answered = (r: FetchedResource) => r.status >= 200 && r.status < 300 && !REFUSED_STATUSES.has(r.status);
 
 /**
  * Why `path` could not be read, or null when the answer settles it. A 404 or
@@ -375,7 +376,7 @@ async function runChecks(
   if (home.notRequested) {
     return { domain, findings, score: null, error: "the server had just refused us, so the homepage was not requested again" };
   }
-  if (home.status >= 400) {
+  if (home.status >= 400 || REFUSED_STATUSES.has(home.status)) {
     return { domain, findings, score: null, error: `homepage returned ${home.status}` };
   }
 
@@ -385,7 +386,7 @@ async function runChecks(
   const file = async (path: string): Promise<FetchedResource> => {
     if (refused) return { status: 403, headers: {}, body: "", notRequested: true };
     const r = await fetcher(`${base}${path}`);
-    refused = REFUSED_STATUSES.has(r.status);
+    refused = turnsAway({ status: r.status, headers: new Headers(r.headers) });
     return r;
   };
 

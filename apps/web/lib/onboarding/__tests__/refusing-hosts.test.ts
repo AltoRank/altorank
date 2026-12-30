@@ -42,7 +42,7 @@ interface Run {
   /** The requests made from the moment the page step began. */
   pageStep: Asked[];
   /** What the run screen says under "Check your existing pages". */
-  line: { status: string; detail?: string };
+  line: { status: string; detail?: string; cause?: string };
   /** What the first look counts, from the rows the run stored. */
   checked: number;
   withIssues: number;
@@ -60,7 +60,7 @@ async function simulate(rules: HostRules): Promise<Run> {
   const emit = (e: OnboardingEvent) => {
     if (e.phase !== "pages") return;
     if (e.status === "active") from = host.asked.length;
-    else line = { status: e.status, detail: e.detail };
+    else line = { status: e.status, detail: e.detail, ...(e.cause && { cause: e.cause }) };
   };
   let settled = false;
   // `stillWanted` ends the run once the site has been read: nothing after that asks it anything.
@@ -145,21 +145,22 @@ describe("a first look at a site", () => {
       ...closed((path) => path.startsWith("/blog/") || path === "/contact" || path === "/pricing", 403),
     });
     expect(run).toMatchObject({ checked: 3, withIssues: 0, line: { status: "done" } });
-    expect(run.line.detail).toMatch(/^Read 3 pages\. Nothing technical to fix\. 5 pages turned our reader away, so we left 48 pages out\./);
+    expect(run.line.detail).toMatch(/^Read 3 pages\. Nothing technical to fix\. \/blog turned our reader away, so we left 46 pages out\. .* 2 pages turned our reader away, so we left them out\.$/);
   });
 
   it("stops at one that bans us during the page step, and says so", async () => {
     const run = await simulate({ refuse: banAfter(42) });
-    expect(run.asked).toHaveLength(50); // 72
-    expect(turnedAway(run)).toBe(8); // 30
+    expect(run.asked).toHaveLength(51); // 72
+    expect(turnedAway(run)).toBe(9); // 30
     expect(run).toMatchObject({ checked: 10, withIssues: 1, line: { status: "done" } }); // 40 and 31
-    expect(run.line.detail).toMatch(/^Read 9 pages\. Found 1 technical issue on 1 of them\. 1 page did not load\. 5 pages turned our reader away, so we left 41 pages out\. If it was a rate limit, the next look reads them;/);
+    expect(run.line.detail).toMatch(/^Read 9 pages\. Found 1 technical issue on 1 of them\. 1 page did not load\. 5 pages turned our reader away, so we left 41 pages out\. If it was a rate limit, the next look tries again;/);
   });
 
   it("stops at one that bans us during the crawl, as soon as the page step has seen it too", async () => {
     const run = await simulate({ refuse: banAfter(20) });
-    expect(run.asked).toHaveLength(30); // 23
-    expect(run.pageStep.filter((a) => a.status === 403)).toHaveLength(2);
+    expect(run.asked).toHaveLength(31); // 23
+    // A page, one that the crawl had read, and whether it is a Shopify store behind its bot wall.
+    expect(run.pageStep.filter((a) => a.status === 403).map((a) => a.path)).toEqual(["/pricing", "/", "/", "/robots.txt"]);
     expect(run).toMatchObject({ checked: 0, line: { status: "skipped", detail: refusalLine("refused") } });
   });
 
@@ -167,6 +168,34 @@ describe("a first look at a site", () => {
     const run = await simulate({ refuse: () => 403 });
     expect(run.asked).toHaveLength(12); // 12
     expect(run).toMatchObject({ checked: 0, line: { status: "skipped", detail: refusalLine("refused") } });
+  });
+
+  // Amazon's firewall and SiteGround: 202, and a page that waits for a browser.
+  it.each<[string, HostRules["refuse"]]>([
+    ["everybody", () => 202],
+    ["AltoRankBot, and refuses the others", ({ agent }) => (isAltoRankBot(agent) ? 202 : 403)],
+  ])("takes the waiting page that one shows %s for a bot check, and not for its pages", async (_, refuse) => {
+    const run = await simulate({ refuse });
+    expect(run.asked).toHaveLength(12);
+    expect(run).toMatchObject({ checked: 0, stored: [], line: { status: "skipped", detail: refusalLine("challenge") } });
+  });
+
+  it("reads one whose bot check is over once the crawl has waited for it", async () => {
+    const run = await simulate({ noSitemap: true, refuse: ({ at }) => at < 40_000 && 202 });
+    expect(run).toMatchObject({ checked: 12, line: { status: "done", detail: "Read 12 pages. Nothing technical to fix." } });
+  });
+
+  it("says of a ban what is true of all of it, and not of the one page with a bot check", async () => {
+    const ban = banAfter(20)!;
+    const run = await simulate({ refuse: (request) => ban(request) && (request.path === "/blog/pump-care-guide-part-2" ? "challenge" : 403) });
+    expect(run.line).toEqual({ status: "skipped", detail: refusalLine("refused") });
+  });
+
+  // Its robots.txt is open to everybody, and a store can be read by connecting it.
+  it.each([1, 20])("offers to connect a Shopify store that turns us away after %i requests", async (limit) => {
+    const run = await simulate({ robots: "# we use Shopify as our ecommerce platform", cached: (path) => path === "/robots.txt", refuse: banAfter(limit) });
+    expect(run.checked).toBe(0);
+    expect(run.line).toMatchObject({ status: "skipped", cause: "shopify_wall", detail: expect.stringContaining("Connect your Shopify store") });
   });
 
   // From the first request to the last page, with the homepage in a cache and

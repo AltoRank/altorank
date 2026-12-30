@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { syncSitePages, type SyncOptions } from "../site-crawl";
 import { withSiteReads } from "../site-urls";
-import { noteRefusal, refusalKind, refusing, resetHostCircuit } from "@/lib/audit/host-circuit";
+import { noteRefusal, refusalKind, refusing, rememberWord, resetHostCircuit } from "@/lib/audit/host-circuit";
 import { banAfter, DOMAIN, GONE, isAltoRankBot, ORIGIN, pagesDb, stubHost, type HostRules } from "@/lib/onboarding/__tests__/fixtures/stub-host";
 
 /**
@@ -28,6 +28,17 @@ async function read(rules: HostRules, opts = PAGE_STEP, db = pagesDb()) {
   return { asked: host.asked, turnedAway, summary, db, row };
 }
 const post = (n: number) => `/blog/pump-care-guide-part-${n}`;
+/** A site of just `addresses`, all of them in its sitemap. Returns what it was asked for. */
+function serve(addresses: string[], statusOf: (url: string) => number) {
+  resetHostCircuit();
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(url);
+    if (url.endsWith("/sitemap.xml")) return new Response(`<urlset>${addresses.map((u) => `<url><loc>${u}</loc></url>`).join("")}</urlset>`);
+    return new Response("<html></html>", { status: url.endsWith("/robots.txt") ? 404 : statusOf(url), headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  return asked;
+}
 /** Refuses everybody the posts numbered `from` to `to`, and nothing else. */
 const closedPosts = (from: number, to: number, no: number | "challenge" | "drop" = 403): HostRules["refuse"] => ({ path }) => {
   const n = Number(/part-(\d+)$/.exec(path)?.[1] ?? 0);
@@ -74,15 +85,24 @@ describe("a page that is refused", () => {
   });
 
   it("is no finding when only another host has answered after it", async () => {
-    resetHostCircuit();
-    const listed = [`${ORIGIN}/a`, ...Array.from({ length: 8 }, (_, i) => `https://docs.example/${i}`)];
-    globalThis.fetch = (async (url: string) => {
-      if (url.endsWith("/sitemap.xml")) return new Response(`<urlset>${listed.map((u) => `<url><loc>${u}</loc></url>`).join("")}</urlset>`);
-      return url.endsWith("/robots.txt") ? new Response("", { status: 404 }) : url === `${ORIGIN}/a` ? new Response("", { status: 403 }) : new Response("<html></html>", { headers: { "content-type": "text/html" } });
-    }) as typeof fetch;
+    serve([`${ORIGIN}/a`, ...Array.from({ length: 8 }, (_, i) => `https://docs.example/${i}`)], (url) => (url === `${ORIGIN}/a` ? 403 : 200));
     const summary = await syncSitePages(pagesDb().client, "ws1", DOMAIN, PAGE_STEP);
     expect(summary).toMatchObject({ failed: 0, leftOut: [{ who: null, refused: 1, pages: 1 }] });
     expect(summary.pages).toHaveLength(8);
+  });
+
+  // It had refused the crawl a minute before, with two others that this step does not ask for.
+  it("is no finding when the crawl was turned away by others too", async () => {
+    await withSiteReads(async () => {
+      for (const [others, found] of [[[8], [403]], [[8, 44], []]] as const) {
+        const db = pagesDb();
+        resetHostCircuit();
+        for (const n of [7, ...others]) rememberWord(ORIGIN + post(n), { at: ORIGIN + post(n), kind: "refused" });
+        globalThis.fetch = stubHost({ refuse: closedPosts(7, 7) }).fetch;
+        await syncSitePages(db.client, "ws1", DOMAIN, PAGE_STEP);
+        expect([...db.pages.values()].map((p) => p.status).filter((status) => status === 403)).toEqual(found);
+      }
+    });
   });
 
   it("is a finding on a site that lets only AltoRankBot in", async () => {
@@ -115,12 +135,49 @@ describe("more than two refused pages", () => {
     expect([...db.pages.keys()].filter((url) => url.includes("/blog/"))).toHaveLength(40);
   });
 
+  // The newest twelve are for members. "/blog turned our reader away" stood
+  // under a blog of which we had just read thirty posts.
+  // Of the oldest twelve, eight are asked for before the folder counts as closed.
+  it.each([["newest", 1, 12], ["oldest", 34, 8]])("in a folder that we have read others of are those pages' doing, not the folder's: the %s", async (_, from, refused) => {
+    const { summary } = await read({ refuse: closedPosts(from, from + 11) }, { ...PAGE_STEP, maxPages: 60 });
+    expect(summary).toMatchObject({ fetched: 38, failed: 1, truncated: false, leftOut: [{ who: null, kind: "refused", refused, pages: 12 }] });
+    expect(refusing(ORIGIN)).toBe(false);
+  });
+
+  // They are closed to every reader, and need no word about a firewall.
+  it("are marked when all of them are pages that sites close on purpose", async () => {
+    const shut = ["/cart", "/it/checkout/", "/account/login", "/mein-konto.html"].map((p) => ORIGIN + p);
+    const open = ["/about", "/services", "/contact", "/news", "/prices"].map((p) => ORIGIN + p);
+    for (const [closed, onPurpose] of [[shut, true], [[...shut, `${ORIGIN}/cartoons`], undefined]] as const) {
+      serve([...closed, ...open], (url) => (open.includes(url) ? 200 : 403));
+      const { leftOut } = await syncSitePages(pagesDb().client, "ws1", DOMAIN, PAGE_STEP);
+      expect(leftOut).toEqual([{ who: null, kind: "refused", refused: closed.length, pages: closed.length, onPurpose }]);
+    }
+  });
+
+  // The last eight of its list. A ban looks the same, but not to a page that has answered.
+  it("are told from a ban by a page that we have read, which is stored, counted and reported once", async () => {
+    const list = Array.from({ length: 20 }, (_, i) => `${ORIGIN}/page-${i + 1}`);
+    for (const [maxPages, refused] of [[40, 8], [18, 6]]) {
+      const asked = serve(list, (url) => (Number(url.split("-")[1]) > 12 ? 403 : 200));
+      const done: number[] = [], db = pagesDb();
+      const { fetched, pages, leftOut } = await syncSitePages(db.client, "ws1", DOMAIN, { ...PAGE_STEP, maxPages, onProgress: (n) => done.push(n) });
+      const again = asked.filter((url) => asked.indexOf(url) !== asked.lastIndexOf(url) && Number(url.split("-")[1]) <= 12);
+      expect(new Set(again).size).toBeGreaterThan(0);
+      expect(done).toEqual(Array.from({ length: 12 + refused }, (_, i) => i + 1));
+      expect(fetched).toBe(12);
+      expect(pages).toHaveLength(12);
+      expect(leftOut).toMatchObject([{ who: null, refused }]);
+    }
+  });
+
   it("wherever they are close the site: nothing more is asked, and none is stored as broken", async () => {
     for (const by of [403, 429, "challenge", "drop"] as const) {
       const { turnedAway, summary, db } = await read({ refuse: banAfter(12, { by }) }); // robots.txt, the sitemap and ten pages
       expect(turnedAway).toEqual([
         ...[10, 11, 12].flatMap((n) => [`auditor ${post(n)}`, `AltoRankBot ${post(n)}`]),
-        "auditor /about", "auditor /contact", // the second name was no help at three addresses
+        // The second name was no help at three addresses; the homepage is always worth it.
+        "auditor /pricing", "auditor /", "AltoRankBot /",
       ]);
       const kind = { 403: "refused", 429: "rate", challenge: "challenge", drop: "dropped" }[by];
       expect(summary).toMatchObject({ fetched: 9, failed: 1, truncated: false, leftOut: [{ who: null, kind, refused: 5, pages: 41 }] });
@@ -130,10 +187,11 @@ describe("more than two refused pages", () => {
     }
   });
 
-  it("are told by what says most about them", async () => {
+  // One checkout behind a bot check made one of the whole blog.
+  it("are told by what is true of all of them", async () => {
     const check = closedPosts(4, 4, "challenge")!, rest = closedPosts(2, 5)!;
     const { summary } = await read({ refuse: (request) => check(request) || rest(request) });
-    expect(summary.leftOut).toEqual([{ who: null, kind: "challenge", refused: 4, pages: 4 }]);
+    expect(summary.leftOut).toEqual([{ who: null, kind: "refused", refused: 4, pages: 4 }]);
   });
 
   it("are no findings when a cache goes on answering in between", async () => {
@@ -248,6 +306,26 @@ describe("a host that is known to refuse us", () => {
   });
 });
 
+// acme.example is the old name, and forwards to acmepumps.example, where the
+// sitemap says its pages are.
+describe("a site that is known under another name too", () => {
+  it("is told of its own pages as its own, and is left alone after a ban", async () => {
+    for (const banned of [false, true]) {
+      resetHostCircuit();
+      const host = stubHost({ refuse: banned ? banAfter(12) : closedPosts(1, 4) });
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        const res = await host.fetch(url, init);
+        const text = (await res.text()).replaceAll("acme.example", "acmepumps.example");
+        return Object.defineProperty(new Response(text, { status: res.status, headers: res.headers }), "url", { value: url.replace("acme.example", "acmepumps.example") });
+      }) as typeof fetch;
+      const { fetched, leftOut } = await syncSitePages(pagesDb().client, "ws1", DOMAIN, PAGE_STEP);
+      expect(leftOut).toMatchObject([{ who: null, refused: banned ? 5 : 4 }]);
+      expect(fetched).toBe(banned ? 9 : 35);
+      expect(refusing(ORIGIN)).toBe(banned);
+    }
+  });
+});
+
 describe("another host that refuses us", () => {
   /** The posts live on blog.example: a redirect leads there, or the sitemap names it. */
   async function readWithBlogElsewhere(by: "redirect" | "sitemap", answer: () => Response, opts = PAGE_STEP) {
@@ -298,6 +376,19 @@ describe("what an earlier night stored", () => {
       const { row } = await read({ refuse: ({ path }) => path === post(4) && answer }, NIGHTLY, db);
       expect(row(post(4))).toEqual({ ...good, status: answer === "drop" ? 0 : answer, error, last_crawled_at: expect.any(String) });
     }
+  });
+
+  // The last page before the site counts as closed is one that has been read.
+  it.each([["a page we have read", "hash", "/old"], ["just an address", null, "/a"]])("tells a ban from closed pages, or a page of this night is asked for again: %s", async (_, content_hash, last) => {
+    const db = pagesDb();
+    db.pages.set(`${ORIGIN}/old`, { workspace_id: "ws1", url: `${ORIGIN}/old`, path: "/old", content_hash });
+    let banned = false; // after the first page
+    const asked = serve(["/a", "/1", "/2", "/3", "/old", "/4", "/5"].map((path) => ORIGIN + path), () => (banned ? 403 : ((banned = true), 200)));
+    const summary = await syncSitePages(db.client, "ws1", DOMAIN, NIGHTLY);
+    const pages = asked.map((url) => new URL(url).pathname).filter((path) => !/\.(txt|xml)$/.test(path));
+    expect(pages).toEqual(["/a", "/1", "/1", "/2", "/2", "/3", "/3", "/5", last]); // three under both names
+    expect(summary).toMatchObject({ fetched: 1, failed: 0, leftOut: [{ who: null, kind: "refused", pages: 6 }] });
+    expect(refusing(ORIGIN)).toBe(true);
   });
 
   it("is cleared for a page that is gone", async () => {

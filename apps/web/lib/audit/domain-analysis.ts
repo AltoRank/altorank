@@ -19,10 +19,10 @@ import { languageCodeOf } from "@/lib/keyword-research/locale";
 // more useful than an exception, and `layers` records exactly which half.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { recordingFetcher, runAgentReadiness, type ReadinessResult } from "./agent-readiness";
+import { answered, recordingFetcher, runAgentReadiness, type FetchedResource, type ReadinessResult } from "./agent-readiness";
 import { sortFindings } from "./readiness-findings";
 import { crawlSite, usablePages, type CrawlOptions, type CrawlResult } from "./crawler";
-import { clearRefusal } from "./host-circuit";
+import { clearRefusal, REFUSED_STATUSES } from "./host-circuit";
 import { decideFirstLook, firstLookPatch, type FirstLookDecision } from "./first-look";
 import { runAuditChecks, calculateAuditScore } from "./checks";
 import { pageFacts, type PageFacts } from "./page-facts";
@@ -339,17 +339,17 @@ export const CRAWL_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000];
  * then 200 again. Waiting it out once costs less than the first look it
  * would otherwise cost the customer.
  */
-/** The 2xx bodies a recording fetcher holds, by URL, for callers that take bodies. */
-function recordedBodies(resources: ReadonlyMap<string, { status: number; body: string }>): Map<string, string> {
+/** The files a recording fetcher holds, by URL, for callers that take bodies. */
+export function recordedBodies(resources: ReadonlyMap<string, FetchedResource>): Map<string, string> {
   const out = new Map<string, string>();
-  for (const [url, r] of resources) if (r.status >= 200 && r.status < 300 && r.body) out.set(url, r.body);
+  for (const [url, r] of resources) if (answered(r) && r.body) out.set(url, r.body);
   return out;
 }
 
 export const RATE_BAN_WAIT_MS = 45_000;
 
 /** A refused page: the host's rule, not the page's absence. */
-const isRefused = (p: { status: number }) => p.status === 403 || p.status === 429;
+const isRefused = (p: { status: number }) => REFUSED_STATUSES.has(p.status);
 
 async function crawlWithRetry(
   baseUrl: string,
@@ -363,19 +363,17 @@ async function crawlWithRetry(
 ): Promise<{ fetched: Awaited<ReturnType<typeof crawlSite>>; attempts: number; rateLimited: boolean }> {
   let fetched = await crawlSite(baseUrl, maxPages, maxDepth, delayMs, crawlOpts);
   let attempts = 1;
-  let rateLimited = false;
 
   // Every page refused before one was read: the ban was already in force
   // when the crawl began (the wizard's reader and the readiness check spent
   // the budget). Wait the window out once, then read what a short crawl can.
   if (fetched.length > 0 && usablePages(fetched).length === 0 && fetched.every(isRefused) && rateBanWaitMs !== null) {
-    rateLimited = true;
     if (rateBanWaitMs > 0) await new Promise((r) => setTimeout(r, rateBanWaitMs));
     // The window has been waited out in silence; the next request is fresh.
     clearRefusal(baseUrl);
     fetched = await crawlSite(baseUrl, Math.min(maxPages, 6), maxDepth, Math.max(delayMs, 1_500), crawlOpts);
     attempts += 1;
-    return { fetched, attempts, rateLimited };
+    return { fetched, attempts, rateLimited: true };
   }
 
   for (const wait of retryDelays) {
@@ -386,9 +384,7 @@ async function crawlWithRetry(
     fetched = await crawlSite(baseUrl, maxPages, maxDepth, delayMs, crawlOpts);
     attempts += 1;
   }
-  // Read some, then refused: the crawler stopped itself (crawler.ts).
-  if (usablePages(fetched).length > 0 && fetched.some((p) => isRefused(p) && /rate-limits/.test(p.error ?? ""))) rateLimited = true;
-  return { fetched, attempts, rateLimited };
+  return { fetched, attempts, rateLimited: false };
 }
 
 export async function analyseDomain(options: {
@@ -506,7 +502,7 @@ export async function analyseDomain(options: {
   let pagesCrawled = 0;
   let crawlAttempts = 1;
   let crawlRateLimited = false;
-  // Every page the crawl asked for was refused (403/429): the host's bot rule,
+  // Every page the crawl asked for was refused: the host's bot rule,
   // not a site with nothing on it. See the business-profile fallback below.
   let crawlRefused = false;
   let judgedFromBusiness = false;
@@ -534,7 +530,7 @@ export async function analyseDomain(options: {
     }
     try {
       const home = recorded.resources.get(`${baseUrl}/`) ?? recorded.resources.get(baseUrl);
-      const seedHtml = home && home.status >= 200 && home.status < 300 && /<html/i.test(home.body) ? home.body : null;
+      const seedHtml = home && answered(home) && /<html/i.test(home.body) ? home.body : null;
       // The homepage's own account of itself, off the bytes already fetched.
       // Persisted with the audit for the onboarding report (page-facts.ts).
       if (seedHtml && home) homeFacts = pageFacts(seedHtml, home.headers, home.status);
@@ -566,6 +562,7 @@ export async function analyseDomain(options: {
         // Built here because this is the only point that holds the page content.
         // Recommendations need it on every run and must not re-crawl to get it.
         profile = await timed("topical_profile", () => buildTopicalProfile(domain, pages));
+        const refused = fetched.filter(isRefused).length;
         issues = runAuditChecks(pages) as unknown[];
         auditScore = calculateAuditScore(issues as never, pages.length);
         // The services, portfolio, about and contact pages this walk reached,
@@ -583,6 +580,7 @@ export async function analyseDomain(options: {
           detail:
             `${pages.length} pages crawled, ${issues.length} issues, ` +
             (auditScore === null ? "not scored" : `score ${auditScore}/100`) +
+            (refused ? `; ${refused} more turned the crawler away` : "") +
             (crawlRateLimited ? "; the site rate-limits crawlers, so this run read fewer pages and the nightly pass reads the rest" : ""),
         });
       } else {

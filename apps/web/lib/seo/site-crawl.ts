@@ -27,7 +27,7 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  askSite, hostOf, isDroppedConnection, isSiteAnswer, noteRefusal, refusalKind, refusing, strongest,
+  askSite, hostOf, isDroppedConnection, isSiteAnswer, lastWordOf, noteRefusal, refusalKind, refusing, strongest,
   type Refusal, type RefusalKind,
 } from "@/lib/audit/host-circuit";
 import { CLOSED, folderOf, IN_DOUBT, TurnedAway } from "@/lib/audit/turned-away";
@@ -225,6 +225,14 @@ export interface CrawlSummary {
   leftOut?: LeftOut[];
 }
 
+/** Cart, checkout, account and login, in seven languages: sites close those to readers on purpose. */
+const CLOSED_ON_PURPOSE = new RegExp(`/(${[
+  "cart|basket|warenkorb|panier|carrello|carrito|carrinho|winkelwagen",
+  "checkout|kasse|commande|cassa|finalizar-compra|afrekenen",
+  "(my-|mio-)?account|mein-konto|mon-compte|mi-cuenta|minha-conta|mijn-account",
+  "log-?in|sign-?in|register|anmelden|connexion|accedi|iniciar-sesion|entrar|inloggen",
+].join("|")})(\\.\\w+)?(/|$)`, "i");
+
 /** Pages we were turned away from: refused, or not asked for any more after that. */
 export interface LeftOut {
   /** The folder ("/blog") or the other host ("docs.acme.example") that did it; null for single pages and for the site as a whole. */
@@ -233,6 +241,8 @@ export interface LeftOut {
   refused: number;
   /** All of them. None, when we were turned away before we knew of any page. */
   pages: number;
+  /** Set when all of them are pages that sites close on purpose. */
+  onPurpose?: boolean;
 }
 
 // ── Discovery ───────────────────────────────────────────────────────────────
@@ -864,9 +874,15 @@ export async function syncSitePages(
   // A site that turns us away part-way: whose refusal it was, and what to ask
   // for next, is for `TurnedAway` to say. The list goes on past the cap, so
   // that a folder closed to us leaves its places to the rest of the site.
-  const away = new TurnedAway();
+  // A stored hash is a page that has been read.
+  const away = new TurnedAway((url) => Boolean(knownHash.get(url)));
   const refusals = new Map<string, Refusal>();
   const listed = prioritiseSiteUrls(allowed, allowed.length);
+  /** What the crawl was told a moment ago: those pages count below, asked for again or not. */
+  const refusalsBefore = listed.flatMap(({ url }) => {
+    const refusal = lastWordOf(url);
+    return refusal ? [[url, refusal] as const] : [];
+  });
   const queue = [...listed];
   const underWay = new Set<string>();
   /** Readers with nothing to ask for until the next page has come back. */
@@ -879,15 +895,17 @@ export async function syncSitePages(
       // timeout bounds it anyway.
       while (Date.now() < deadline) {
         const at = away.next(queue, maxPages - asked, [...underWay]);
-        if (at < 0) {
+        if (at < 0 && (!queue.length || asked >= maxPages)) return;
+        if (at < 0 && underWay.size) {
           // Closed, going by what we know. A page under way may be answered
           // yet, and then the rest is worth asking for after all.
-          if (!underWay.size || !queue.length || asked >= maxPages) return;
           await new Promise<void>((wake) => waiting.push(wake));
           continue;
         }
-        const [{ url }] = queue.splice(at, 1);
-        asked++;
+        const read = at < 0 ? away.witness(queue) : null;
+        if (at < 0 && !read) return;
+        const url = read ?? queue.splice(at, 1)[0].url;
+        if (!read) asked++;
         underWay.add(url);
         let refusal = null as Refusal | null;
         const page = await crawlPage(url, {
@@ -897,16 +915,19 @@ export async function syncSitePages(
           onRefused: (r) => { refusal = r; },
         });
         underWay.delete(url);
-        // Unchanged pages still get their timestamp moved, so a later run can
-        // tell "checked and identical" from "never looked at".
-        if (skipUnchanged && page.content_hash && knownHash.get(url) === page.content_hash) {
-          skipped++;
-        }
-        tried.push(page);
         refusal = away.told(url, page.status, refusal);
-        if (refusal) refusals.set(url, refusal);
         for (const wake of waiting.splice(0)) wake();
-        opts.onProgress?.(++done, Math.min(maxPages, listed.length));
+        // A page asked for once more only says whether it still answers.
+        if (!read) {
+          // Unchanged pages still get their timestamp moved, so a later run can
+          // tell "checked and identical" from "never looked at".
+          if (skipUnchanged && page.content_hash && knownHash.get(url) === page.content_hash) {
+            skipped++;
+          }
+          tried.push(page);
+          if (refusal) refusals.set(url, refusal);
+          opts.onProgress?.(++done, Math.min(maxPages, listed.length));
+        }
         if (crawlDelayMs > 0 && queue.length && asked < maxPages) await new Promise((r) => setTimeout(r, crawlDelayMs));
       }
     }),
@@ -917,45 +938,54 @@ export async function syncSitePages(
   // check, a rate limit, or somebody else's refusal is about us: a first look
   // said "40 checked, 40 with something to fix" about a healthy site that had
   // banned us after eight. Those pages are left out, and counted.
-  const own = hostOf(origin);
-  const ownRefusals = [...refusals.values()].filter((r) => hostOf(r.at) === own);
+  // The site is the name they typed, and the one that it forwards to.
+  const names = [origin, (await robotsFile)?.finalUrl || origin].map(hostOf);
+  const own = (url: string) => names.includes(hostOf(url));
+  const everyRefusal = new Map([...refusalsBefore, ...refusals]);
+  const ownRefusals = [...everyRefusal.values()].filter((r) => own(r.at));
   // The site itself: whoever reads it next in this run leaves it alone.
-  if (away.closed(origin) === "host" && !refusing(origin)) noteRefusal(origin, Date.now(), strongest(ownRefusals.map((r) => r.kind)));
+  if (ownRefusals.some((r) => away.closed(r.at) === "host") && !refusing(origin)) noteRefusal(origin, Date.now(), strongest(ownRefusals.map((r) => r.kind)));
   const itsOwnFault = (page: SitePage, i: number) => {
     const { at, kind } = refusals.get(page.url)!;
-    if (hostOf(at) !== own || kind === "challenge" || kind === "rate" || ownRefusals.length >= IN_DOUBT) return false;
-    return tried.slice(i).filter((p) => hostOf(p.url) === own && !refusals.has(p.url) && isSiteAnswer(p.status)).length >= CLOSED;
+    if (!own(at) || kind === "challenge" || kind === "rate" || ownRefusals.length >= IN_DOUBT) return false;
+    return tried.slice(i).filter((p) => own(p.url) && !refusals.has(p.url) && isSiteAnswer(p.status)).length >= CLOSED;
   };
   const pages = tried.filter((p, i) => !refusals.has(p.url) || itsOwnFault(p, i));
 
   const stored = new Set(pages.map((p) => p.url));
   const unread = listed.filter((u) => !stored.has(u.url)).map((u) => u.url);
-  const leftOut = new Map<string | null, LeftOut>();
   const partOf = (url: string) => `${hostOf(url)}${folderOf(url)}`;
   /** Who turned us away from a folder. Not the site itself, where its pages redirect to somebody else. */
-  const awayFrom = new Map([...refusals].map(([url, { at }]) => [partOf(url), at]));
+  const awayFrom = new Map([...everyRefusal].map(([url, { at }]) => [partOf(url), at]));
+  /** Folders that answered us. It is not they that turned us away, but some of their pages. */
+  const answered = new Set(pages.filter((p) => isSiteAnswer(p.status)).map((p) => partOf(p.url)));
+  const parts = new Map<string | null, Array<{ url: string; at: string; kind?: RefusalKind }>>();
   for (const url of unread) {
-    const refusal = refusals.get(url);
     const closed = away.closed(url);
-    if (!refusal && !closed) continue;
+    if (!refusals.has(url) && !closed) continue;
+    const refusal = everyRefusal.get(url);
     const at = refusal?.at ?? (closed === "folder" ? awayFrom.get(partOf(url)) : null) ?? url;
-    const who = hostOf(at) !== own ? hostOf(at) : away.closed(at) === "folder" ? folderOf(at) : null;
-    const part = leftOut.get(who) ?? { who, kind: "dropped", refused: 0, pages: 0 };
-    part.pages++;
-    if (refusal) {
-      part.refused++;
-      part.kind = strongest([part.kind, refusal.kind]);
-    }
-    leftOut.set(who, part);
+    const who = !own(at) ? hostOf(at) : away.closed(at) === "folder" && !answered.has(partOf(at)) ? folderOf(at) : null;
+    parts.set(who, [...(parts.get(who) ?? []), { url, at, kind: refusal?.kind }]);
   }
+  const leftOut = [...parts].map(([who, left]): LeftOut => {
+    const kinds = left.flatMap((page) => page.kind ?? []);
+    return {
+      who,
+      kind: new Set(kinds).size === 1 ? kinds[0] : "refused", // what is true of all of them
+      refused: kinds.length,
+      pages: left.length,
+      ...(left.every((page) => [page.url, page.at].some((url) => CLOSED_ON_PURPOSE.test(pathOf(url)))) && { onPurpose: true }),
+    };
+  });
   // Turned away before there was a page to ask for: "no sitemap" would be the wrong thing to say.
-  if (read.refused) leftOut.set(null, { who: hostOf(read.refused.at) === own ? null : hostOf(read.refused.at), kind: read.refused.kind, refused: 1, pages: 0 });
+  if (read.refused) leftOut.push({ who: own(read.refused.at) ? null : hostOf(read.refused.at), kind: read.refused.kind, refused: 1, pages: 0 });
 
   // Duplicates are the one question a single page cannot answer, so they are
   // asked here, over what this run actually read - which is the whole site
   // when it fitted inside the cap and the budget, and a subset otherwise.
   // `truncated` says which, and the surfaces that render this say so too.
-  const truncated = discoveryTruncated || unread.length > [...leftOut.values()].reduce((n, part) => n + part.pages, 0);
+  const truncated = discoveryTruncated || unread.length > leftOut.reduce((n, part) => n + part.pages, 0);
   if (techChecks) {
     const dupes = duplicateFindings(
       pages.map((p) => ({ url: p.url, title: p.title, metaDescription: p.meta_description, status: p.status })),
@@ -1023,7 +1053,7 @@ export async function syncSitePages(
     disallowed,
     truncated,
     robotsBlocked,
-    leftOut: [...leftOut.values()],
+    leftOut,
   };
 }
 

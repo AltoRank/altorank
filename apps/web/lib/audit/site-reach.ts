@@ -17,18 +17,17 @@
 // Free: a page fetch, no model and no search-data call.
 
 import { crawlSite, isDroppedConnection, usablePages } from "./crawler";
+import { REFUSED_STATUSES } from "./host-circuit";
 
 export type SiteReach =
   | { ok: true }
   /** `line` is the sentence the wizard shows; `why` is the short reason, for the log. */
   | { ok: false; why: string; line: string };
 
-/** Statuses the run has a fallback for; see the header. */
-const REFUSED = new Set([403, 406, 429]);
-
 export async function siteReach(domain: string): Promise<SiteReach> {
   const [home] = await crawlSite(`https://${domain}`, 1, 0, 0);
-  if (!home || usablePages([home]).length > 0 || REFUSED.has(home.status)) return { ok: true };
+  // Refused: the run has a fallback for that; see the header.
+  if (!home || usablePages([home]).length > 0 || REFUSED_STATUSES.has(home.status)) return { ok: true };
   if (home.status > 0) {
     return {
       ok: false,

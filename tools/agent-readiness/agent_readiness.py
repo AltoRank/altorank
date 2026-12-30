@@ -277,8 +277,21 @@ def is_html(body: str) -> bool:
     return start.startswith("<") and bool(re.search(r"<(?:!doctype\s+html|html|head|body)[\s>]", start, re.I))
 
 
-REFUSED = {403, 406, 429}
+# Mirrors apps/web/lib/audit/host-circuit.ts, which says why: change them together.
+REFUSED = {202, 403, 406, 429}
+BOT_CHECK_HEADERS = ("cf-mitigated", "x-amzn-waf-action", "sg-captcha")
 NOT_REQUESTED = -1  # the status of a file we did not ask for, having just been refused
+
+
+def turns_away(status: int, headers: dict) -> bool:
+    """Whether an answer turns us away: by its status, or by the header of a bot check."""
+    return status in REFUSED or any(
+        name.lower() in BOT_CHECK_HEADERS and re.search("challenge|captcha", value) for name, value in headers.items())
+
+
+def answered(status: int) -> bool:
+    """The file itself came back, and not a bot check's waiting page."""
+    return 200 <= status < 300 and status not in REFUSED
 
 
 def unreadable(path: str, status: int) -> str | None:
@@ -288,7 +301,7 @@ def unreadable(path: str, status: int) -> str | None:
     answer in time says nothing about the site, and must not be reported to an
     agency as "you have no robots.txt" when they do.
     """
-    if 200 <= status < 300 or status in (404, 410):
+    if answered(status) or status in (404, 410):
         return None
     if status == NOT_REQUESTED:
         return f"{path} was not requested after the server refused us, not conclusive"
@@ -518,7 +531,7 @@ def check_domain(domain: str) -> Run:
     if status == 0:
         run.error = "unreachable over https"
         return run
-    if status >= 400:
+    if status >= 400 or status in REFUSED:
         run.error = f"homepage returned {status}"
         return run
 
@@ -533,13 +546,13 @@ def check_domain(domain: str) -> Run:
         if refused:
             return NOT_REQUESTED, {}, ""
         answer = fetch(f"{base}{path}")
-        refused = answer[0] in REFUSED
+        refused = turns_away(*answer[:2])
         return answer
 
     # 1. robots.txt reachable. A web page is not one: a site that answers every
     # address with its homepage has no robots.txt.
     r_status, _, r_body = file("/robots.txt")
-    robots_ok = 200 <= r_status < 300 and r_body.strip() != "" and not is_html(r_body)
+    robots_ok = answered(r_status) and r_body.strip() != "" and not is_html(r_body)
     robots_unread = unreadable("/robots.txt", r_status)
     robots_body = r_body if robots_ok else ""
     add(Finding(
@@ -561,7 +574,7 @@ def check_domain(domain: str) -> Run:
     sitemap, sitemap_detail = bool(declared), f"declared in robots.txt ({declared})"
     if not sitemap:
         s_status, _, s_body = file("/sitemap.xml")
-        sitemap = 200 <= s_status < 300 and not is_html(s_body)
+        sitemap = answered(s_status) and not is_html(s_body)
         sitemap_detail = (
             "/sitemap.xml reachable" if sitemap
             else unreadable("/sitemap.xml", s_status)
@@ -595,7 +608,7 @@ def check_domain(domain: str) -> Run:
     l_status, l_headers, l_body = file("/llms.txt")
     body = l_body.lstrip()
     llms = (
-        200 <= l_status < 300
+        answered(l_status)
         and "html" not in content_type(l_headers)
         and not body.startswith("<")
         and len(body) > 20
@@ -639,7 +652,7 @@ def check_domain(domain: str) -> Run:
     for name, path in ADVANCED_PROBES:
         st, hd, bd = fetch(f"{base}{path}")
         run.advanced[name] = (
-            200 <= st < 300 and "html" not in content_type(hd) and not bd.lstrip().startswith("<")
+            answered(st) and "html" not in content_type(hd) and not bd.lstrip().startswith("<")
         )
     _, md_headers, _ = fetch_accept(f"{base}/", "text/markdown")
     run.advanced["markdown_negotiation"] = "markdown" in content_type(md_headers)

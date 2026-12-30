@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearRefusal, resetHostCircuit } from "../host-circuit";
+import { clearRefusal, rememberWord, resetHostCircuit } from "../host-circuit";
 import { TurnedAway } from "../turned-away";
 
 /**
@@ -13,29 +13,36 @@ const inFolder = (folder: string, n: number) => Array.from({ length: n }, (_, i)
 
 beforeEach(resetHostCircuit);
 
-/** Reads `paths` as the page step does, `readers` at a time, where `closed` says which refuse us. */
-function run(paths: string[], closed: (path: string, nth: number) => boolean, { readers = 1, cap = 40 } = {}) {
-  const away = new TurnedAway();
-  const queue = paths.map((p) => ({ url: SITE + p }));
-  const underWay: string[] = [];
-  const asked: string[] = [];
-  const refused: string[] = [];
+const queued = (...paths: string[]) => paths.map((p) => ({ url: SITE + p }));
+const refusal = (path: string) => ({ at: SITE + path, kind: "refused" as const });
+
+/**
+ * Reads `paths` as the page step does, `readers` at a time, where `closed`
+ * says which refuse us, by their address and by how many requests there were.
+ * `again` is what was asked for once more.
+ */
+function run(paths: string[], closed: (path: string, nth: number) => boolean, { readers = 1, cap = 40, readBefore = [] as string[] } = {}) {
+  const away = new TurnedAway((url) => readBefore.includes(url.slice(SITE.length)));
+  const queue = queued(...paths);
+  const underWay: Array<{ url: string; nth: number }> = [];
+  const asked: string[] = [], again: string[] = [], refused: string[] = [];
   for (;;) {
     while (underWay.length < readers) {
-      const at = away.next(queue, cap - asked.length, underWay);
-      if (at < 0) break;
-      const [{ url }] = queue.splice(at, 1);
-      underWay.push(url);
-      asked.push(url.slice(SITE.length));
+      const at = away.next(queue, cap - asked.length, underWay.map(({ url }) => url));
+      const read = at < 0 && !underWay.length && asked.length < cap ? away.witness(queue) : null;
+      if (at < 0 && !read) break;
+      const url = read ?? queue.splice(at, 1)[0].url;
+      (read ? again : asked).push(url.slice(SITE.length));
+      underWay.push({ url, nth: asked.length + again.length });
     }
-    const url = underWay.shift();
-    if (!url) break;
-    const path = url.slice(SITE.length);
-    const no = closed(path, asked.indexOf(path) + 1);
+    const next = underWay.shift();
+    if (!next) break;
+    const path = next.url.slice(SITE.length);
+    const no = closed(path, next.nth);
     if (no) refused.push(path);
-    away.told(url, no ? 403 : 200, no ? { at: url, kind: "refused" } : null);
+    away.told(next.url, no ? 403 : 200, no ? refusal(path) : null);
   }
-  return { asked, refused, read: asked.filter((p) => !refused.includes(p)), closed: away.closed(`${SITE}/`) };
+  return { asked, again, refused, read: asked.filter((p) => !refused.includes(p)), closed: away.closed(`${SITE}/`) };
 }
 
 describe("a site that turns nobody away", () => {
@@ -86,12 +93,40 @@ describe("a page that turns us away", () => {
   });
 });
 
+// A shop's cart, account and login stand side by side in its sitemap, once in
+// every language, and the posts for members are a blog's newest.
+describe("pages closed side by side", () => {
+  it.each([1, 3, 4])("cost those pages, however many and wherever they stand, %i at a time", (readers) => {
+    for (const n of [3, 4, 6, 8]) {
+      for (let before = 0; before + n <= 20; before++) {
+        resetHostCircuit();
+        const { read } = run(top(1, 20), (p) => Number(p.slice(6)) > before && Number(p.slice(6)) <= before + n, { readers });
+        expect(read, `${n} after ${before}`).toHaveLength(20 - n);
+      }
+    }
+  });
+
+  it.each([1, 3, 4])("do so in two languages, %i at a time", (readers) => {
+    const own = ["/account", "/cart", "/checkout", "/login"];
+    const shop = [...top(1, 13), ...own, ...[...top(1, 13), ...own].map((p) => `/it${p}`)];
+    expect(run(shop, (p) => own.some((page) => p.endsWith(page)), { readers }).read).toHaveLength(26);
+  });
+
+  it.each([1, 3, 4])("do so at the head of a blog, %i at a time", (readers) => {
+    const { read } = run([...top(1, 5), ...inFolder("/blog", 60)], (p) => /^\/blog\/part-[1-8]$/.test(p), { readers, cap: 120 });
+    expect(read).toHaveLength(57);
+  });
+});
+
 describe("a folder that turns us away", () => {
   it.each([1, 3, 4])("is given up after a few pages, and the rest is read, %i at a time", (readers) => {
     const { refused, read, closed } = run([...inFolder("/blog", 40), ...top(1, 15)], (p) => p.startsWith("/blog"), { readers });
     expect(refused).toHaveLength(5);
     expect(read).toHaveLength(15);
     expect(closed).toBeNull();
+    // Once it is told from the site, in their own order: a run may not get to the last ones.
+    const places = read.slice(3).map((p) => Number(p.slice(6)));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
   });
 
   // Three closed parts would look like a closed site if their pages were asked for one part after another.
@@ -155,11 +190,11 @@ describe("a site that turns us away", () => {
 
 // The page step comes right after the crawl.
 describe("the next one to read a host in doubt", () => {
-  const refuse = (paths: string[], at = Date.now()) => {
+  const refuse = (paths: string[], at = Date.now(), by = SITE) => {
     const away = new TurnedAway();
     vi.setSystemTime(at);
-    for (const p of paths) away.told(SITE + p, 403, { at: SITE + p, kind: "refused" });
-    return away.closed(`${SITE}/`);
+    for (const p of paths) away.told(SITE + p, 403, { at: by + p, kind: "refused" });
+    return away.closed(`${by}/`);
   };
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
   afterEach(() => { vi.useRealTimers(); });
@@ -170,6 +205,10 @@ describe("the next one to read a host in doubt", () => {
     resetHostCircuit();
     refuse(top(1, 4));
     expect(refuse(top(1, 2))).toBe("host");
+    // The same for a host that pages of this one lead to.
+    const elsewhere = "https://booking.example";
+    refuse(top(1, 4), Date.now(), elsewhere);
+    expect(refuse(top(1, 2), Date.now(), elsewhere)).toBe("host");
   });
 
   it("starts with the page that settles it, and reads on when that is answered", () => {
@@ -189,41 +228,97 @@ describe("the next one to read a host in doubt", () => {
   });
 });
 
-describe("the page that settles a doubt", () => {
-  it("comes from the middle of the folders that turned us away least", () => {
+describe("the page to ask for in doubt", () => {
+  /** The pages of `list` still to ask for, when its first `refused` have been refused. */
+  const after = (away: TurnedAway, refused: number, list: Array<{ url: string }>) => {
+    away.next(list, 40);
+    for (const { url } of list.slice(0, refused)) away.told(url, 403, { at: url, kind: "refused" });
+    return list.slice(refused);
+  };
+
+  it("is the one furthest from those that turned us away, in the folders that did so least", () => {
     const away = new TurnedAway();
-    const say = (path: string) => away.told(SITE + path, 403, { at: SITE + path, kind: "refused" });
-    ["/docs/a", "/blog/a", "/blog/b"].forEach(say);
-    const queue = ["/blog/c", "/docs/b", "/x", "/y", "/z", "/docs/c"].map((p) => ({ url: SITE + p }));
-    expect(queue[away.next(queue, 40)].url).toBe(`${SITE}/y`);
+    const list = after(away, 3, queued("/docs/a", "/blog/a", "/blog/b", "/blog/c", "/docs/b", "/x", "/y", "/z", "/docs/c", "/blog/d"));
+    expect(list[away.next(list, 40)].url).toBe(`${SITE}/z`);
     // Another reader is waiting for one of those: the folders it is not in come first.
-    const folders = ["/docs/b", "/shop/a", "/news/a"].map((p) => ({ url: SITE + p }));
+    const folders = queued("/docs/b", "/shop/a", "/news/a");
     expect(folders[away.next(folders, 40, [`${SITE}/news/b`])].url).toBe(`${SITE}/shop/a`);
   });
 
   it("is one of the site in doubt", () => {
     const away = new TurnedAway();
-    for (const p of top(1, 3)) away.told(SITE + p, 403, { at: SITE + p, kind: "refused" });
-    const queue = [...top(4, 6).map((p) => ({ url: SITE + p })), ...top(1, 9).map((p) => ({ url: `https://docs.example${p}` }))];
-    expect(queue[away.next(queue, 40)].url).toBe(`${SITE}/page-5`);
+    const list = after(away, 3, [...queued(...top(1, 6)), ...top(1, 9).map((p) => ({ url: `https://docs.example${p}` }))]);
+    expect(list[away.next(list, 40)].url).toBe(`${SITE}/page-6`);
+  });
+
+  it("is as far from what is under way", () => {
+    const away = new TurnedAway();
+    const list = after(away, 3, queued(...top(1, 9)));
+    expect(list[away.next(list, 40)].url).toBe(`${SITE}/page-9`);
+    expect(list[away.next(list.slice(0, -1), 40, [`${SITE}/page-9`])].url).toBe(`${SITE}/page-6`);
+  });
+
+  // With four readers, three neighbours of the first refused page are under way by then.
+  it("is due as soon as what is under way could make it three", () => {
+    const away = new TurnedAway();
+    const list = after(away, 1, queued(...top(1, 10)));
+    expect(list.slice(1)[away.next(list.slice(1), 40, [`${SITE}/page-2`])].url).toBe(`${SITE}/page-3`);
+    expect(list.slice(2)[away.next(list.slice(2), 40, [`${SITE}/page-2`, `${SITE}/page-3`])].url).toBe(`${SITE}/page-10`);
   });
 
   // What is under way may close it already: no more than that is worth asking for.
   it("is waited for when what is under way settles it", () => {
     const away = new TurnedAway();
-    for (const p of top(1, 3)) away.told(SITE + p, 403, { at: SITE + p, kind: "refused" });
-    const queue = [...top(4, 10).map((p) => ({ url: SITE + p })), { url: "https://shop.example/" }];
-    expect(away.next(queue, 40, [`${SITE}/a`])).toBeLessThan(7);
-    expect(away.next(queue, 40, [`${SITE}/a`, `${SITE}/b`])).toBe(7); // another host has nothing to do with it
-    expect(away.next(queue.slice(0, 7), 40, [`${SITE}/a`, `${SITE}/b`])).toBe(-1);
+    const list = [...after(away, 3, queued(...top(1, 10))), { url: "https://shop.example/" }];
+    expect(away.next(list, 40, [`${SITE}/a`])).toBeLessThan(7);
+    expect(away.next(list, 40, [`${SITE}/a`, `${SITE}/b`])).toBe(7); // another host has nothing to do with it
+    expect(away.next(list.slice(0, 7), 40, [`${SITE}/a`, `${SITE}/b`])).toBe(-1);
   });
 
-  it("is due as soon as what is under way could make it three", () => {
-    const away = new TurnedAway();
-    away.told(`${SITE}/page-1`, 403, { at: `${SITE}/page-1`, kind: "refused" });
-    const queue = top(2, 10).map((p) => ({ url: SITE + p }));
-    expect(away.next(queue, 40, [`${SITE}/a`])).toBe(0);
-    expect(away.next(queue, 40, [`${SITE}/a`, `${SITE}/b`])).toBe(4);
+  // They would tell us nothing new, and there are others.
+  it("is none that turned the crawl away a moment ago, while there are others", () => {
+    for (const p of ["/page-1", "/page-2"]) rememberWord(SITE + p, refusal(p));
+    const { asked, read } = run(top(1, 12), (p) => p === "/page-1" || p === "/page-2" || p === "/page-5");
+    expect(asked).toEqual([...top(1, 1), ...top(3, 12), "/page-2"]);
+    expect(read).toHaveLength(9);
+  });
+});
+
+// Eight closed pages in a row and a ban look the same. What tells them apart is
+// a page that has answered.
+describe("the refusal that closes a site", () => {
+  const eight = (p: string) => Number(p.slice(6)) >= 3 && Number(p.slice(6)) <= 10;
+
+  it("comes from a page that had answered: asked for once more, the oldest first, and each once", () => {
+    const { asked, again, closed } = run(top(1, 12), eight);
+    expect(asked).toHaveLength(12);
+    expect(again).toEqual(["/page-1", "/page-2"]);
+    expect(closed).toBeNull();
+    resetHostCircuit();
+    const ban = run(top(1, 12), (_, nth) => nth > 4);
+    expect(ban).toMatchObject({ again: ["/page-1"], closed: "host" });
+    expect(ban.asked).toHaveLength(8);
+  });
+
+  it("comes from one that is asked for anyway, if the crawl or an earlier night has read it", () => {
+    for (const readBefore of [[], ["/page-9"]]) {
+      resetHostCircuit();
+      if (!readBefore.length) rememberWord(`${SITE}/page-9`, null);
+      const ban = run(top(1, 12), (_, nth) => nth > 4, { readBefore });
+      expect(ban).toMatchObject({ again: [], closed: "host" });
+      expect(ban.asked.at(-1)).toBe("/page-9");
+    }
+  });
+
+  // A ban that was on when the night began.
+  it("comes from that one too when nothing has answered in this run", () => {
+    const { asked, closed } = run(top(1, 12), () => true, { readBefore: ["/page-4"] });
+    expect(asked).toEqual([...top(1, 3), "/page-12", "/page-4"]);
+    expect(closed).toBe("host");
+  });
+
+  it("comes from any page where none has answered", () => {
+    expect(run(top(1, 12), () => true)).toMatchObject({ again: [], refused: { length: 5 }, closed: "host" });
   });
 });
 

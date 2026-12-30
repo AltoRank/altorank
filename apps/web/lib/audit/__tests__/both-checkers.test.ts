@@ -55,6 +55,9 @@ const SITES: Site[] = [
   { name: "a refused robots.txt, after which nothing more is asked", robots: 406, unread: [...FROM_ROBOTS, "sitemap", "machine_readable"], score: null },
   { name: "a rate limit at the sitemap, after which llms.txt is not asked for", sitemap: 429, unread: ["sitemap", "machine_readable"], score: 100 },
   { name: "a refused llms.txt", llms: 403, unread: ["machine_readable"], score: 100 },
+  { name: "a bot check's waiting page for robots.txt", robots: { status: 202, body: page() }, unread: [...FROM_ROBOTS, "sitemap", "machine_readable"], score: null },
+  { name: "a bot check that Amazon answers with a 405, for the sitemap", sitemap: { status: 405, body: "", headers: { "x-amzn-waf-action": "captcha" } }, unread: ["sitemap", "machine_readable"], score: 100 },
+  { name: "a bot check's waiting page for llms.txt", llms: { status: 202, body: LLMS, headers: { "sg-captcha": "challenge" } }, unread: ["machine_readable"], score: 100 },
   { name: "a sitemap that errors and an llms.txt that never answers", sitemap: 503, llms: 0, unread: ["sitemap", "machine_readable"], score: 100 },
   { name: "an unread robots.txt, which may declare the sitemap that is not at the usual address", robots: 500, sitemap: 404, unread: [...FROM_ROBOTS, "sitemap"], score: null },
   { name: "an unread robots.txt and a sitemap at the usual address", robots: 0, unread: FROM_ROBOTS, score: null },
@@ -165,6 +168,12 @@ describe("the site check on invented sites", () => {
       "    out.append({'score': run.score, 'findings': [[f.check, f.passed, f.inconclusive, f.detail] for f in run.findings]})",
     ]);
     expect(there).toEqual(await Promise.all(SITES.map(async (s) => told(await checkHere(s)))));
+  });
+
+  it("reads nothing into a waiting page where the homepage should be", async () => {
+    const site: Site = { name: "", home: { status: 202, body: page() } };
+    expect(await checkHere(site)).toMatchObject({ findings: [], error: "homepage returned 202" });
+    expect(python([site], ["run = check(sites[0])", "out += [run.error, len(run.findings)]"])).toEqual(["homepage returned 202", 0]);
   });
 
   it("knows the same types of organisation in Python, and the same properties that name somebody else", () => {

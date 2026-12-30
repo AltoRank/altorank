@@ -242,14 +242,28 @@ describe("a site that turns the walk away", () => {
     expect(refusing("https://acme.example/")).toBe(false);
   });
 
-  it("is not taken to refuse us when its homepage leads to a host that does", async () => {
+  /** A site without any file, whose homepage is what `home` answers. */
+  const serveHome = (home: () => Response) => {
     serve(() => 404);
     const own = globalThis.fetch;
     globalThis.fetch = (async (url: string, init: never) => {
       const res = await own(url, init);
-      return new URL(url).pathname === "/" ? Object.defineProperty(new Response("", { status: 403 }), "url", { value: "https://shop.example/" }) : res;
+      return new URL(url).pathname === "/" ? home() : res;
     }) as typeof fetch;
-    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://shop.example/" } });
+  };
+
+  // The old name of a company forwards to the new one: they typed the old one,
+  // and it is their site that we could not read.
+  it("is taken to refuse us when its homepage leads to a host that does", async () => {
+    serveHome(() => Object.defineProperty(new Response("", { status: 403 }), "url", { value: "https://acmepumps.example/" }));
+    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://acme.example/" } });
+    expect(refusing("https://acme.example/")).toBe(true);
+  });
+
+  it("is not taken to refuse us when its homepage breaks off in the middle", async () => {
+    const lost = Object.assign(new TypeError("terminated"), { cause: { code: "UND_ERR_SOCKET" } });
+    serveHome(() => new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode("<html>")), c.error(lost)) })));
+    expect((await readSiteUrls("acme.example")).refused).toBeUndefined();
     expect(refusing("https://acme.example/")).toBe(false);
   });
 
@@ -271,6 +285,14 @@ describe("a site that turns the walk away", () => {
       return { "/robots.txt": files["/robots.txt"], "/sitemap.xml": index, "/": "<html></html>" }[path] ?? 403;
     });
     expect((await readSiteUrls("acme.example")).urls).toHaveLength(4);
+  });
+
+  // They lie with the company that made the shop, which turns us away.
+  it("is not taken to refuse us for another host that keeps its sitemaps, even where the crawl has left it in doubt", async () => {
+    serve((path) => ({ "/robots.txt": "Sitemap: https://files.example/a.xml\nSitemap: https://files.example/b.xml", "/": "<html></html>" })[path] ?? 403);
+    rememberDoubt("acme.example", 3);
+    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://files.example/b.xml" } });
+    expect(refusing("https://acme.example/")).toBe(false);
   });
 
   // A cache went on answering for the homepage during a ban, and the first look

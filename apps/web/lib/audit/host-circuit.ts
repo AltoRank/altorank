@@ -33,12 +33,14 @@ const botFirst = new Set<string>();
 const noHelp = new Map<string, { addresses: number; until: number }>();
 /** Per host, how far a reader's doubt had come (./turned-away.ts), for the next reader of the same minute. */
 const doubts = new Map<string, { count: number; until: number }>();
+/** What each address said last, for a minute, the oldest first: evidence for whoever reads the host next (./turned-away.ts). */
+const lastWords = new Map<string, { url: string; refusal: Refusal | null; until: number }>();
 
 /**
  * What the refusal looked like, for the sentence the run screen shows.
  *
- *   challenge  a bot check (Cloudflare's `cf-mitigated: challenge`, the "Just
- *              a moment..." page): the site's own wall, which no wait clears
+ *   challenge  a bot check (`isBotCheck`, the "Just a moment..." page): the
+ *              site's own wall, which no wait clears
  *   rate       429: a rate limit, which clears on its own
  *   refused    403 or 406 with nothing else to go on: a ban that clears in a
  *              minute (packhub.io) or a firewall rule that never does
@@ -67,18 +69,18 @@ export interface Refusal {
  */
 export function refusalLine(kind: RefusalKind | null): string {
   if (kind === "challenge") {
-    return "Your site sits behind a bot check that turns automated readers away, so we could not read its pages. Allow AltoRankBot through it in your firewall or Cloudflare settings and the next look reads them.";
+    return "Your site sits behind a bot check that turns automated readers away, so we could not read its pages. Allow AltoRankBot through it in your firewall or Cloudflare settings and the next look tries again.";
   }
   if (kind === "rate") return "The site is rate-limiting us right now, so we could not read its pages. The next look tries again.";
   if (kind === "dropped") {
     return "Your host closed the connection without answering, which is how some hosts turn automated readers away. The next look tries your pages again; if it keeps happening, allow AltoRankBot in your host's bot settings.";
   }
-  return "The site turned our reader away. If it was a rate limit, the next look reads your pages; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
+  return "The site turned our reader away. If it was a rate limit, the next look tries again; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
 }
 
 /** Classify the answers to one request: a bot check outranks a rate limit, which outranks a plain 403. */
-export function refusalOf(...answers: Array<{ status: number; headers: { get(name: string): string | null } }>): RefusalKind {
-  if (answers.some((res) => res.headers.get("cf-mitigated") === "challenge")) return "challenge";
+export function refusalOf(...answers: Answer[]): RefusalKind {
+  if (answers.some(isBotCheck)) return "challenge";
   return answers.some((res) => res.status === 429) ? "rate" : "refused";
 }
 
@@ -89,6 +91,13 @@ export function hostOf(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** One page under all its spellings: with or without www, a closing slash or a fragment. */
+export function addressOf(url: string): string {
+  if (!URL.canParse(url)) return url;
+  const { pathname, search } = new URL(url);
+  return hostOf(url) + pathname.replace(/\/+$/, "") + search;
 }
 
 /** The host answered 403/406/429: stop asking it anything for a while. */
@@ -131,6 +140,7 @@ export function clearRefusal(url: string): void {
     kinds.delete(h);
     noHelp.delete(h);
     doubts.delete(h);
+    for (const [address, { url: said }] of lastWords) if (hostOf(said) === h) lastWords.delete(address);
   }
 }
 
@@ -141,6 +151,7 @@ export function resetHostCircuit(): void {
   botFirst.clear();
   noHelp.clear();
   doubts.clear();
+  lastWords.clear();
 }
 
 /** What the last reader left behind: the page step meets the ban that began in the crawl. */
@@ -153,12 +164,54 @@ export function rememberDoubt(host: string, count: number, now: number = Date.no
   doubts.set(host, { count, until: now + REFUSING_FOR_MS });
 }
 
-/** Statuses a bot rule returns; anything else is the site's real answer. */
-export const REFUSED_STATUSES = new Set([403, 406, 429]);
+/** An address answered, or turned us away. */
+export function rememberWord(url: string, refusal: Refusal | null, now: number = Date.now()): void {
+  for (const [address, { until: end }] of lastWords) {
+    if (end > now) break;
+    lastWords.delete(address);
+  }
+  const address = addressOf(url);
+  lastWords.delete(address); // to the end of the line
+  lastWords.set(address, { url, refusal, until: now + REFUSING_FOR_MS });
+}
+
+/** How an address turned us away in the last minute, or null when it answered; undefined when it has not been asked. */
+export function lastWordOf(url: string, now: number = Date.now()): Refusal | null | undefined {
+  const last = lastWords.get(addressOf(url));
+  return last && last.until > now ? last.refusal : undefined;
+}
+
+/** The pages that answered in the last minute, the oldest first. */
+export function answeredLately(now: number = Date.now()): string[] {
+  return [...lastWords.values()].filter((last) => !last.refusal && last.until > now).map((last) => last.url);
+}
+
+/**
+ * Statuses a bot rule returns; anything else is the site's real answer. 202 is
+ * "accepted", with no page yet: the waiting page of Amazon's firewall and of
+ * SiteGround, which a browser gets past and a reader does not. Taken for pages,
+ * forty of them were "280 technical issues" on a healthy site.
+ */
+export const REFUSED_STATUSES = new Set([202, 403, 406, 429]);
+
+/** What tells a refusal from an answer: fetch's Response has it, and so does a recorded one. */
+type Answer = { status: number; headers: { get(name: string): string | null } };
+
+/** Where a bot check says that it answered in place of the site: Cloudflare, Amazon, SiteGround. */
+const BOT_CHECK_HEADERS = ["cf-mitigated", "x-amzn-waf-action", "sg-captcha"];
+
+function isBotCheck({ status, headers }: Answer): boolean {
+  return status === 202 || BOT_CHECK_HEADERS.some((name) => /challenge|captcha/.test(headers.get(name) ?? ""));
+}
+
+/** Did this answer turn us away? By its status, or by its header: Amazon asks for a captcha with a 405. */
+export function turnsAway(answer: Answer): boolean {
+  return REFUSED_STATUSES.has(answer.status) || isBotCheck(answer);
+}
 
 /** A page, a redirect, or "there is no such file": the site speaking for itself. */
 export function isSiteAnswer(status: number): boolean {
-  return (status >= 200 && status < 400) || status === 404 || status === 410;
+  return (status >= 200 && status < 400 && !REFUSED_STATUSES.has(status)) || status === 404 || status === 410;
 }
 
 /**
@@ -237,7 +290,7 @@ export async function askSite(
   const attempt = (name: string) => ask(url, name).then((res) => ({ res, err: null }), (err: unknown) => ({ res: null, err }));
 
   const told = await attempt(first);
-  if (told.res && !REFUSED_STATUSES.has(told.res.status)) return { res: told.res, refused: null };
+  if (told.res && !turnsAway(told.res)) return { res: told.res, refused: null };
   if (!told.res && !isDroppedConnection(told.err)) throw told.err;
 
   // Not when another reader of this run has found out meanwhile that the host refuses us.
@@ -257,8 +310,8 @@ export async function askSite(
   const stands = told.res ?? again?.res;
   if (!stands) throw told.err;
   // Closed on one name, an error page for the other: the only answer there is.
-  if (!REFUSED_STATUSES.has(stands.status)) return { res: stands, refused: null };
-  const kind = refusalOf(...[told.res, again?.res].filter((res) => res && REFUSED_STATUSES.has(res.status)) as Response[]);
+  if (!turnsAway(stands)) return { res: stands, refused: null };
+  const kind = refusalOf(...[told.res, again?.res].filter((res) => res && turnsAway(res)) as Response[]);
   if (again?.res && again.res !== stands) emptied(again.res);
   return { res: emptied(stands), refused: { at: stands.url || url, kind } };
 }

@@ -7,7 +7,7 @@ import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 export const CRAWLER_UA =
   "Mozilla/5.0 (compatible; AltoRank-Auditor/1.0; +https://altorank.co; site audit)";
 
-import { askSite, FALLBACK_UA, hostOf, isDroppedConnection, noteRefusal, refusalKind, refusing, type AskAs, type Refusal } from "./host-circuit";
+import { askSite, FALLBACK_UA, isDroppedConnection, isSiteAnswer, noteRefusal, refusalKind, refusing, type AskAs, type Refusal } from "./host-circuit";
 import { extractFetchedPage, type SitePageExtract } from "./site-extract";
 import { TurnedAway } from "./turned-away";
 
@@ -43,7 +43,7 @@ export function describeFetchError(err: unknown): string {
  *  must start from this, never from the raw crawl, or a failed fetch becomes
  *  a page with no title, no headings, a clean audit and an empty profile. */
 export function usablePages<T extends { status: number }>(pages: T[]): T[] {
-  return pages.filter((p) => p.status >= 200 && p.status < 400);
+  return pages.filter((p) => isSiteAnswer(p.status) && p.status < 400);
 }
 
 export interface CrawlResult {
@@ -98,11 +98,20 @@ export async function crawlSite(
   opts: CrawlOptions = {},
 ): Promise<CrawlResult[]> {
   const base = new URL(baseUrl);
-  const visited = new Set<string>();
   const results: CrawlResult[] = [];
 
   type QueueItem = { url: string; depth: number };
-  const queue: QueueItem[] = [{ url: base.href, depth: 0 }];
+  const queue: QueueItem[] = [];
+  // Each address once, however many pages link to it: the cart and the account
+  // are linked from all of them.
+  const listed = new Set<string>();
+  const list = (url: string, depth: number) => {
+    const key = normalizeUrl(url);
+    if (depth > maxDepth || listed.has(key)) return;
+    listed.add(key);
+    queue.push({ url, depth });
+  };
+  list(base.href, 0);
   // Who turns us away: a page, a folder or the site (./turned-away.ts). It
   // says what to ask for next, which is the front of the queue until a page
   // is refused.
@@ -110,13 +119,11 @@ export async function crawlSite(
 
   while (queue.length > 0 && results.length < maxPages) {
     const at = away.next(queue, maxPages - results.length);
+    // What is left is closed to us, or may be. That is for whoever reads the
+    // site next to settle, who finds it in doubt: its list may have pages that
+    // this one had not. What was read is real.
     if (at < 0) break;
     const [item] = queue.splice(at, 1);
-    const normalizedUrl = normalizeUrl(item.url);
-
-    if (visited.has(normalizedUrl)) continue;
-    if (item.depth > maxDepth) continue;
-    visited.add(normalizedUrl);
 
     try {
       const start = Date.now();
@@ -132,25 +139,18 @@ export async function crawlSite(
       const loadTimeMs = Date.now() - start;
 
       // A refusal after the site had been answering is recorded, without the
-      // words of its error page: they are not the site's. Once the site counts
-      // as closed (./turned-away.ts) the crawl ends, since every further
-      // request would be refused too and only make a ban last longer. What was
-      // read is real, and the layer says why it is short. Whoever reads the
-      // site next finds it in doubt and not closed: its list may have pages
-      // that this one had not.
+      // words of its error page: they are not the site's.
       away.told(item.url, res.status, refused);
       if (refused && results.length) {
-        const closed = away.closed(base.href) === "host";
         results.push({
           url: item.url, status: res.status, title: "", metaDescription: "",
           h1: [], h2: [], images: [], links: [], loadTimeMs,
-          ...(closed ? { error: `HTTP ${res.status} after ${results.length} pages: the site rate-limits crawlers` } : {}),
         });
-        if (delayMs > 0 && !closed) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
-      // The homepage speaks for the site at once.
-      if (refused && hostOf(refused.at) === hostOf(base.href)) noteRefusal(base.href, Date.now(), refused.kind);
+      // The homepage speaks for the site at once, wherever its name leads.
+      if (refused) noteRefusal(base.href, Date.now(), refused.kind);
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!contentType.includes("text/html")) {
@@ -168,14 +168,7 @@ export async function crawlSite(
 
       results.push({ url: item.url, status: res.status, loadTimeMs, finalUrl, ...parsed });
 
-      // Enqueue internal links
-      if (item.depth < maxDepth) {
-        for (const link of parsed.links) {
-          if (link.isInternal && !visited.has(normalizeUrl(link.href))) {
-            queue.push({ url: link.href, depth: item.depth + 1 });
-          }
-        }
-      }
+      for (const link of parsed.links) if (link.isInternal) list(link.href, item.depth + 1);
 
       // Rate limit
       if (delayMs > 0) {
@@ -195,13 +188,7 @@ export async function crawlSite(
           if ((r.headers["content-type"] ?? "").includes("text/html")) {
             const parsed = parseHtml(r.body, item.url, base.origin, r.url);
             results.push({ url: item.url, status: r.status, loadTimeMs, tlsUnverified: true, finalUrl: r.url, ...parsed });
-            if (item.depth < maxDepth) {
-              for (const link of parsed.links) {
-                if (link.isInternal && !visited.has(normalizeUrl(link.href))) {
-                  queue.push({ url: link.href, depth: item.depth + 1 });
-                }
-              }
-            }
+            for (const link of parsed.links) if (link.isInternal) list(link.href, item.depth + 1);
           } else {
             results.push({ url: item.url, status: r.status, title: "", metaDescription: "", h1: [], h2: [], images: [], links: [], loadTimeMs, tlsUnverified: true });
           }

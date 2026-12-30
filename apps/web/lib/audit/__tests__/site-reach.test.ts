@@ -23,8 +23,11 @@ describe("siteReach", () => {
   });
 
   it("lets a refusal through: the run has a way round it", async () => {
-    answer(403);
-    expect(await siteReach("packhub.io")).toEqual({ ok: true });
+    for (const status of [202, 403, 406, 429]) {
+      resetHostCircuit();
+      answer(status);
+      expect(await siteReach("packhub.io"), String(status)).toEqual({ ok: true });
+    }
     resetHostCircuit();
     answer(403, { "content-type": "text/html", "cf-mitigated": "challenge" });
     expect(await siteReach("walled.example")).toEqual({ ok: true });

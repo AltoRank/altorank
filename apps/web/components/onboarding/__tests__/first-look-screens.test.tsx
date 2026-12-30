@@ -42,6 +42,10 @@ describe("the loading screen's lines", () => {
     expect(phaseDetail({ phase: "pages", status: "done", detail: "Read 40 pages. Found 49 technical issues on 25 of them. Stopped at 40 of 125; the nightly pass reads the rest." }, base, null, 0))
       .toBe("40 pages read, 25 with something to fix");
     expect(phaseDetail({ phase: "scanning", status: "pending" }, base, null, 0)).toBe("");
+    // A dot in a name ends no sentence: this line read "blog.".
+    const left = "blog.acme.example turned our reader away, so we left 45 pages out.";
+    expect(phaseDetail({ phase: "pages", status: "skipped", detail: `${left} The next look tries again.` }, base, null, 0)).toBe(left);
+    expect(phaseDetail({ phase: "pages", status: "failed", detail: "Stopped at 3.5 s" }, base, null, 0)).toBe("Stopped at 3.5 s");
   });
 
   it("names the searches being checked, one at a time, and the counts", () => {

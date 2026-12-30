@@ -162,6 +162,9 @@ async function run(request: Request) {
       const { summary, links } = await withSiteReads(async () => {
         const summary = await syncSitePages(supabase, workspaceId, domain, {
           maxPages: PAGES_PER_RUN,
+          // The same requests. Without the checks a night empties the findings
+          // of every page it reads, and leaves those of a page that is down.
+          techChecks: true,
           budgetMs: Math.max(
             MIN_CRAWL_BUDGET_MS,
             Math.min(CRAWL_BUDGET_MS, RUN_BUDGET_MS - (Date.now() - startedAt)),

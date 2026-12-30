@@ -3,8 +3,8 @@ import { usablePages, describeFetchError } from "../crawler";
 import { profileIsUsable } from "@/lib/seo/topical-profile";
 
 describe("usablePages", () => {
-  it("drops failed fetches and error statuses", () => {
-    const pages = [{ status: 0 }, { status: 200 }, { status: 301 }, { status: 403 }, { status: 500 }];
+  it("drops failed fetches, error statuses and a bot check's waiting page", () => {
+    const pages = [{ status: 0 }, { status: 200 }, { status: 202 }, { status: 301 }, { status: 403 }, { status: 404 }, { status: 500 }];
     expect(usablePages(pages).map((p: { status: number }) => p.status)).toEqual([200, 301]);
   });
 });

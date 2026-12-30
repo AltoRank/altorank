@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { pageLinksFromIndex, readSource, type Fetcher } from "../detect";
+import { fakeSupabase } from "@/lib/agent/__tests__/fake-supabase";
+import { clearRefusal, noteRefusal } from "@/lib/audit/host-circuit";
+import { detectLinks, pageLinksFromIndex, readSource, type Fetcher } from "../detect";
 
 // Detection turns a source into page URLs. Network and database are out of
 // reach here, so the fetcher is a map of URL to body, and what is pinned is
@@ -151,5 +153,27 @@ describe("pageLinksFromIndex", () => {
     expect(out).toContain("https://x.co/blog/");
     expect(out).not.toContain("https://x.co/");
     expect(out.some((u) => u.includes("other.com"))).toBe(false);
+  });
+});
+
+// The crawl of the same night had been turned away: "Could not fetch the blog
+// index." stood on the Linking page until a night on which it was not.
+describe("detectLinks after the site has turned us away", () => {
+  it("leaves a source as it was, since it was not asked for, unless the crawl has read it", async () => {
+    const last = { pages_found: 12, error: null, last_detected_at: "2026-09-01T00:00:00Z" };
+    const sb = fakeSupabase({
+      workspaces: [{ id: "ws-1", domain: "x.co", sitemap_url: null, blog_root_url: null }],
+      link_sources: [["s1", "blog_root", "https://x.co/blog"], ["s2", "sitemap", "https://x.co/sitemap.xml"]]
+        .map(([id, kind, url]) => ({ id, workspace_id: "ws-1", kind, url, enabled: true, created_at: "2026-09-01T00:00:00Z", ...last })),
+      link_targets: [], site_pages: [],
+    });
+    const read = fetcher({ "https://x.co/sitemap.xml": "<urlset><url><loc>https://x.co/blog/a-post</loc></url></urlset>" });
+    const detect = () => detectLinks(sb as never, "ws-1", { fetch: read });
+    noteRefusal("https://x.co/");
+    expect((await detect()).sources).toMatchObject([{ id: "s1", pagesFound: null }, { id: "s2", pagesFound: 1 }]);
+    expect(sb.tables.link_sources).toMatchObject([last, { pages_found: 1, error: null }]);
+    clearRefusal("https://x.co/");
+    await detect();
+    expect(sb.tables.link_sources[0]).toMatchObject({ pages_found: null, error: "Could not fetch the blog index." });
   });
 });

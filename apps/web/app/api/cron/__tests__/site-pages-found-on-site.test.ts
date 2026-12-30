@@ -104,7 +104,8 @@ describe("cron/site-pages with the found-on-site check", () => {
 
     // The crawl ran after it, inside what is left of the 300 seconds.
     expect(syncSitePages).toHaveBeenCalledTimes(1);
-    const opts = syncSitePages.mock.calls[0][3] as { budgetMs: number };
+    const opts = syncSitePages.mock.calls[0][3] as { budgetMs: number; techChecks: boolean };
+    expect(opts.techChecks).toBe(true); // or it empties what the first look found on each page
     expect(opts.budgetMs).toBeGreaterThanOrEqual(30_000);
     expect(opts.budgetMs).toBeLessThanOrEqual(240_000);
   });

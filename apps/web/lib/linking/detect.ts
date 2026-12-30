@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { refusing } from "@/lib/audit/host-circuit";
 import { sitemapsFromRobots } from "@/lib/onboarding/site-discovery";
 import { hrefsIn } from "@/lib/seo/links";
 import { keywordForPage } from "@/lib/seo/site-crawl";
@@ -316,6 +317,9 @@ export async function detectLinks(
     const pagesFound = read.error ? null : read.urls.length;
     const error = read.error ?? read.note ?? null;
     sources.push({ id: s.id, kind: s.kind, url: s.url, pagesFound, error });
+    // Not asked for, since the site has just turned us away: that says nothing
+    // about the source, and its row keeps what the last look at it found.
+    if (read.error && refusing(s.url)) continue;
 
     // Each source records its own outcome. A failed source keeps its previous
     // count out of the picture: null says "we do not know right now".

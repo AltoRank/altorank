@@ -139,8 +139,8 @@ declarable if anyone asks.
 
 ## Bugs already found and fixed, so they are not re-introduced
 
-The first six were found by running against live sites, the others by reviews on
-2026-12-28 and 2026-12-29. Each has a regression test:
+The first six were found by running against live sites, the others by reviews
+from 2026-12-28 to 2026-12-30. Each has a regression test:
 
 1. **JSON-LD `@type` must be collected recursively.** Yoast and most WordPress
    schema plugins emit `{"@context":..., "@graph":[...]}`. Reading only
@@ -170,6 +170,9 @@ The first six were found by running against live sites, the others by reviews on
     the homepage got the top score, with the crawler question unanswered.
 12. **A school in `alumniOf` is not the site's business.** With 10 fixed, it passed
     the Organization check of a consultant whose markup names no business.
+13. **A waiting page is not the page.** Amazon's firewall and SiteGround answer a
+    reader with 202 and a page that waits for a browser. It passed as the
+    homepage, the robots.txt and the sitemap.
 
 ## Not implemented, deliberately
 
