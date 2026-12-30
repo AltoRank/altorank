@@ -101,9 +101,18 @@ export async function POST(request: NextRequest) {
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: unknown) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+      // Whoever closes the tab has left, not the article: it is paid for, and
+      // the run saves it. On a long-running server the stream is closed under
+      // the run then, and writing to it throws in the middle of the draft.
+      const ifOpen = (write: () => void) => {
+        try {
+          write();
+        } catch {
+          // Nobody is reading any more.
+        }
       };
+      const send = (payload: unknown) =>
+        ifOpen(() => controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)));
 
       try {
         send({ type: "researching" });
@@ -152,13 +161,13 @@ export async function POST(request: NextRequest) {
           claimsToReview: result.factCheck.counts.total,
         });
 
-        controller.close();
+        ifOpen(() => controller.close());
       } catch (err) {
         send({
           type: "error",
           error: err instanceof Error ? err.message : "Unknown generation error",
         });
-        controller.close();
+        ifOpen(() => controller.close());
       }
     },
   });
