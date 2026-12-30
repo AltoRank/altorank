@@ -121,7 +121,8 @@ export class AppContainer extends DurableObject {
   async visit(request) {
     if (!this.answering && (this.starting || !(await this.ping()))) {
       const start = this.start();
-      const before = await this.versionBefore();
+      // Without an answer to that, the visitor waits for the start.
+      const before = await this.versionBefore().catch(() => null);
       start.then(
         () => this.note(),
         () => {},
@@ -171,7 +172,8 @@ export class AppContainer extends DurableObject {
   }
 
   async startNow() {
-    await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
+    // A container that was told to stop keeps the time it was given for its jobs.
+    if (!(await this.ctx.storage.get("retired"))) await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
     const until = Date.now() + START_MS;
     while (Date.now() < until) {
       if (!this.container.running) {
@@ -242,11 +244,12 @@ export class AppContainer extends DurableObject {
   /**
    * On the object named "versions": `id` is live from now on. Returns the last
    * version that answered, which is not always the one before: a fix that
-   * follows a broken version falls back on the one before that.
+   * follows a broken version falls back on the one before that. A version that
+   * is taken back falls back on the one it replaces.
    */
   async goLive(id) {
     const { live, good } = await this.versions();
-    const last = good ?? live;
+    const last = good && good !== id ? good : live;
     if (live !== id) await this.ctx.storage.put("versions", { live: id, good: last });
     return last === id ? null : last;
   }
@@ -326,6 +329,8 @@ export class AppContainer extends DurableObject {
       console.error(`container: no answer for ${STUCK_MS / MINUTE} minutes, replacing it`);
       await this.container.destroy("no answer");
     }
+    // It would start the image of another version, which has an object of its own.
+    if (!this.runsItsVersion()) return this.ctx.storage.deleteAll();
     await this.start();
   }
 }
@@ -371,12 +376,26 @@ export function forApp(request, url) {
   return new Request(`http://${url.host}${url.pathname}${url.search}`, {
     method: request.method,
     headers,
-    body: request.body,
+    body: request.body && !request.headers.has("content-length") ? counted(request.body) : request.body,
     // Node wants this beside a body, for the tests. Cloudflare has no use for it.
     duplex: "half",
     redirect: "manual",
     signal: request.signal,
   });
+}
+
+/** A body that came without its length is counted on the way, and cut off above the limit. */
+export function counted(body) {
+  let size = 0;
+  return body.pipeThrough(
+    new TransformStream({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > MAX_BODY) controller.error(new Error("the request is too large"));
+        else controller.enqueue(chunk);
+      },
+    }),
+  );
 }
 
 export function forVisitor(response, url) {

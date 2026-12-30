@@ -25,6 +25,7 @@ import worker, {
   AppContainer,
   appSettings,
   callerNetwork,
+  counted,
   forApp,
   forVisitor,
 } from "../../../../cloudflare/worker.mjs";
@@ -615,6 +616,73 @@ describe("a new version", () => {
     expect(storage.alarmAt).toBeGreaterThan(Date.now());
   });
 
+  it("leaves the old container its time when a visitor still reaches the old code", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    const late = { ...cf.env, VERSION: { id: "v1" } };
+    cf.deploy("v2");
+    cf.at("v2").container.behave = () => new Response("new");
+    await visit(cf, "https://app.altorank.co/b");
+    await vi.advanceTimersByTimeAsync(1000);
+    const { object, container, storage } = cf.at("v1");
+    await object.alarm();
+    const stopsAt = Date.now() + 15 * MINUTE;
+    expect(storage.alarmAt).toBe(stopsAt);
+
+    container.behave = () => {
+      throw new Error("no new connections");
+    };
+    (object as unknown as { env: typeof cf.env }).env = late;
+    await vi.advanceTimersByTimeAsync(5000);
+    const res = await worker.fetch(new Request("https://app.altorank.co/c"), late, { waitUntil: () => {} });
+    expect(await res.text()).toBe("new");
+    expect(storage.alarmAt).toBe(stopsAt);
+    expect(container.destroyed).toEqual([]);
+  });
+
+  it("that is broken and taken back starts nothing in its place", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    cf.deploy("v2");
+    const broken = cf.at("v2");
+    broken.container.behave = () => {
+      throw new Error("broken");
+    };
+    await visit(cf, "https://app.altorank.co/b");
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    broken.container.exit();
+    const starts = broken.container.started.length;
+
+    cf.deploy("v1");
+    broken.container.behave = () => new Response("the old image in the wrong place");
+    await broken.object.alarm();
+    await cf.at("v1").object.alarm();
+    expect(broken.container.started.length).toBe(starts);
+    expect(broken.storage.alarmAt).toBeNull();
+    expect(cf.at("v1").container.signals).toEqual([]);
+  });
+
+  it("remembers which version can serve while the live one starts", async () => {
+    const { object } = cloudflare().at("versions");
+    expect(await object.goLive("v1")).toBeNull();
+    await object.answered("v1");
+    expect(await object.goLive("v2")).toBe("v1");
+    // Taken back before v2 ever answered.
+    expect(await object.goLive("v1")).toBe("v2");
+    expect(await object.goLive("v1")).toBe("v2");
+    await object.answered("v1");
+    expect(await object.goLive("v1")).toBeNull();
+    expect(await object.goLive("v3")).toBe("v1");
+  });
+
+  it("is waited for when nobody can say which one was there before", async () => {
+    const cf = cloudflare("v1");
+    vi.spyOn(cf.at("versions").object, "goLive").mockRejectedValue(new Error("unreachable"));
+    expect((await visit(cf, "https://app.altorank.co/a")).status).toBe(200);
+  });
+
   it("that is taken back is checked again after its unfinished job was ended", async () => {
     vi.useFakeTimers();
     const cf = cloudflare("v1");
@@ -630,12 +698,12 @@ describe("a new version", () => {
     };
     cf.deploy("v1");
     await visit(cf, "https://app.altorank.co/c");
-    expect(storage.alarmAt).toBe(Date.now() + MINUTE);
-    await vi.advanceTimersByTimeAsync(MINUTE);
+    await vi.advanceTimersByTimeAsync(15 * MINUTE);
     await object.alarm();
     expect(container.destroyed).toEqual(["a newer version is live"]);
+    await visit(cf, "https://app.altorank.co/d");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(await (await visit(cf, "https://app.altorank.co/d")).text()).toBe("back");
+    expect(await (await visit(cf, "https://app.altorank.co/e")).text()).toBe("back");
     expect(storage.alarmAt).toBeGreaterThan(Date.now());
   });
 
@@ -674,6 +742,24 @@ describe("a request that is too large", () => {
     expect((await send(4.5 * 1024 * 1024)).status).toBe(200);
     expect((await send(4.5 * 1024 * 1024 + 1)).status).toBe(413);
     expect(cf.at("v1").container.asked).toHaveLength(1);
+  });
+
+  it("is counted on the way when it does not say how large it is", async () => {
+    const chunks = (n: number) => {
+      let sent = 0;
+      return new ReadableStream<Uint8Array>({
+        pull: (c) => (sent++ < n ? c.enqueue(new Uint8Array(1024 * 1024)) : c.close()),
+      });
+    };
+    expect((await new Response(counted(chunks(4))).arrayBuffer()).byteLength).toBe(4 * 1024 * 1024);
+    await expect(new Response(counted(chunks(5))).arrayBuffer()).rejects.toThrow("too large");
+
+    const cf = cloudflare();
+    cf.at("v1").container.behave = async (request) => new Response(`${(await request.arrayBuffer()).byteLength}`);
+    const send = (n: number) =>
+      visit(cf, "https://app.altorank.co/api/mcp", { method: "POST", body: chunks(n), duplex: "half" } as RequestInit);
+    expect(await (await send(4)).text()).toBe(`${4 * 1024 * 1024}`);
+    expect((await send(5)).status).toBe(503);
   });
 
   it("is not a normal one, whose body arrives as it was sent", async () => {
