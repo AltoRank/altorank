@@ -28,12 +28,12 @@ export const GONE = ["/blog/removed-pump-care-guide", "/old-offer"];
 const words = (seed: string) => `${seed} pumps need a clean filter and a dry seal before winter starts. `.repeat(28);
 
 /** A page with nothing wrong with it: whatever a run reports about one is about the host, not the page. */
-function html(path: string): string {
+function html(path: string, menu?: string[]): string {
   const name = path === "/" ? "Acme Pumps" : path.split("/").filter(Boolean).pop()!.replace(/-/g, " ");
   const title = `${name} for homes and small farms`;
   const links =
     path === "/"
-      ? [...PAGES.slice(1), "/blog/", GONE[1]]
+      ? (menu ?? [...PAGES.slice(1), "/blog/", GONE[1]])
       : path === "/blog/"
         ? POSTS.slice(0, 12)
         : ["/", "/blog/"];
@@ -67,6 +67,8 @@ export interface HostRules {
   missing?: 404 | 403;
   /** The two pages of `GONE` are still there. */
   nothingGone?: boolean;
+  /** What the homepage links to, in place of its usual menu. */
+  menu?: string[];
   /** Neither a robots.txt nor a sitemap: the blog index is all there is to go by. */
   noSitemap?: boolean;
   /** Rules added to robots.txt. */
@@ -98,7 +100,8 @@ export function stubHost(rules: HostRules = {}) {
     const status = refused || (file ? 200 : (rules.missing ?? 404));
     asked.push({ path: url.pathname, agent: agentName(agent), status, at });
     if (rules.latencyMs) await new Promise((done) => setTimeout(done, rules.latencyMs));
-    const { body, type } = status === 200 && file ? (rules.robots && file === FILES["/robots.txt"] ? { ...file, body: `${rules.robots}\n\n${ROBOTS}` } : file) : { body: `<html><body>${status}</body></html>`, type: "text/html" };
+    const changed = rules.robots && url.pathname === "/robots.txt" ? `${rules.robots}\n\n${ROBOTS}` : rules.menu && url.pathname === "/" ? html("/", rules.menu) : undefined;
+    const { body, type } = status === 200 && file ? { ...file, body: changed ?? file.body } : { body: `<html><body>${status}</body></html>`, type: "text/html" };
     return new Response(body, { status, headers: { "content-type": type, ...(verdict === "challenge" ? { "cf-mitigated": "challenge" } : {}) } });
   }) as typeof globalThis.fetch;
   return { fetch, asked };
@@ -110,7 +113,7 @@ export function stubHost(rules: HostRules = {}) {
  * on keeps the ban alive. `already`: requests the host has counted before the
  * run began (the wizard read the site too).
  */
-export function banAfter(limit: number, { windowMs = 40_000, already = 0, by = 403 as number | "drop" } = {}): NonNullable<HostRules["refuse"]> {
+export function banAfter(limit: number, { windowMs = 40_000, already = 0, by = 403 as number | "challenge" | "drop" } = {}): NonNullable<HostRules["refuse"]> {
   let recent = Array.from({ length: already }, () => 0);
   return ({ at }) => {
     recent = [...recent.filter((t) => at - t < windowMs), at];

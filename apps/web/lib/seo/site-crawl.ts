@@ -27,9 +27,10 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  askSite, hostRefuses, isDroppedConnection, isHostRule, refusalKind, REFUSED_PAGES, refusing,
+  askSite, hostOf, isDroppedConnection, isSiteAnswer, noteRefusal, refusalKind, refusing, strongest,
   type Refusal, type RefusalKind,
 } from "@/lib/audit/host-circuit";
+import { CLOSED, folderOf, IN_DOUBT, TurnedAway } from "@/lib/audit/turned-away";
 import { extractMainContent } from "@/lib/audit/markdown";
 import { decodeEntities, headingText } from "@/lib/audit/html-utils";
 import { collectJsonLdTypes } from "@/lib/audit/agent-readiness";
@@ -220,11 +221,18 @@ export interface CrawlSummary {
   truncated: boolean;
   /** Set when robots.txt itself refused us the site. */
   robotsBlocked: boolean;
-  /**
-   * How the site turned us away, when it did: the run stopped there, and
-   * `pages` leaves out the ones it was refused.
-   */
-  refused?: RefusalKind | null;
+  /** The pages `pages` leaves out because we were turned away, by who did it. */
+  leftOut?: LeftOut[];
+}
+
+/** Pages we were turned away from: refused, or not asked for any more after that. */
+export interface LeftOut {
+  /** The folder ("/blog") or the other host ("docs.acme.example") that did it; null for single pages and for the site as a whole. */
+  who: string | null;
+  kind: RefusalKind;
+  refused: number;
+  /** All of them. None, when we were turned away before we knew of any page. */
+  pages: number;
 }
 
 // ── Discovery ───────────────────────────────────────────────────────────────
@@ -446,8 +454,6 @@ interface FetchedPage {
   headers: Record<string, string>;
   body: string;
   tlsUnverified: boolean;
-  /** What each of our agents was told, when the page was refused to all of them. */
-  refused: Refusal[] | null;
 }
 
 /**
@@ -469,16 +475,23 @@ interface FetchedPage {
  */
 async function fetchChain(
   url: string,
-  opts: { timeoutMs: number; maxRedirects?: number; asBot?: (url: string) => boolean },
+  opts: { timeoutMs: number; maxRedirects?: number } & Pick<PageContext, "asBot" | "closed" | "onRefused">,
 ): Promise<FetchedPage> {
   const max = opts.maxRedirects ?? DEFAULTS.maxRedirects;
   const redirects: RedirectHop[] = [];
   let current = url;
 
   for (let hop = 0; ; hop++) {
-    // A redirect into a host that has refused this run: not asked again.
-    if (refusing(current)) return { status: 403, finalUrl: current, redirects, headers: {}, body: "", tlsUnverified: false, refused: [] };
-    const { res, refused } = await askSite(current, UA, siteAsk(opts.timeoutMs, "manual"), { asBot: opts.asBot?.(current) });
+    // A redirect into somewhere that has refused this run: not asked again.
+    if (refusing(current) || opts.closed?.(current)) {
+      opts.onRefused?.({ at: current, kind: refusalKind(current) ?? "refused" });
+      return { status: 403, finalUrl: current, redirects, headers: {}, body: "", tlsUnverified: false };
+    }
+    const { res, refused } = await askSite(current, UA, siteAsk(opts.timeoutMs, "manual"), { asBot: opts.asBot?.(current) }).catch((err) => {
+      if (isDroppedConnection(err)) opts.onRefused?.({ at: current, kind: "dropped" });
+      throw err;
+    });
+    if (refused) opts.onRefused?.(refused);
     const location = res.headers.get("location");
     if (res.status >= 300 && res.status < 400 && location && hop < max) {
       const next = new URL(location, current).toString();
@@ -499,7 +512,6 @@ async function fetchChain(
       headers,
       body: res.ok && (headers["content-type"] ?? "").includes("text/html") ? await res.text() : "",
       tlsUnverified: headers["x-altorank-tls-unverified"] === "1",
-      refused,
     };
   }
 }
@@ -531,19 +543,23 @@ export interface PageContext {
   language?: string | null;
   /** Whether robots.txt lets AltoRankBot ask for this address too. Yes when left out. */
   asBot?: (url: string) => boolean;
-  /** The page was refused to every agent of ours: where, and what each was told (nothing, when the connection was closed on them). */
-  onRefused?: (address: string, told: Refusal[]) => void;
+  /** Whether this run has given up on this address, so that no redirect is followed there. */
+  closed?: (url: string) => boolean;
+  /** Told when we were turned away, from the page or from where it redirects to. */
+  onRefused?: (refusal: Refusal) => void;
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/$/, "") || "/";
+  } catch {
+    return url;
+  }
 }
 
 /** Fetch one page, extract its body, and score it. Never throws. */
 export async function crawlPage(url: string, ctx: PageContext): Promise<SitePage> {
-  const path = (() => {
-    try {
-      return new URL(url).pathname.replace(/\/$/, "") || "/";
-    } catch {
-      return url;
-    }
-  })();
+  const path = pathOf(url);
 
   const base: SitePage = {
     url, path, page_type: classifyPageType(path), content_hash: null, title: null, meta_description: null, h1: null,
@@ -578,9 +594,8 @@ export async function crawlPage(url: string, ctx: PageContext): Promise<SitePage
 
   let fetched: FetchedPage;
   try {
-    fetched = await fetchChain(url, { timeoutMs: ctx.timeoutMs ?? DEFAULTS.timeoutMs, asBot: ctx.asBot });
+    fetched = await fetchChain(url, { ...ctx, timeoutMs: ctx.timeoutMs ?? DEFAULTS.timeoutMs });
   } catch (err) {
-    if (isDroppedConnection(err)) ctx.onRefused?.(url, []);
     const e = err as { name?: string; cause?: { code?: string }; message?: string };
     return failure(
       0,
@@ -589,7 +604,6 @@ export async function crawlPage(url: string, ctx: PageContext): Promise<SitePage
         : e?.cause?.code ?? e?.message ?? "fetch failed",
     );
   }
-  if (fetched.refused) ctx.onRefused?.(fetched.finalUrl, fetched.refused);
   const status = fetched.status;
   if (status < 200 || status >= 400) return failure(status, `HTTP ${status}`);
   if (!(fetched.headers["content-type"] ?? "").includes("text/html")) {
@@ -825,7 +839,6 @@ export async function syncSitePages(
   // Everything refused, and there were URLs to refuse: the site said no.
   const robotsBlocked = filtered.length > 0 && allowed.length === 0;
   const postsDiscovered = allowed.filter((u) => looksLikePost(u.url, { fromPostList: u.fromPostList })).length;
-  const urls = prioritise(allowed, maxPages);
 
   // A `Crawl-delay` is the site asking for space between requests. Honour it
   // by dropping to one worker and pausing, rather than by ignoring it because
@@ -848,82 +861,101 @@ export async function syncSitePages(
   let skipped = 0;
   let done = 0;
 
-  // A site that starts refusing us part-way. A refused page is a finding about
-  // that page only once the homepage has answered after it (host-circuit.ts
-  // hostRefuses). It is asked after three of them, or at a rate limit, or at
-  // the end. Refused there too, it is the site: nothing more is asked, because
-  // each request keeps such a ban alive, and no refused page is stored,
-  // because "403" is what the site told us and not what is wrong with the
-  // page. A first look said "40 checked, 40 with something to fix" about a
-  // healthy site that had banned us after eight.
-  //
-  // Other pages that answer in between settle nothing: a cache goes on serving
-  // its copies in front of a server that refuses us.
-  type TurnedAway = { at: string; told: Refusal[] };
-  const turnedAway = new Map<SitePage, TurnedAway>();
-  /** An address nobody asked for, because its host was refusing us by then. */
-  let notAsked: string | null = null;
-  /** Refused pages since the homepage was last asked. */
-  let unsettled = 0;
-  let asking: Promise<unknown> | null = null;
-  /** One worker asks the homepage; the others wait for what it learns. */
-  const askHomepage = ({ at, told }: TurnedAway) => {
-    if (asking) return asking;
-    unsettled = 0;
-    return (asking = hostRefuses(at, told, UA, siteAsk(timeoutMs)).finally(() => { asking = null; }));
-  };
-
-  const queue = [...urls];
+  // A site that turns us away part-way: whose refusal it was, and what to ask
+  // for next, is for `TurnedAway` to say. The list goes on past the cap, so
+  // that a folder closed to us leaves its places to the rest of the site.
+  const away = new TurnedAway();
+  const refusals = new Map<string, Refusal>();
+  const listed = prioritiseSiteUrls(allowed, allowed.length);
+  const queue = [...listed];
+  const underWay = new Set<string>();
+  /** Readers with nothing to ask for until the next page has come back. */
+  const waiting: Array<() => void> = [];
+  let asked = 0;
   await Promise.all(
     Array.from({ length: Math.min(workers, queue.length) }, async () => {
-      while (queue.length) {
-        // The budget is checked between pages, not inside one: a page already
-        // in flight is cheaper to finish than to abandon, and the per-request
-        // timeout bounds it anyway.
-        if (Date.now() >= deadline) return;
-        const url = queue.shift()!;
-        if (refusing(url)) {
-          notAsked = url;
+      // The budget is checked between pages, not inside one: a page already
+      // in flight is cheaper to finish than to abandon, and the per-request
+      // timeout bounds it anyway.
+      while (Date.now() < deadline) {
+        const at = away.next(queue, maxPages - asked, [...underWay]);
+        if (at < 0) {
+          // Closed, going by what we know. A page under way may be answered
+          // yet, and then the rest is worth asking for after all.
+          if (!underWay.size || !queue.length || asked >= maxPages) return;
+          await new Promise<void>((wake) => waiting.push(wake));
           continue;
         }
-        let away = null as TurnedAway | null;
+        const [{ url }] = queue.splice(at, 1);
+        asked++;
+        underWay.add(url);
+        let refusal = null as Refusal | null;
         const page = await crawlPage(url, {
           domain, rankedByPath, timeoutMs: opts.timeoutMs, techChecks, language,
           asBot: (u) => isAllowed(robotsForBot, u),
-          onRefused: (at, told) => { away = { at, told }; },
+          closed: (u) => away.closed(u) !== null,
+          onRefused: (r) => { refusal = r; },
         });
+        underWay.delete(url);
         // Unchanged pages still get their timestamp moved, so a later run can
         // tell "checked and identical" from "never looked at".
         if (skipUnchanged && page.content_hash && knownHash.get(url) === page.content_hash) {
           skipped++;
         }
         tried.push(page);
-        opts.onProgress?.(++done, urls.length);
-        if (away) {
-          turnedAway.set(page, away);
-          if (++unsettled >= REFUSED_PAGES || isHostRule(away.at, away.told)) await askHomepage(away);
-        }
-        if (asking) await asking;
-        if (crawlDelayMs > 0 && queue.length) await new Promise((r) => setTimeout(r, crawlDelayMs));
+        refusal = away.told(url, page.status, refusal);
+        if (refusal) refusals.set(url, refusal);
+        for (const wake of waiting.splice(0)) wake();
+        opts.onProgress?.(++done, Math.min(maxPages, listed.length));
+        if (crawlDelayMs > 0 && queue.length && asked < maxPages) await new Promise((r) => setTimeout(r, crawlDelayMs));
       }
     }),
   );
 
-  const last = [...turnedAway.values()].at(-1);
-  if (unsettled && last) await askHomepage(last);
-  const pages = tried.filter((p) => !refusing(turnedAway.get(p)?.at ?? ""));
-  const awayFrom = [...turnedAway.values()].map(({ at }) => at);
-  // With no page to ask for, the refusal came earlier: robots.txt or the
-  // sitemap was refused, and "no sitemap" would be the wrong thing to say.
-  const refusedAt = [notAsked, ...awayFrom, urls.length ? null : origin].find((u) => u && refusing(u));
-  const refused = refusedAt ? refusalKind(refusedAt) : null;
+  // "The server returned 403" is a finding about a page when the site went on
+  // answering after it, and it was one or two of them. More than that, a bot
+  // check, a rate limit, or somebody else's refusal is about us: a first look
+  // said "40 checked, 40 with something to fix" about a healthy site that had
+  // banned us after eight. Those pages are left out, and counted.
+  const own = hostOf(origin);
+  const ownRefusals = [...refusals.values()].filter((r) => hostOf(r.at) === own);
+  // The site itself: whoever reads it next in this run leaves it alone.
+  if (away.closed(origin) === "host" && !refusing(origin)) noteRefusal(origin, Date.now(), strongest(ownRefusals.map((r) => r.kind)));
+  const itsOwnFault = (page: SitePage, i: number) => {
+    const { at, kind } = refusals.get(page.url)!;
+    if (hostOf(at) !== own || kind === "challenge" || kind === "rate" || ownRefusals.length >= IN_DOUBT) return false;
+    return tried.slice(i).filter((p) => hostOf(p.url) === own && !refusals.has(p.url) && isSiteAnswer(p.status)).length >= CLOSED;
+  };
+  const pages = tried.filter((p, i) => !refusals.has(p.url) || itsOwnFault(p, i));
+
+  const stored = new Set(pages.map((p) => p.url));
+  const unread = listed.filter((u) => !stored.has(u.url)).map((u) => u.url);
+  const leftOut = new Map<string | null, LeftOut>();
+  const partOf = (url: string) => `${hostOf(url)}${folderOf(url)}`;
+  /** Who turned us away from a folder. Not the site itself, where its pages redirect to somebody else. */
+  const awayFrom = new Map([...refusals].map(([url, { at }]) => [partOf(url), at]));
+  for (const url of unread) {
+    const refusal = refusals.get(url);
+    const closed = away.closed(url);
+    if (!refusal && !closed) continue;
+    const at = refusal?.at ?? (closed === "folder" ? awayFrom.get(partOf(url)) : null) ?? url;
+    const who = hostOf(at) !== own ? hostOf(at) : away.closed(at) === "folder" ? folderOf(at) : null;
+    const part = leftOut.get(who) ?? { who, kind: "dropped", refused: 0, pages: 0 };
+    part.pages++;
+    if (refusal) {
+      part.refused++;
+      part.kind = strongest([part.kind, refusal.kind]);
+    }
+    leftOut.set(who, part);
+  }
+  // Turned away before there was a page to ask for: "no sitemap" would be the wrong thing to say.
+  if (read.refused) leftOut.set(null, { who: hostOf(read.refused.at) === own ? null : hostOf(read.refused.at), kind: read.refused.kind, refused: 1, pages: 0 });
 
   // Duplicates are the one question a single page cannot answer, so they are
   // asked here, over what this run actually read - which is the whole site
   // when it fitted inside the cap and the budget, and a subset otherwise.
   // `truncated` says which, and the surfaces that render this say so too.
-  const truncated =
-    discoveryTruncated || pages.length < urls.length || urls.length < allowed.length;
+  const truncated = discoveryTruncated || unread.length > [...leftOut.values()].reduce((n, part) => n + part.pages, 0);
   if (techChecks) {
     const dupes = duplicateFindings(
       pages.map((p) => ({ url: p.url, title: p.title, metaDescription: p.meta_description, status: p.status })),
@@ -963,6 +995,20 @@ export async function syncSitePages(
     }
   }
 
+  // The addresses we would have read are the site's all the same. The planner
+  // tells from them what the site has written about already, and the nightly
+  // check which of its pages is new. A row that is there stays as it is.
+  const known = refusals.size ? prioritise(allowed, maxPages).filter((url) => !stored.has(url)) : [];
+  if (known.length) {
+    const { error } = await supabase
+      .from("site_pages")
+      .upsert(
+        known.map((url) => ({ workspace_id: workspaceId, url, path: pathOf(url), page_type: classifyPageType(pathOf(url)) })),
+        { onConflict: "workspace_id,url", ignoreDuplicates: true },
+      );
+    if (error) throw new SitePagesWriteError(`site_pages upsert: ${error.message}`, pages.length);
+  }
+
   return {
     discovered: all.length,
     postsDiscovered,
@@ -977,7 +1023,7 @@ export async function syncSitePages(
     disallowed,
     truncated,
     robotsBlocked,
-    refused,
+    leftOut: [...leftOut.values()],
   };
 }
 

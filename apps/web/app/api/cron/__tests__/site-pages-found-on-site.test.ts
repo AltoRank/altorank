@@ -36,9 +36,11 @@ vi.mock("@/lib/seo/site-crawl", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/seo/site-crawl")>()),
   syncSitePages: (...a: unknown[]) => syncSitePages(...a),
 }));
-vi.mock("@/lib/linking/detect", () => ({ detectLinks: async () => ({ found: 0, added: 0 }) }));
+const detectLinks = vi.fn(async () => ({ found: 0, added: 0 }));
+vi.mock("@/lib/linking/detect", () => ({ detectLinks: () => detectLinks() }));
 
 import { GET } from "../site-pages/route";
+import { getSiteFile } from "@/lib/seo/site-urls";
 
 const req = () => new Request("http://localhost/api/cron/site-pages", { headers: { "x-cron-secret": "s" } });
 
@@ -108,9 +110,26 @@ describe("cron/site-pages with the found-on-site check", () => {
   });
 
   it("reports a night on which the site turned the crawl away, which counts no page as read or failed", async () => {
-    syncSitePages.mockResolvedValue({ discovered: 51, fetched: 0, failed: 0, skipped: 0, pages: [], tech: null, disallowed: 0, truncated: true, robotsBlocked: false, refused: "refused" });
+    const leftOut = [{ who: null, kind: "refused", refused: 5, pages: 51 }];
+    syncSitePages.mockResolvedValue({ discovered: 51, fetched: 0, failed: 0, skipped: 0, pages: [], tech: null, disallowed: 0, truncated: false, robotsBlocked: false, leftOut });
     const { results } = await (await GET(req())).json();
-    expect(results.find((r: { status: string }) => r.status === "crawled")).toMatchObject({ discovered: 51, fetched: 0, failed: 0, refused: "refused" });
+    expect(results.find((r: { status: string }) => r.status === "crawled")).toMatchObject({ discovered: 51, fetched: 0, failed: 0, left_out: leftOut });
+  });
+
+  // After a night on which the site had turned the crawl away, the Linking page
+  // said "Could not fetch the sitemap.": the link pass asked for it once more.
+  it("lets the link pass have the sitemap that the crawl has read", async () => {
+    const original = globalThis.fetch;
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => (asked.push(url), new Response("<urlset></urlset>"))) as typeof fetch;
+    const sitemap = async () => { await getSiteFile(`${S}/sitemap.xml`); };
+    const summary = await syncSitePages();
+    syncSitePages.mockReset().mockImplementation(async () => (await sitemap(), summary));
+    detectLinks.mockImplementationOnce(async () => (await sitemap(), { found: 0, added: 0 }));
+    try {
+      await GET(req());
+      expect(asked).toEqual([`${S}/sitemap.xml`]);
+    } finally { globalThis.fetch = original; }
   });
 
   it("records nothing new on the second night", async () => {

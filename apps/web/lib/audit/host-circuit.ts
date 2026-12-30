@@ -10,26 +10,29 @@
 // waited 45s and tried again was still refused, because nothing around the
 // wait had stopped knocking.
 //
-// This is the stop. The first refusal from a host is recorded; until the
-// caller clears it, every fetcher in the run answers a request to that host
-// with the refusal it already has, without touching the network. The one
-// place that waits the window out (`crawlWithRetry`) clears it afterwards.
+// This is the stop. A host that turns us away is recorded; until the caller
+// clears it, every fetcher in the run answers a request to that host with the
+// refusal it already has, without touching the network. The one place that
+// waits the window out (`crawlWithRetry`) clears it afterwards.
 //
 // Process-local and self-expiring: a serverless invocation is one run, and a
 // stale entry in a warm process costs at most one skipped minute.
 //
-// What a refusal is lives here too, once for every reader of a site: the
-// crawl (./crawler.ts), the site check (./agent-readiness.ts), the sitemap
-// walk (lib/seo/site-urls.ts) and the page step (lib/seo/site-crawl.ts).
-// `askSite` asks a second time as AltoRankBot before it calls an answer a
-// refusal, and `hostRefuses` tells a host that turns us away from one that
-// only will not serve this file.
+// What a refusal is lives here too, once for the crawl (./crawler.ts), the
+// sitemap walk (lib/seo/site-urls.ts) and the page step
+// (lib/seo/site-crawl.ts): `askSite` asks a second time as AltoRankBot before
+// it calls an answer one. Whether it is the host's or only that page's is not
+// decided here but by what the next pages say (./turned-away.ts).
 
 const REFUSING_FOR_MS = 60_000;
 const until = new Map<string, number>();
 const kinds = new Map<string, RefusalKind>();
 /** Hosts that turned another agent of ours away and answered AltoRankBot: asked as AltoRankBot first. */
 const botFirst = new Set<string>();
+/** Per host, how many addresses in the last minute our second name did not help with. */
+const noHelp = new Map<string, { addresses: number; until: number }>();
+/** Per host, how far a reader's doubt had come (./turned-away.ts), for the next reader of the same minute. */
+const doubts = new Map<string, { count: number; until: number }>();
 
 /**
  * What the refusal looked like, for the sentence the run screen shows.
@@ -46,36 +49,41 @@ export type RefusalKind = "challenge" | "rate" | "refused" | "dropped";
 /** Weakest first: what says most about the host is what the owner is told. */
 const STRENGTH: RefusalKind[] = ["dropped", "refused", "rate", "challenge"];
 
-/** One answer that turned us away. */
-export type Refusal = { status: number; headers: { get(name: string): string | null } };
-
-/**
- * The pages step's sentence for a host that refused us. It said "rate-limiting
- * us right now" for every refusal, and a site behind a Cloudflare challenge
- * that no night will lift was told to wait for the nightly pass.
- *
- * `readSome`: it follows "Read 9 pages", so it may not say that none was.
- */
-export function refusalLine(kind: RefusalKind | null, readSome = false): string {
-  if (kind === "challenge") {
-    return `Your site sits behind a bot check that turns automated readers away, so we could not read ${readSome ? "the rest of its pages" : "its pages"}. Allow AltoRankBot through it in your firewall or Cloudflare settings and the next look reads them.`;
-  }
-  if (kind === "rate") return "The site is rate-limiting us right now; the nightly pass reads your existing pages.";
-  if (kind === "dropped") {
-    return "Your host closed the connection without answering, which is how some hosts turn automated readers away. The nightly pass tries your pages again; if it keeps happening, allow AltoRankBot in your host's bot settings.";
-  }
-  return "The site turned our reader away (HTTP 403). If it was a rate limit, the nightly pass reads your pages; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
+export function strongest(kinds: readonly RefusalKind[]): RefusalKind {
+  return STRENGTH.findLast((kind) => kinds.includes(kind)) ?? "refused";
 }
 
-/** Classify the answers to one request: a bot check outranks a rate limit, which outranks a plain 403. No answer at all is a dropped connection. */
-export function refusalOf(...answers: Refusal[]): RefusalKind {
-  if (!answers.length) return "dropped";
+/** We were turned away: the address that did it, which a redirect may have led to, and how. */
+export interface Refusal {
+  at: string;
+  kind: RefusalKind;
+}
+
+/**
+ * The pages step's sentence for a site that let us read nothing. It said
+ * "rate-limiting us right now" for every refusal, and a site behind a
+ * Cloudflare challenge that no night will lift was told to wait for the
+ * nightly pass, which an account without a plan does not have at all.
+ */
+export function refusalLine(kind: RefusalKind | null): string {
+  if (kind === "challenge") {
+    return "Your site sits behind a bot check that turns automated readers away, so we could not read its pages. Allow AltoRankBot through it in your firewall or Cloudflare settings and the next look reads them.";
+  }
+  if (kind === "rate") return "The site is rate-limiting us right now, so we could not read its pages. The next look tries again.";
+  if (kind === "dropped") {
+    return "Your host closed the connection without answering, which is how some hosts turn automated readers away. The next look tries your pages again; if it keeps happening, allow AltoRankBot in your host's bot settings.";
+  }
+  return "The site turned our reader away. If it was a rate limit, the next look reads your pages; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
+}
+
+/** Classify the answers to one request: a bot check outranks a rate limit, which outranks a plain 403. */
+export function refusalOf(...answers: Array<{ status: number; headers: { get(name: string): string | null } }>): RefusalKind {
   if (answers.some((res) => res.headers.get("cf-mitigated") === "challenge")) return "challenge";
   return answers.some((res) => res.status === 429) ? "rate" : "refused";
 }
 
 /** The host a refusal is remembered under. A sitemap lists www where the workspace says the bare domain: one server, one refusal. */
-function hostOf(url: string): string | null {
+export function hostOf(url: string): string | null {
   try {
     return new URL(url).host.toLowerCase().replace(/^www\./, "");
   } catch {
@@ -91,7 +99,7 @@ export function noteRefusal(url: string, now: number = Date.now(), kind: Refusal
   // A challenge seen once in the run is the answer: a later plain 403 from
   // the same wall must not demote it.
   const known = kinds.get(h);
-  if (!known || STRENGTH.indexOf(kind) > STRENGTH.indexOf(known)) kinds.set(h, kind);
+  kinds.set(h, strongest(known ? [known, kind] : [kind]));
 }
 
 /** How the host refused us this run, while it is refusing; null otherwise. */
@@ -121,6 +129,8 @@ export function clearRefusal(url: string): void {
   if (h) {
     until.delete(h);
     kinds.delete(h);
+    noHelp.delete(h);
+    doubts.delete(h);
   }
 }
 
@@ -129,13 +139,22 @@ export function resetHostCircuit(): void {
   until.clear();
   kinds.clear();
   botFirst.clear();
+  noHelp.clear();
+  doubts.clear();
+}
+
+/** What the last reader left behind: the page step meets the ban that began in the crawl. */
+export function doubtAbout(host: string, now: number = Date.now()): number {
+  const left = doubts.get(host);
+  return left && left.until > now ? left.count : 0;
+}
+
+export function rememberDoubt(host: string, count: number, now: number = Date.now()): void {
+  doubts.set(host, { count, until: now + REFUSING_FOR_MS });
 }
 
 /** Statuses a bot rule returns; anything else is the site's real answer. */
 export const REFUSED_STATUSES = new Set([403, 406, 429]);
-
-/** One refused page is about that page. This many may be about the site. */
-export const REFUSED_PAGES = 3;
 
 /** A page, a redirect, or "there is no such file": the site speaking for itself. */
 export function isSiteAnswer(status: number): boolean {
@@ -176,86 +195,70 @@ export function isDroppedConnection(err: unknown): boolean {
 /** One GET of `url` as `agent`. Whether redirects are followed is the caller's business. */
 export type AskAs = (url: string, agent: string) => Promise<Response>;
 
+/** Addresses in a minute that turned both our names away before the second is left out: it is not the name then. */
+const NAMES_TRIED = 3;
+
+/** The homepage is always worth both: a site is judged by it. */
+function secondNameMayHelp(url: string): boolean {
+  if (URL.canParse(url) && new URL(url).pathname === "/") return true;
+  const seen = noHelp.get(hostOf(url) ?? url);
+  return !seen || seen.until <= Date.now() || seen.addresses < NAMES_TRIED;
+}
+
+/** A refusal without its body: an error page's words are not the site's, and nobody has to wait for them. */
+function emptied(res: Response): Response {
+  void res.body?.cancel().catch(() => undefined);
+  return new Response(null, { status: res.status, headers: res.headers });
+}
+
 /**
- * Ask for one address as `agent` and, turned away, once more as AltoRankBot.
+ * Ask for one address as `agent` and, turned away (a refusal or a closed
+ * connection), once more as AltoRankBot.
  *
  * The second answer stands when it is the site's own (`isSiteAnswer`): a 404
- * after a 403 is a missing file, not a second refusal. The agent that got it
- * asks first on this host from then on. Turned away twice, `refused` holds
- * what each was told and `res` is the first of them; whether that is the host
- * or only this address is `hostRefuses`'s question.
+ * after a 403 is a missing file, not a second refusal. The name that got it
+ * asks first on this host from then on. Where neither name helped at three
+ * addresses, the next ones are asked once: in a ban every request counts.
  *
- * Throws what `ask` threw when nothing answered.
+ * Turned away for good, `refused` says where and how, and `res` is empty.
+ * Throws what `ask` threw when nothing answered at all.
  *
- *   asBot      false leaves AltoRankBot out, for an address robots.txt keeps
- *              it from
- *   afterDrop  whether a closed connection (`isDroppedConnection`) gets the
- *              second try too
+ * `asBot: false` leaves AltoRankBot out, for an address robots.txt keeps it
+ * from.
  */
 export async function askSite(
   url: string,
   agent: string,
   ask: AskAs,
-  { asBot = true, afterDrop = asBot }: { asBot?: boolean; afterDrop?: boolean } = {},
-): Promise<{ res: Response; refused: Refusal[] | null }> {
+  { asBot = true }: { asBot?: boolean } = {},
+): Promise<{ res: Response; refused: Refusal | null }> {
   const host = hostOf(url) ?? url;
   const [first, second] = asBot && botFirst.has(host) ? [FALLBACK_UA, agent] : [agent, FALLBACK_UA];
+  const attempt = (name: string) => ask(url, name).then((res) => ({ res, err: null }), (err: unknown) => ({ res: null, err }));
 
-  let told: Response | null = null;
-  try {
-    const res = await ask(url, first);
-    if (!REFUSED_STATUSES.has(res.status)) return { res, refused: null };
-    // Read before anything else is asked: a request that then takes the rest
-    // of the time must not turn this refusal into "did not answer".
-    told = new Response(await res.text(), { status: res.status, headers: res.headers });
-  } catch (err) {
-    if (!afterDrop || refusing(url) || !isDroppedConnection(err)) throw err;
-  }
-  // No second try: not allowed one, or another reader of this run has settled
-  // meanwhile that the host refuses us.
-  if (told && (!asBot || refusing(url))) return { res: told, refused: [told] };
+  const told = await attempt(first);
+  if (told.res && !REFUSED_STATUSES.has(told.res.status)) return { res: told.res, refused: null };
+  if (!told.res && !isDroppedConnection(told.err)) throw told.err;
 
-  const again = await ask(url, second).catch((err: unknown) => {
-    if (told) return null;
-    throw err;
-  });
-  if (again && isSiteAnswer(again.status)) {
+  // Not when another reader of this run has found out meanwhile that the host refuses us.
+  const again = asBot && !refusing(url) && secondNameMayHelp(url) ? await attempt(second) : null;
+  if (again?.res && isSiteAnswer(again.res.status)) {
+    void told.res?.body?.cancel().catch(() => undefined);
     if (second === FALLBACK_UA) botFirst.add(host);
     else botFirst.delete(host);
-    return { res: again, refused: null };
+    noHelp.delete(host);
+    return { res: again.res, refused: null };
   }
-  // An error page for the only agent that got an answer is the answer.
-  if (!told && again && !REFUSED_STATUSES.has(again.status)) return { res: again, refused: null };
-  const refused = [told, again].filter((res) => res !== null);
-  return { res: refused[0], refused };
-}
-
-/** Is this refusal the host's rule on the face of it: a bot check, a rate limit, or the homepage's own? */
-export function isHostRule(url: string, refused: Refusal[]): boolean {
-  const kind = refusalOf(...refused);
-  return kind === "challenge" || kind === "rate" || new URL(url).href === new URL("/", url).href;
-}
-
-/**
- * Turned away from one address: does the host refuse us, or only this file?
- *
- * A plain 403 is only about that file as long as the homepage answers:
- * storage such as S3 gives it for files that do not exist, and closing the
- * host on it left the crawl of such a site with one page. So the homepage is
- * asked, once, as the agent this host is known to answer. Refused there too,
- * or by a rule that is the host's on the face of it, the run goes quiet on it
- * (`noteRefusal`).
- *
- * It is asked with a query: caches keep the homepage before anything else, and
- * a stored copy must not answer for a server that refuses us.
- */
-export async function hostRefuses(url: string, refused: Refusal[], agent: string, ask: AskAs): Promise<boolean> {
-  const told = [...refused];
-  if (!isHostRule(url, refused) && !refusing(url)) {
-    const home = await ask(new URL("/?altorank-check", url).href, botFirst.has(hostOf(url) ?? url) ? FALLBACK_UA : agent).catch(() => null);
-    if (home && !REFUSED_STATUSES.has(home.status)) return false;
-    if (home) told.push(home);
+  if (again) {
+    const seen = noHelp.get(host);
+    noHelp.set(host, { addresses: (seen && seen.until > Date.now() ? seen.addresses : 0) + 1, until: Date.now() + REFUSING_FOR_MS });
   }
-  noteRefusal(url, Date.now(), refusalOf(...told));
-  return true;
+
+  const stands = told.res ?? again?.res;
+  if (!stands) throw told.err;
+  // Closed on one name, an error page for the other: the only answer there is.
+  if (!REFUSED_STATUSES.has(stands.status)) return { res: stands, refused: null };
+  const kind = refusalOf(...[told.res, again?.res].filter((res) => res && REFUSED_STATUSES.has(res.status)) as Response[]);
+  if (again?.res && again.res !== stands) emptied(again.res);
+  return { res: emptied(stands), refused: { at: stands.url || url, kind } };
 }

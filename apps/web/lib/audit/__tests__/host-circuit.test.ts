@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { askSite, FALLBACK_UA, noteRefusal, refusing, clearRefusal, resetHostCircuit, refusalKind, refusalLine, refusalOf } from "../host-circuit";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { askSite, doubtAbout, FALLBACK_UA, noteRefusal, refusing, clearRefusal, resetHostCircuit, refusalKind, refusalLine, refusalOf } from "../host-circuit";
 import { crawlSite, usablePages } from "../crawler";
 import { fetchResource, recordingFetcher, runAgentReadiness } from "../agent-readiness";
 import { buildReadinessReport } from "../readiness-report";
@@ -12,6 +12,8 @@ import { buildReadinessReport } from "../readiness-report";
  */
 const HTML = `<html><head><title>P</title></head><body><h1>P</h1><p>${"words ".repeat(120)}</p><a href="https://packhub.io/a">a</a><a href="https://packhub.io/b">b</a></body></html>`;
 const realFetch = globalThis.fetch;
+/** What undici throws when the other side closes the connection under the request. */
+const dropped = Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
 beforeEach(() => resetHostCircuit());
 afterEach(() => { globalThis.fetch = realFetch; resetHostCircuit(); });
 
@@ -47,12 +49,21 @@ describe("the crawl behind a refusing host", () => {
     expect(refusing("https://packhub.io/")).toBe(true);
   });
 
-  it("reads a page, is refused on the next and on the homepage, and stops", async () => {
-    let n = 0;
-    globalThis.fetch = (async () => { n += 1; return n === 1 ? new Response(HTML, { status: 200, headers: { "content-type": "text/html" } }) : new Response("no", { status: 403, headers: { "content-type": "text/html" } }); }) as typeof fetch;
-    const pages = await crawlSite("https://packhub.io", 10, 1, 0);
-    expect(usablePages(pages)).toHaveLength(1);
-    expect(n).toBe(4); // page 1 (200), page 2 (403), page 2 fallback (403), the homepage (403) - then stop
+  // Its last links may be the only closed pages of the site: whoever reads it
+  // next has others, and needs two of them to know.
+  it("reads a page, is refused on the next ones wherever they are, stops at the fifth and leaves the site in doubt", async () => {
+    const links = Array.from({ length: 12 }, (_, i) => `<a href="https://acme.example/${i}">${i}</a>`).join("");
+    for (const answer of [() => new Response("no", { status: 403 }), () => Promise.reject(dropped)]) {
+      resetHostCircuit();
+      let n = 0;
+      globalThis.fetch = (async () => { n += 1; return n === 1 ? new Response(HTML + links, { headers: { "content-type": "text/html" } }) : answer(); }) as typeof fetch;
+      const pages = await crawlSite("https://acme.example", 20, 1, 0);
+      expect(usablePages(pages)).toHaveLength(1);
+      expect(pages).toHaveLength(6);
+      expect(n).toBe(9); // the page, then five refusals, of which three are tried under our second name
+      expect(refusing("https://acme.example/")).toBe(false);
+      expect(doubtAbout("acme.example")).toBe(3);
+    }
   });
 });
 
@@ -136,22 +147,16 @@ describe("a site that refuses only one file", () => {
 
   it("is left alone when the homepage is refused too", async () => {
     let banned = false; // a ban that starts at llms.txt
-    // A copy of the homepage in a cache answers whoever asks, banned or not.
-    for (const cached of [false, true]) {
-      resetHostCircuit();
-      banned = false;
-      const asked: string[] = [];
-      globalThis.fetch = (async (url: string) => {
-        const { pathname, search } = new URL(url);
-        asked.push(pathname);
-        banned ||= pathname === "/llms.txt";
-        if (banned && !(cached && pathname === "/" && !search)) return no(403)();
-        return new Response(HOME, { headers: { "content-type": "text/html" } });
-      }) as typeof fetch;
-      await runAgentReadiness("acme.example");
-      expect(refusalKind("https://acme.example/")).toBe("refused");
-      expect(asked.slice(-3)).toEqual(["/llms.txt", "/llms.txt", "/"]);
-    }
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      const { pathname } = new URL(url);
+      asked.push(pathname);
+      if ((banned ||= pathname === "/llms.txt")) return no(403)();
+      return new Response(HOME, { headers: { "content-type": "text/html" } });
+    }) as typeof fetch;
+    await runAgentReadiness("acme.example");
+    expect(refusalKind("https://acme.example/")).toBe("refused");
+    expect(asked.slice(-3)).toEqual(["/llms.txt", "/llms.txt", "/"]);
   });
 
   // The first look of a site with one old link on S3-like storage read the
@@ -163,21 +168,45 @@ describe("a site that refuses only one file", () => {
     expect(pages.find((p) => p.url.endsWith("/about"))).toMatchObject({ status: 403, title: "" });
     expect(pages.some((p) => p.error)).toBe(false);
     expect(refusing("https://acme.example/")).toBe(false);
-    expect(asked).toEqual(["/", "/services", "/about", "/about", "/", "/contact"]);
+    expect(asked).toEqual(["/", "/services", "/about", "/about", "/contact"]);
   });
 
-  it("is not crawled through a part that is closed to us, page after page", async () => {
-    const closed = Array.from({ length: 9 }, (_, i) => `/members/${i}`);
+  // A booking link behind a bot check was all it took: no page read, and "your
+  // site sits behind a bot check".
+  it.each([["a bot check", 403, { "cf-mitigated": "challenge" }], ["a rate limit", 429, {}]] as const)("is crawled past %s on one page in its menu", async (_, status, headers) => {
+    site({ "/services": no(status, headers) });
+    const pages = await crawlSite("https://acme.example", 10, 2, 0);
+    expect(pages.map((p) => p.status)).toEqual([200, status, 200, 200]);
+    expect(refusing("https://acme.example/")).toBe(false);
+  });
+
+  it("is crawled past a folder that is closed to us, which costs five pages however many it has", async () => {
+    const menu = [...Array.from({ length: 9 }, (_, i) => `/members/${i}`), "/services", "/about", "/contact"];
     const asked: string[] = [];
     globalThis.fetch = (async (url: string) => {
       const { pathname } = new URL(url);
       asked.push(pathname);
-      const links = closed.map((p) => `<a href="https://acme.example${p}">${p}</a>`).join("");
-      return pathname === "/" ? new Response(PAGE(links), { headers: { "content-type": "text/html" } }) : no(403)();
+      const links = menu.map((p) => `<a href="https://acme.example${p}">${p}</a>`).join("");
+      return pathname.startsWith("/members/") ? no(403)() : new Response(PAGE(links), { headers: { "content-type": "text/html" } });
     }) as typeof fetch;
     const pages = await crawlSite("https://acme.example", 40, 2, 0);
-    expect(pages.map((p) => p.status)).toEqual([200, 403, 403, 403]);
-    expect(asked).toHaveLength(10); // the homepage, then three pages at three requests each
+    expect(usablePages(pages)).toHaveLength(4);
+    expect(pages).toHaveLength(9);
+    expect(pages.some((p) => p.error)).toBe(false);
+    expect(asked).toHaveLength(12);
+    expect(refusing("https://acme.example/")).toBe(false);
+  });
+
+  // The booking page of another service turned us away, and the customer's own
+  // site was told that it sits behind a bot check.
+  it("is not taken to refuse us when a link of its menu leads to a host that does", async () => {
+    globalThis.fetch = (async (url: string) => {
+      const res = /services|about|contact/.test(url) ? no(403, { "cf-mitigated": "challenge" })() : new Response(HOME, { headers: { "content-type": "text/html" } });
+      return Object.defineProperty(res, "url", { value: res.status === 403 ? "https://booking.example/" : url });
+    }) as typeof fetch;
+    expect(usablePages(await crawlSite("https://acme.example", 10, 2, 0))).toHaveLength(1);
+    expect(refusing("https://acme.example/")).toBe(false);
+    expect(usablePages(await crawlSite("https://acme.example/services", 10, 2, 0))).toHaveLength(0); // nor when that is where it starts
     expect(refusing("https://acme.example/")).toBe(false);
   });
 
@@ -196,7 +225,7 @@ describe("a site that refuses only one file", () => {
     resetHostCircuit();
     const pages = await crawlSite("https://acme.example/old", 1, 0, 0);
     expect(pages.map((p) => p.status)).toEqual([gone]);
-    expect(agents).toHaveLength(4); // and the homepage is not asked either time
+    expect(agents).toHaveLength(4);
     expect(refusing("https://acme.example/")).toBe(false);
   });
 
@@ -275,14 +304,14 @@ describe("how a host refused us", () => {
     expect(refusalKind("https://wall.example/")).toBe("challenge");
   });
 
-  it("only tells a challenged site to wait for the night when it is a rate limit", () => {
+  it("only tells a challenged site to wait when it is a rate limit, and nobody to wait for a night", () => {
     expect(refusalLine("challenge")).toMatch(/bot check/);
-    expect(refusalLine("challenge")).not.toMatch(/nightly/);
+    expect(refusalLine("challenge")).not.toMatch(/tries again/);
     expect(refusalLine("rate")).toMatch(/rate-limiting/);
-    expect(refusalLine("refused")).toMatch(/HTTP 403/);
-    expect(refusalLine(null)).toMatch(/HTTP 403/);
     expect(refusalLine("dropped")).toMatch(/closed the connection/);
-    expect(refusalLine("dropped")).not.toMatch(/HTTP/);
+    expect(refusalLine(null)).toBe(refusalLine("refused"));
+    // An account without a plan has no nightly pass, and a 406 is not a 403.
+    for (const kind of ["challenge", "rate", "refused", "dropped"] as const) expect(refusalLine(kind)).not.toMatch(/night|HTTP/);
   });
 });
 
@@ -293,7 +322,7 @@ describe("the agent that asks", () => {
     const page = () => askSite("https://acme.example/a", "own", async (_, agent) => {
       asked.push(agent);
       return new Response("", { status: agent === admits ? 200 : 403 });
-    });
+    }).then(({ res, refused }) => expect([res.status, refused]).toEqual([200, null]));
     admits = FALLBACK_UA;
     await page(); await page();
     admits = "own";
@@ -302,7 +331,6 @@ describe("the agent that asks", () => {
   });
 
   it("does not try again when another reader has learned meanwhile that the host refuses us", async () => {
-    const dropped = Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
     for (const answer of [async () => new Response("", { status: 403 }), () => Promise.reject(dropped)]) {
       resetHostCircuit();
       const asked: string[] = [];
@@ -313,5 +341,62 @@ describe("the agent that asks", () => {
       }).catch((err) => expect(err).toBe(dropped));
       expect(asked).toEqual(["own"]);
     }
+  });
+
+  /** How often each address is asked for by a site that turns everybody away. */
+  const requests = async (...addresses: string[]) => {
+    const asked: string[] = [];
+    for (const url of addresses) {
+      await askSite(url, "own", async (at) => (asked.push(at), new Response("a login page", { status: 403 }))).then(async ({ res, refused }) => {
+        expect(refused).toEqual({ at: url, kind: "refused" });
+        expect(await res.text()).toBe(""); // an error page's words are not the site's
+      });
+    }
+    return addresses.map((url) => asked.filter((at) => at === url).length);
+  };
+
+  // In a ban every request counts, and by then it is not the name.
+  it("leaves the second name out once it was no help at three addresses, but not for the homepage", async () => {
+    const [a, b, c, d, home] = ["/a", "/b", "/c", "/d", "/"].map((p) => `https://acme.example${p}`);
+    expect(await requests(a, b, c, d, home, "https://www.acme.example/e", "https://other.example/")).toEqual([2, 2, 2, 1, 2, 1, 2]);
+    clearRefusal(home); // the ban has been waited out
+    expect(await requests(d)).toEqual([2]);
+  });
+
+  it("tries the second name again after a minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await requests("https://acme.example/a", "https://acme.example/b", "https://acme.example/c");
+      vi.setSystemTime(Date.now() + 61_000);
+      expect(await requests("https://acme.example/d")).toEqual([2]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("is never AltoRankBot where robots.txt keeps AltoRankBot out, even if the host prefers it", async () => {
+    const asked: string[] = [];
+    const ask = async (_: string, agent: string) => (asked.push(agent), new Response("", { status: agent === FALLBACK_UA ? 200 : 403 }));
+    await askSite("https://acme.example/a", "own", ask);
+    expect((await askSite("https://acme.example/members", "own", ask, { asBot: false })).refused).not.toBeNull();
+    expect(asked).toEqual(["own", FALLBACK_UA, "own"]);
+  });
+
+  it("tells what says most of its two answers, and passes on an error page as one", async () => {
+    const both = (own: () => Response | Promise<never>, bot: Response) => askSite("https://acme.example/a", "own", async (_, agent) => (agent === "own" ? own() : bot));
+    const check = new Response("", { status: 403, headers: { "cf-mitigated": "challenge" } });
+    expect((await both(() => new Response("", { status: 403 }), check)).refused?.kind).toBe("challenge");
+    const { res, refused } = await both(() => Promise.reject(dropped), new Response("", { status: 500 }));
+    expect([res.status, refused]).toEqual([500, null]);
+  });
+
+  it("tries the second name again as soon as it has helped", async () => {
+    await requests("https://acme.example/a", "https://acme.example/b");
+    await askSite("https://acme.example/c", "own", async (_, agent) => new Response("", { status: agent === FALLBACK_UA ? 200 : 403 }));
+    expect(await requests("https://acme.example/d", "https://acme.example/e")).toEqual([2, 2]);
+  });
+
+  it("says who turned us away: the address a redirect led to", async () => {
+    const elsewhere = Object.defineProperty(new Response("", { status: 429 }), "url", { value: "https://booking.example/slots" });
+    const { refused } = await askSite("https://acme.example/book", "own", async () => elsewhere);
+    expect(refused).toEqual({ at: "https://booking.example/slots", kind: "rate" });
   });
 });

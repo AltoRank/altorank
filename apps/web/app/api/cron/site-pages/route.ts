@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { entitledToScheduledWork, getQuota } from "@/lib/billing/quota";
 import { siteNotCovered } from "@/lib/billing/covered-sites";
 import { syncSitePages, SitePagesWriteError } from "@/lib/seo/site-crawl";
+import { withSiteReads } from "@/lib/seo/site-urls";
 import { detectLinks } from "@/lib/linking/detect";
 import { observedCron } from "@/lib/observability/cron";
 import { findDraftsLiveOnSites, type FoundOnSiteRun } from "@/lib/found-on-site/detect";
@@ -155,31 +156,37 @@ async function run(request: Request) {
         .eq("id", workspaceId);
 
     try {
-      const summary = await syncSitePages(supabase, workspaceId, domain, {
-        maxPages: PAGES_PER_RUN,
-        budgetMs: Math.max(
-          MIN_CRAWL_BUDGET_MS,
-          Math.min(CRAWL_BUDGET_MS, RUN_BUDGET_MS - (Date.now() - startedAt)),
-        ),
+      // robots.txt and the sitemap are read once for the crawl and the link
+      // pass after it: a site that turned us away half-way through the crawl
+      // would refuse them the second time.
+      const { summary, links } = await withSiteReads(async () => {
+        const summary = await syncSitePages(supabase, workspaceId, domain, {
+          maxPages: PAGES_PER_RUN,
+          budgetMs: Math.max(
+            MIN_CRAWL_BUDGET_MS,
+            Math.min(CRAWL_BUDGET_MS, RUN_BUDGET_MS - (Date.now() - startedAt)),
+          ),
+        });
+        await stamp();
+        // The crawl just wrote titles and keywords for these pages; the link
+        // pool picks them up now rather than on the next "Detect links" click.
+        // Its own failure is reported, not thrown: the crawl above succeeded.
+        let links: Record<string, unknown>;
+        try {
+          const detected = await detectLinks(supabase, workspaceId);
+          links = { found: detected.found, added: detected.added };
+        } catch (err) {
+          links = { error: err instanceof Error ? err.message : "unknown error" };
+        }
+        return { summary, links };
       });
-      await stamp();
-      // The crawl just wrote titles and keywords for these pages; the link
-      // pool picks them up now rather than on the next "Detect links" click.
-      // Its own failure is reported, not thrown: the crawl above succeeded.
-      let links: Record<string, unknown>;
-      try {
-        const detected = await detectLinks(supabase, workspaceId);
-        links = { found: detected.found, added: detected.added };
-      } catch (err) {
-        links = { error: err instanceof Error ? err.message : "unknown error" };
-      }
       results.push({
         workspaceId, domain, status: "crawled",
         discovered: summary.discovered,
         fetched: summary.fetched,
         failed: summary.failed,
-        // Pages the site turned us away from are in neither count.
-        ...(summary.refused ? { refused: summary.refused } : {}),
+        // Pages we were turned away from are in neither count.
+        ...(summary.leftOut?.length ? { left_out: summary.leftOut } : {}),
         unchanged: summary.skipped,
         links,
       });

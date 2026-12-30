@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { describeAssessment, ONBOARDING_CRAWL } from "../site-assessment";
 import { refusalLine } from "@/lib/audit/host-circuit";
 import { isReservedTestDomain } from "@/lib/e2e/stubs";
-import type { CrawlSummary } from "@/lib/seo/site-crawl";
+import type { CrawlSummary, LeftOut } from "@/lib/seo/site-crawl";
 import type { TechSummary } from "@/lib/seo/tech-audit";
 
 // The sentence this phase puts on the run screen is the whole of what a
@@ -34,6 +34,8 @@ const summary = (over: Partial<CrawlSummary> = {}): CrawlSummary => ({
   robotsBlocked: false,
   ...over,
 });
+
+const leftOut = (over: Partial<LeftOut>): LeftOut => ({ who: null, kind: "refused", refused: 1, pages: 1, ...over });
 
 describe("describeAssessment", () => {
   it("says what it read and what it found", () => {
@@ -83,19 +85,36 @@ describe("describeAssessment", () => {
   /** Refused on robots.txt, the sitemap or the first pages: the other sentences would each blame the site for it. */
   it("says that the site turned us away, rather than that it has no sitemap or no page that loads", () => {
     for (const over of [{ discovered: 0 }, { discovered: 51 }, { discovered: 51, failed: 2, pages: [{}, {}] as CrawlSummary["pages"] }]) {
-      const o = describeAssessment(summary({ refused: "refused", fetched: 0, truncated: true, pages: [], ...over }));
+      const o = describeAssessment(summary({ fetched: 0, truncated: true, pages: [], leftOut: [leftOut({ refused: 5, pages: 51 })], ...over }));
       expect(o).toMatchObject({ status: "skipped", detail: refusalLine("refused") });
     }
   });
 
-  it("says so after what it did read, and leaves the rest to nobody it does not know will manage", () => {
-    const turnedAway = { discovered: 51, fetched: 9, failed: 1, truncated: true, pages: Array(10).fill({}), tech: tech({ findings: 1, pagesWithIssues: 1 }) };
-    expect(describeAssessment(summary({ ...turnedAway, refused: "refused" }))).toMatchObject({
-      status: "done",
-      detail: `Read 9 pages. Found 1 technical issue on 1 of them. Stopped at 10 of 51. 1 page did not load. ${refusalLine("refused")}`,
-    });
-    // "we could not read its pages", right after "Read 9 pages", would be false.
-    expect(describeAssessment(summary({ ...turnedAway, refused: "challenge" })).detail).toContain("we could not read the rest of its pages");
+  it("names somebody else when it is they who turned us away from every page", () => {
+    const o = describeAssessment(summary({ fetched: 0, pages: [], leftOut: [leftOut({ who: "blog.example", refused: 5, pages: 45 })] }));
+    expect(o).toMatchObject({ status: "skipped", detail: "blog.example turned our reader away, so we left 45 pages out." });
+  });
+
+  it("counts what turned us away and what we left out, after what it did read", () => {
+    const after = (...parts: LeftOut[]) => {
+      const { status, detail } = describeAssessment(summary({ fetched: 9, tech: tech({ findings: 0, pagesWithIssues: 0 }), leftOut: parts }));
+      expect(status).toBe("done");
+      return detail.replace("Read 9 pages. Nothing technical to fix. ", "");
+    };
+    expect(after(leftOut({ refused: 1, pages: 1 }))).toBe("1 page turned our reader away, so we left it out.");
+    expect(after(leftOut({ refused: 2, pages: 2 }))).toBe("2 pages turned our reader away, so we left them out.");
+    expect(after(leftOut({ refused: 1, pages: 0 }))).toBe("1 page turned our reader away, so we could not read its pages.");
+    // Several parts: one closed folder and a page of another service.
+    expect(after(leftOut({ who: "/blog", refused: 2, pages: 45 }), leftOut({ who: "booking.example", refused: 1, pages: 1 }))).toBe(
+      "/blog turned our reader away, so we left 45 pages out. booking.example turned our reader away, so we left 1 page out.",
+    );
+    // From three on the owner is told what they can do, unless it is not theirs to do.
+    expect(after(leftOut({ refused: 7, pages: 28 }))).toBe(
+      "7 pages turned our reader away, so we left 28 pages out. If it was a rate limit, the next look reads them; if it keeps happening, allow AltoRankBot in your firewall or host settings.",
+    );
+    expect(after(leftOut({ who: "/blog", kind: "challenge", refused: 5, pages: 45 }))).toMatch(/left 45 pages out\. It was a bot check: allow AltoRankBot/);
+    expect(after(leftOut({ kind: "rate", refused: 5, pages: 45 }))).toMatch(/left 45 pages out\. It was a rate limit, which passes/);
+    expect(after(leftOut({ who: "booking.example", refused: 5, pages: 45 }))).toMatch(/left 45 pages out\.$/);
   });
 
   /** A partial read must say it is partial, or the count reads as the site. */

@@ -7,23 +7,24 @@ import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 export const CRAWLER_UA =
   "Mozilla/5.0 (compatible; AltoRank-Auditor/1.0; +https://altorank.co; site audit)";
 
-import { askSite, FALLBACK_UA, hostRefuses, REFUSED_PAGES, REFUSED_STATUSES, refusing, type AskAs } from "./host-circuit";
+import { askSite, FALLBACK_UA, hostOf, isDroppedConnection, noteRefusal, refusalKind, refusing, type AskAs, type Refusal } from "./host-circuit";
 import { extractFetchedPage, type SitePageExtract } from "./site-extract";
+import { TurnedAway } from "./turned-away";
 
 export { FALLBACK_UA, isDroppedConnection } from "./host-circuit";
 
 const FALLBACK_HEADERS = { "User-Agent": FALLBACK_UA, Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" };
 
-async function fetchPage(url: string, signal: AbortSignal): Promise<Response> {
+async function fetchPage(url: string, signal: AbortSignal): Promise<{ res: Response; refused: Refusal | null }> {
   // A host that has refused this run is not asked again until the one place
   // that waits the window out says so (lib/audit/host-circuit.ts). Knocking
   // keeps a sliding-window ban alive.
-  if (refusing(url)) return new Response("", { status: 403, headers: { "content-type": "text/html" } });
+  if (refusing(url)) {
+    return { res: new Response("", { status: 403, headers: { "content-type": "text/html" } }), refused: { at: url, kind: refusalKind(url) ?? "refused" } };
+  }
   const ask: AskAs = (address, agent) =>
     fetch(address, { signal, headers: agent === FALLBACK_UA ? FALLBACK_HEADERS : { "User-Agent": agent }, redirect: "follow" });
-  const { res, refused } = await askSite(url, CRAWLER_UA, ask);
-  if (refused) await hostRefuses(url, refused, CRAWLER_UA, ask);
-  return res;
+  return askSite(url, CRAWLER_UA, ask);
 }
 
 export function describeFetchError(err: unknown): string {
@@ -102,10 +103,15 @@ export async function crawlSite(
 
   type QueueItem = { url: string; depth: number };
   const queue: QueueItem[] = [{ url: base.href, depth: 0 }];
-  let refusedInARow = 0;
+  // Who turns us away: a page, a folder or the site (./turned-away.ts). It
+  // says what to ask for next, which is the front of the queue until a page
+  // is refused.
+  const away = new TurnedAway();
 
   while (queue.length > 0 && results.length < maxPages) {
-    const item = queue.shift()!;
+    const at = away.next(queue, maxPages - results.length);
+    if (at < 0) break;
+    const [item] = queue.splice(at, 1);
     const normalizedUrl = normalizeUrl(item.url);
 
     if (visited.has(normalizedUrl)) continue;
@@ -118,33 +124,33 @@ export async function crawlSite(
       const timeout = setTimeout(() => controller.abort(), 10000);
 
       const seeded = item.depth === 0 && opts.seedHtml && normalizeUrl(item.url) === normalizeUrl(base.href);
-      const res = seeded
-        ? new Response(opts.seedHtml as string, { status: 200, headers: { "content-type": "text/html" } })
+      const { res, refused } = seeded
+        ? { res: new Response(opts.seedHtml as string, { status: 200, headers: { "content-type": "text/html" } }), refused: null }
         : await fetchPage(item.url, controller.signal);
 
       clearTimeout(timeout);
       const loadTimeMs = Date.now() - start;
 
-      // A refusal after the site had been answering is recorded without its
-      // body: an error page's words are not the site's. When the homepage was
-      // refused too (`fetchPage`), it is the site closing the door: keep
-      // spending requests and every one of them is refused too, and the ban
-      // window only gets longer. So the crawl stops; what was read is real,
-      // and the layer says why it is short. It stops as well when page after
-      // page is refused and the homepage is not: each of them costs three
-      // requests, and that part of the site is not for us.
-      if (REFUSED_STATUSES.has(res.status) && results.some((r) => r.status >= 200 && r.status < 400)) {
-        const closed = refusing(item.url);
+      // A refusal after the site had been answering is recorded, without the
+      // words of its error page: they are not the site's. Once the site counts
+      // as closed (./turned-away.ts) the crawl ends, since every further
+      // request would be refused too and only make a ban last longer. What was
+      // read is real, and the layer says why it is short. Whoever reads the
+      // site next finds it in doubt and not closed: its list may have pages
+      // that this one had not.
+      away.told(item.url, res.status, refused);
+      if (refused && results.length) {
+        const closed = away.closed(base.href) === "host";
         results.push({
           url: item.url, status: res.status, title: "", metaDescription: "",
           h1: [], h2: [], images: [], links: [], loadTimeMs,
           ...(closed ? { error: `HTTP ${res.status} after ${results.length} pages: the site rate-limits crawlers` } : {}),
         });
-        if (closed || ++refusedInARow === REFUSED_PAGES) break;
-        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (delayMs > 0 && !closed) await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
-      refusedInARow = 0;
+      // The homepage speaks for the site at once.
+      if (refused && hostOf(refused.at) === hostOf(base.href)) noteRefusal(base.href, Date.now(), refused.kind);
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!contentType.includes("text/html")) {
@@ -185,6 +191,7 @@ export async function crawlSite(
           const start = Date.now();
           const r = await fetchLenient(item.url, { userAgent: CRAWLER_UA, timeoutMs: 10_000 });
           const loadTimeMs = Date.now() - start;
+          away.told(item.url, r.status, null);
           if ((r.headers["content-type"] ?? "").includes("text/html")) {
             const parsed = parseHtml(r.body, item.url, base.origin, r.url);
             results.push({ url: item.url, status: r.status, loadTimeMs, tlsUnverified: true, finalUrl: r.url, ...parsed });
@@ -203,6 +210,8 @@ export async function crawlSite(
           err = err2;
         }
       }
+      // A closed connection is a refusal without a status.
+      away.told(item.url, 0, isDroppedConnection(err) ? { at: item.url, kind: "dropped" } : null);
       // Status 0 is "we never got a response". Keep the reason: the
       // difference between a TLS error and a timeout is what the owner needs.
       results.push({

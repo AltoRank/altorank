@@ -29,7 +29,8 @@
  */
 
 import { fetchLenient, isTlsChainError } from "./lenient-fetch";
-import { askSite, hostRefuses, refusing, REFUSED_STATUSES, type AskAs } from "./host-circuit";
+import { FALLBACK_UA, isDroppedConnection } from "./crawler";
+import { isSiteAnswer, noteRefusal, refusalOf, refusing, REFUSED_STATUSES } from "./host-circuit";
 import { evaluateRobots, parseRobotsTxt } from "../robots/rfc9309";
 import { findTags, jsonLdBlocks, metaMap, stripScripts, titleOf } from "../public-tools/html";
 import { AI_CRAWLERS, crawlerVerdict } from "./ai-crawlers";
@@ -187,10 +188,35 @@ export async function fetchResource(
     // the readiness check has four resources to fetch and every one of them
     // would keep a sliding-window ban alive.
     if (refusing(url)) return { status: 403, headers: {}, body: "", notRequested: true };
-    const ask: AskAs = (address, agent) =>
+    const ask = (address: string, agent: string) =>
       fetch(address, { signal: controller.signal, headers: { "User-Agent": agent, Accept: "*/*" }, redirect: "follow" });
-    const { res, refused } = await askSite(url, USER_AGENT, ask);
-    if (refused) await hostRefuses(url, refused, USER_AGENT, ask);
+    // A connection dropped instead of answered is the same bot rule as a 403
+    // (isDroppedConnection): the one more try below, made here.
+    let res = await ask(url, USER_AGENT).catch((err: unknown) => {
+      if (isDroppedConnection(err)) return ask(url, FALLBACK_UA);
+      throw err;
+    });
+    // One more try the way the wizard's reader asks - once. Refused again: a
+    // bot check, a rate limit or a refused homepage is the host's rule, and the
+    // run goes quiet on it. A plain 403 for one file is only about that file as
+    // long as the homepage answers: storage such as S3 gives it for files that
+    // do not exist, and closing the host on it left the crawl of such a site
+    // with one page.
+    if (REFUSED_STATUSES.has(res.status)) {
+      // Read before anything else is asked: a request that then takes the rest
+      // of the time must not turn this refusal into "did not answer".
+      const refusal = new Response(await res.text(), { status: res.status, headers: res.headers });
+      const again = await ask(url, FALLBACK_UA).catch(() => refusal);
+      const homepage = new URL("/", url).href;
+      // A 404 to the second name is the site's answer too: there is no such file.
+      const answered = isSiteAnswer(again.status);
+      res = answered ? again : refusal;
+      if (!answered) {
+        const settled = new URL(url).href === homepage || refusalOf(refusal, again) !== "refused";
+        const home = settled ? refusal : await ask(homepage, USER_AGENT).catch(() => refusal);
+        if (REFUSED_STATUSES.has(home.status)) noteRefusal(url, Date.now(), refusalOf(refusal, again, home));
+      }
+    }
     const body = (await res.text()).slice(0, MAX_BODY_BYTES);
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => {

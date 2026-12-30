@@ -90,9 +90,12 @@ afterEach(() => {
   resetHostCircuit();
 });
 
-const turnedAway = (run: Run) => run.asked.filter((a) => a.status === 403 || a.status === 0).length;
+const turnedAway = (run: Run) => run.asked.filter((a) => a.status === 403 || a.status === 429 || a.status === 0).length;
 const onlyAltoRankBot = (no: number | "drop"): HostRules => ({ refuse: ({ agent }) => !isAltoRankBot(agent) && no });
+const closed = (isClosed: (path: string) => boolean, by: number | "challenge" | "drop"): HostRules => ({ refuse: ({ path }) => isClosed(path) && by });
 
+// In brackets what the same run did when one refusal closed the site in the
+// crawl, and the page step took no notice of any.
 describe("a first look at a site", () => {
   it("asks a healthy one for what it always asked, each page once", async () => {
     const run = await simulate({});
@@ -104,11 +107,14 @@ describe("a first look at a site", () => {
     expect(run.line.detail).toBe("Read 39 pages. Found 1 technical issue on 1 of them. Stopped at 40 of 51; the nightly pass reads the rest. 1 page did not load.");
   });
 
-  // In brackets what the same run did when the page step took no notice of a refusal.
   it.each<[string, HostRules, { requests: number; turnedAway: number }]>([
-    ["lets only AltoRankBot in", onlyAltoRankBot(403), { requests: 74, turnedAway: 3 }], // 21, and no page read
-    ["closes the connection on all but AltoRankBot", onlyAltoRankBot("drop"), { requests: 74, turnedAway: 3 }], // 64, and no page read
-    ["answers 403 for missing files", { missing: 403 }, { requests: 78, turnedAway: 8 }], // 24, and no page read
+    ["lets only AltoRankBot in", onlyAltoRankBot(403), { requests: 76, turnedAway: 5 }], // 21, and no page read
+    ["closes the connection on all but AltoRankBot", onlyAltoRankBot("drop"), { requests: 76, turnedAway: 5 }], // 64, and no page read
+    ["answers 403 for missing files", { missing: 403 }, { requests: 76, turnedAway: 8 }], // 24, and no page read
+    ["has a bot check on one page of its menu", closed((path) => path === "/services", "challenge"), { requests: 73, turnedAway: 2 }], // 17, and no page read
+    ["answers 429 for one page of its menu", closed((path) => path === "/services", 429), { requests: 73, turnedAway: 2 }], // 17, and no page read
+    ["answers 403 for one page of its menu", closed((path) => path === "/services", 403), { requests: 73, turnedAway: 2 }], // 17, and no page read
+    ["closes the connection on one page of its menu", closed((path) => path === "/services", "drop"), { requests: 73, turnedAway: 2 }], // 73
   ])("reads one that %s like any other", async (_, rules, { requests, turnedAway: refusals }) => {
     const run = await simulate(rules);
     expect(run.line).toEqual((await simulate({})).line);
@@ -117,15 +123,44 @@ describe("a first look at a site", () => {
     expect(turnedAway(run)).toBe(refusals);
   });
 
+  it("reads all but the one post that is behind a bot check, and says that it left it out", async () => {
+    const run = await simulate(closed((path) => path === "/blog/pump-care-guide-part-7", "challenge"));
+    expect(run.asked).toHaveLength(74); // 29, and no page read
+    expect(run).toMatchObject({ checked: 39, withIssues: 1, line: { status: "done" } });
+    expect(run.line.detail).toMatch(/^Read 38 pages\..* 1 page turned our reader away, so we left it out\.$/);
+  });
+
+  it("reads all but the blog of one that keeps us out of its blog", async () => {
+    const run = await simulate(closed((path) => path.startsWith("/blog/"), 403));
+    expect(run.asked).toHaveLength(36); // 22, and no page read
+    expect(turnedAway(run)).toBe(15);
+    expect(run).toMatchObject({ checked: 5, withIssues: 0, line: { status: "done" } });
+    expect(run.line.detail).toMatch(/^Read 5 pages\. Nothing technical to fix\. \/blog turned our reader away, so we left 46 pages out\./);
+  });
+
+  // The crawl has nothing else left to ask for, and stops there. The page step has.
+  it("reads all that is open of one whose menu ends in five closed pages", async () => {
+    const run = await simulate({
+      menu: ["/about", "/blog/", "/blog/pump-care-guide-part-1", "/blog/pump-care-guide-part-2", "/contact", "/pricing"],
+      ...closed((path) => path.startsWith("/blog/") || path === "/contact" || path === "/pricing", 403),
+    });
+    expect(run).toMatchObject({ checked: 3, withIssues: 0, line: { status: "done" } });
+    expect(run.line.detail).toMatch(/^Read 3 pages\. Nothing technical to fix\. 5 pages turned our reader away, so we left 48 pages out\./);
+  });
+
   it("stops at one that bans us during the page step, and says so", async () => {
     const run = await simulate({ refuse: banAfter(42) });
-    expect(run.asked).toHaveLength(53); // 72
-    expect(turnedAway(run)).toBe(11); // 30
-    expect(run).toMatchObject({ checked: 10, withIssues: 1 }); // 40 and 31
-    expect(run.line).toEqual({
-      status: "done",
-      detail: `Read 9 pages. Found 1 technical issue on 1 of them. Stopped at 10 of 51. 1 page did not load. ${refusalLine("refused")}`,
-    });
+    expect(run.asked).toHaveLength(50); // 72
+    expect(turnedAway(run)).toBe(8); // 30
+    expect(run).toMatchObject({ checked: 10, withIssues: 1, line: { status: "done" } }); // 40 and 31
+    expect(run.line.detail).toMatch(/^Read 9 pages\. Found 1 technical issue on 1 of them\. 1 page did not load\. 5 pages turned our reader away, so we left 41 pages out\. If it was a rate limit, the next look reads them;/);
+  });
+
+  it("stops at one that bans us during the crawl, as soon as the page step has seen it too", async () => {
+    const run = await simulate({ refuse: banAfter(20) });
+    expect(run.asked).toHaveLength(30); // 23
+    expect(run.pageStep.filter((a) => a.status === 403)).toHaveLength(2);
+    expect(run).toMatchObject({ checked: 0, line: { status: "skipped", detail: refusalLine("refused") } });
   });
 
   it("leaves one alone that refuses everyone", async () => {
@@ -139,7 +174,7 @@ describe("a first look at a site", () => {
   it.each([1, 8, 14, 20, 26, 33, 34, 50, 66])("blames no page for a ban that starts after %i requests", async (limit) => {
     for (const [rules, already] of <Array<[HostRules, number]>>[[{}, 0], [{ cached: (path) => path === "/" }, 0], [{}, 20]]) {
       const run = await simulate({ ...rules, refuse: banAfter(limit, { already }) });
-      expect(run.line.detail).toContain(refusalLine("refused"));
+      expect(run.line.detail).toContain("turned our reader away");
       expect(run.stored).not.toContain(403);
       expect(run.withIssues).toBeLessThanOrEqual(1);
     }

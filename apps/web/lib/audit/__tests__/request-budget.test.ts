@@ -25,19 +25,19 @@ function hostWithBudget(n: number) {
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input); urls.push(url); count += 1;
     if (count > n) return new Response("banned", { status: 403, headers: { "content-type": "text/html" } });
-    const links = ["/a", "/b", "/c", "/d", "/e", "/f"].map((p) => `<a href="https://packhub.io${p}">${p}</a>`).join("");
+    const links = [..."abcdefghijkl"].map((p) => `/${p}`).map((p) => `<a href="https://packhub.io${p}">${p}</a>`).join("");
     return new Response(HTML(url, links), { status: 200, headers: { "content-type": "text/html" } });
   }) as typeof fetch;
   return { urls, requests: () => count };
 }
 
 describe("crawlSite against a host that counts requests", () => {
-  it("stops the moment the host starts refusing, instead of spending the rest of the budget", async () => {
+  it("stops once it is the host that refuses, instead of spending the rest of the budget", async () => {
     const host = hostWithBudget(3);
     const pages = await crawlSite("https://packhub.io", 40, 2, 0);
     expect(usablePages(pages)).toHaveLength(3);
-    // 3 answered + 3 refused (the crawler-UA try, the fallback try, the homepage) = 6, then it stopped.
-    expect(host.requests()).toBeLessThanOrEqual(6);
+    // 3 answered, then five pages refused, the first three of them under both names, and it stopped.
+    expect(host.requests()).toBeLessThanOrEqual(3 + 8);
     expect(pages.at(-1)?.status).toBe(403);
     expect(pages.at(-1)?.error).toContain("rate-limits");
   });
