@@ -2,9 +2,10 @@
 //
 //   node cloudflare/deploy.mjs [--try] [any flag of `wrangler deploy`]
 //
-// --try puts it on a workers.dev address and leaves the domain and the
-// schedules alone, for a look before anybody is sent there. The app's own calls
-// to itself still go to NEXT_PUBLIC_APP_URL.
+// --try deploys a second app, "altorank-app-try", on a workers.dev address: no
+// domain, no schedules, and none of the live app's secrets. Its links and
+// emails still point at NEXT_PUBLIC_APP_URL. Delete it afterwards with
+// `npx wrangler delete --name altorank-app-try`; its container costs money.
 //
 // The NEXT_PUBLIC_* values are compiled into the image, and a Wrangler
 // configuration cannot read them from the environment. This writes a copy of
@@ -16,6 +17,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+/** Its container scheduling is a public beta, so a newer Wrangler is a change to test. */
+const WRANGLER = "wrangler@4.177.0";
 
 /** Without these the image would be built for no database or a wrong address. */
 const REQUIRED = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_APP_URL"];
@@ -30,9 +34,20 @@ export function readConfig(text) {
   );
 }
 
-/** For `--try`: no domain, no jobs, a workers.dev address. */
+/**
+ * For `--try`: a Worker of its own. Under the live app's name it would reach
+ * every visitor at once, and an empty list of schedules stops all the jobs.
+ */
 export function forTrial(config) {
-  return { ...config, workers_dev: true, routes: [], triggers: { crons: [] } };
+  const { secrets: _needed, ...rest } = config;
+  return {
+    ...rest,
+    name: `${config.name}-try`,
+    containers: config.containers.map((container) => ({ ...container, name: `${container.name}-try` })),
+    workers_dev: true,
+    routes: [],
+    triggers: { crons: [] },
+  };
 }
 
 export function withBuildValues(config, env, commit) {
@@ -72,7 +87,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(err.message);
     process.exit(1);
   }
-  const run = spawnSync("npx", ["--yes", "wrangler@4", "deploy", "--config", file, ...flags], {
+  const run = spawnSync("npx", ["--yes", WRANGLER, "deploy", "--config", file, ...flags], {
     stdio: "inherit",
   });
   process.exit(run.status ?? 1);

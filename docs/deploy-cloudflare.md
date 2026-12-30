@@ -44,22 +44,28 @@ times as long.
 ```
 npx wrangler login     # or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the shell
 export NEXT_PUBLIC_SUPABASE_URL=… NEXT_PUBLIC_SUPABASE_ANON_KEY=… NEXT_PUBLIC_APP_URL=https://app.altorank.co
-node cloudflare/deploy.mjs --try
-npx wrangler secret bulk settings.json --name altorank-app
-node cloudflare/deploy.mjs
+node cloudflare/deploy.mjs --secrets-file settings.json     # the first time
+node cloudflare/deploy.mjs                                  # from then on
 ```
 
 1. The `NEXT_PUBLIC_*` values are compiled into the image, so they have to be
    in the shell for every deploy.
-2. `--try` puts the app on a workers.dev address and leaves the domain and the
-   jobs alone. Look at it there first.
-3. The settings are those of the table in [deploy.md](deploy.md#environment-variables).
-   Every variable and secret of the Worker is handed to the app. Delete the file
-   afterwards.
-4. The last command attaches the domain in `cloudflare/wrangler.jsonc` and turns
-   the jobs on. **Without a terminal to ask in, Wrangler replaces an existing DNS
-   record for that name without a question.** Write the old record down first: it
-   is the way back.
+2. `settings.json` holds the settings of the table in
+   [deploy.md](deploy.md#environment-variables), as `{ "NAME": "value" }`. Every
+   variable and secret of the Worker is handed to the app. Delete the file
+   afterwards. Later changes: `npx wrangler secret put NAME --name altorank-app`.
+   A deploy stops when one that `secrets.required` lists in
+   `cloudflare/wrangler.jsonc` is missing: without the Stripe key the app starts
+   all the same, and asks nobody to pay.
+3. It attaches the domain in `cloudflare/wrangler.jsonc` and turns the jobs on.
+   **Without a terminal to ask in, Wrangler replaces an existing DNS record for
+   that name without a question.** Write the old record down first: it is the way
+   back.
+
+To see a version before anybody else does, add `--try`: it deploys a second app,
+`altorank-app-try`, on a workers.dev address, without the domain, the jobs or the
+settings. Delete it afterwards (`npx wrangler delete --name altorank-app-try`),
+since its container costs money too.
 
 For an install of your own, put your domain in `routes` and in
 `VERCEL_PROJECT_PRODUCTION_URL` (Next.js takes the address of social preview
