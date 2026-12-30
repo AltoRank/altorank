@@ -106,6 +106,10 @@ export function appSettings(env) {
 export class AppContainer extends DurableObject {
   /** True while the container is known to answer. Only in memory: a new object asks once. */
   answering = false;
+  /** True once this container has answered. Before that a refusal only means that it still starts. */
+  wasUp = false;
+  /** True while it refuses connections although it was up: told to stop, it only finishes its jobs. */
+  closed = false;
   starting = null;
   /** True once the object "versions" knows that this version has answered. */
   noted = false;
@@ -200,6 +204,7 @@ export class AppContainer extends DurableObject {
         await this.ctx.storage.delete(["retired", "silentSince"]);
         // Again: the alarm that ended a retired container has cleared this one.
         await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
+        this.wasUp = false;
         this.container.start({
           image: this.container.images.base,
           entrypoint: START_APP,
@@ -243,8 +248,11 @@ export class AppContainer extends DurableObject {
       // Read to the end: dropping the answer can end the connection under the next request.
       await res.arrayBuffer();
       this.answering = res.status < 500;
-    } catch {
+      this.wasUp ||= this.answering;
+      this.closed = false;
+    } catch (err) {
       this.answering = false;
+      this.closed = this.wasUp && err?.name !== "TimeoutError";
     }
     return this.answering;
   }
@@ -352,10 +360,13 @@ export class AppContainer extends DurableObject {
       return;
     }
     if (this.container.running) {
-      const since = (await this.ctx.storage.get("silentSince")) ?? Date.now();
-      await this.ctx.storage.put("silentSince", since);
-      if (Date.now() - since < STUCK_MS) return;
-      console.error(`container: no answer for ${STUCK_MS / MINUTE} minutes, replacing it`);
+      const since = await this.ctx.storage.get("silentSince");
+      if (!since) return this.ctx.storage.put("silentSince", Date.now());
+      // Cloudflare can stop a container for its own reasons, and nobody gets in
+      // while that one finishes its jobs. Two checks in a row are enough then.
+      if (!this.closed && Date.now() - since < STUCK_MS) return;
+      const why = this.closed ? "it was told to stop and takes no visitors" : `no answer for ${STUCK_MS / MINUTE} minutes`;
+      console.error(`container: ${why}, replacing it`);
       await this.container.destroy("no answer");
     }
     // It would start the image of another version, which has an object of its own.
@@ -425,10 +436,19 @@ export function forApp(request, url) {
   }
   headers.set("x-forwarded-host", url.host);
   headers.set("x-forwarded-proto", isLocal(url) ? url.protocol.slice(0, -1) : "https");
+  let body = request.body;
+  if (["GET", "HEAD"].includes(request.method)) {
+    // Some API clients send one all the same, or its length of 0. No route reads
+    // it, and a Request refuses to carry it.
+    body = null;
+    for (const name of ["content-length", "transfer-encoding"]) headers.delete(name);
+  } else if (body && !request.headers.has("content-length")) {
+    body = counted(body);
+  }
   return new Request(`http://${url.host}${url.pathname}${url.search}`, {
     method: request.method,
     headers,
-    body: request.body && !request.headers.has("content-length") ? counted(request.body) : request.body,
+    body,
     // Node wants this beside a body, for the tests. Cloudflare has no use for it.
     duplex: "half",
     redirect: "manual",

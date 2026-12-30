@@ -32,6 +32,10 @@ import worker, {
 } from "../../../../cloudflare/worker.mjs";
 
 const MINUTE = 60_000;
+/** What a request to an app that hangs ends with. One that has closed its port refuses instead. */
+const hangs = () => {
+  throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+};
 
 /** A container that answers as long as it runs, or does what `behave` says. */
 class FakeContainer {
@@ -212,6 +216,20 @@ describe("what a visitor gets back", () => {
   const url = new URL("https://app.altorank.co/callback");
   const redirect = (location: string) =>
     forVisitor(new Response(null, { status: 307, headers: { location } }), url).headers.get("location");
+
+  it("lets a GET through that brings a body or the length of none, as some API clients do", () => {
+    const url = "https://app.altorank.co/api/agent/v1/auth/whoami";
+    for (const method of ["GET", "HEAD"]) {
+      const request = new Request(url, { method, headers: { "content-length": "2", authorization: "Bearer key" } });
+      Object.defineProperty(request, "body", { value: new Blob(["{}"]).stream() });
+      const passed = forApp(request, new URL(url));
+      expect(passed.method).toBe(method);
+      expect(passed.body).toBeNull();
+      // Announced and not sent, it would be read from the next request on the connection.
+      expect(passed.headers.has("content-length")).toBe(false);
+      expect(passed.headers.get("authorization")).toBe("Bearer key");
+    }
+  });
 
   it("turns the app's own address into the public one", () => {
     expect(redirect("https://0.0.0.0:3000/articles?status=review")).toBe(
@@ -419,7 +437,7 @@ describe("the container", () => {
     const { object, container, storage } = cf.at("v1");
     await visit(cf, "https://app.altorank.co/a");
     container.behave = () => {
-      if (container.started.length === 1) throw new Error("no answer");
+      if (container.started.length === 1) hangs();
       return new Response("ok");
     };
     for (let minute = 0; minute < 5; minute++) {
@@ -440,7 +458,7 @@ describe("the container", () => {
     await visit(cf, "https://app.altorank.co/a");
     let silent = false;
     container.behave = () => {
-      if (silent) throw new Error("no answer");
+      if (silent) hangs();
       return new Response("ok");
     };
     for (const state of [true, true, true, true, false, true, true, true, true]) {
@@ -449,6 +467,41 @@ describe("the container", () => {
       await vi.advanceTimersByTimeAsync(MINUTE);
     }
     expect(container.destroyed).toEqual([]);
+  });
+
+  it("is replaced at the second check when Cloudflare has told it to stop and a job keeps it going", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare();
+    const { object, container } = cf.at("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    container.behave = () => {
+      if (container.started.length === 1) throw new Error("connection refused");
+      return new Response("ok");
+    };
+    await object.alarm();
+    expect(container.destroyed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await object.alarm();
+    expect(container.destroyed).toEqual(["no answer"]);
+    expect((await visit(cf, "https://app.altorank.co/b")).status).toBe(200);
+  });
+
+  it("has the five minutes too when it takes long to start, though it refuses until then", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare();
+    const { object, container } = cf.at("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    container.exit();
+    container.behave = () => {
+      throw new Error("connection refused");
+    };
+    void visit(cf, "https://app.altorank.co/b");
+    for (let minute = 0; minute < 5; minute++) {
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await object.alarm();
+    }
+    expect(container.destroyed).toEqual([]);
+    expect(container.started).toHaveLength(2);
   });
 
   it("is brought back by the check when its host went away", async () => {
