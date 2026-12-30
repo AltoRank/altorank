@@ -410,6 +410,7 @@ describe("the container", () => {
     deadly = true;
     await expect(worker.scheduled({ cron: "0 7 * * *" }, cf.env)).rejects.toThrow("connection lost");
     expect(container.asked.map((r) => new URL(r.url).pathname).slice(3)).toEqual(["/api/cron/generate"]);
+    expect(console.error).toHaveBeenLastCalledWith("cron /api/cron/generate -> no answer: connection lost");
   });
 
   it("is replaced after five minutes without an answer, not before", async () => {
@@ -880,6 +881,15 @@ describe("the scheduled jobs", () => {
     const [asked] = cf.at("v1").container.asked;
     expect(new URL(asked.url).pathname).toBe("/api/cron/generate");
     expect(asked.headers.get("x-cron-secret")).toBe("s3cret");
+    expect(console.log).toHaveBeenLastCalledWith("cron /api/cron/generate -> 200 ok");
+  });
+
+  it("leave an error in the log when their route refuses or fails", async () => {
+    const cf = cloudflare();
+    cf.at("v1").container.behave = (request) =>
+      request.url.endsWith("/signin") ? new Response("ok") : Response.json({ error: "no database" }, { status: 500 });
+    await worker.scheduled({ cron: "0 7 * * *" }, cf.env);
+    expect(console.error).toHaveBeenLastCalledWith('cron /api/cron/generate -> 500 {"error":"no database"}');
   });
 
   it("do nothing without a route or a secret, and say so", async () => {

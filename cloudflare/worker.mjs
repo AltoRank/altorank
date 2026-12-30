@@ -503,10 +503,16 @@ const worker = {
       console.error(`cron: CRON_SECRET is not set; ${path} would reject the call`);
       return;
     }
-    const res = await named(env, liveVersion(env)).fetch(
-      new Request(`http://localhost:3000${path}`, { headers: { "x-cron-secret": env.CRON_SECRET } }),
-    );
-    console.log(`cron ${path} -> ${res.status} ${(await res.text()).slice(0, 500)}`);
+    const call = new Request(`http://localhost:3000${path}`, { headers: { "x-cron-secret": env.CRON_SECRET } });
+    try {
+      const res = await named(env, liveVersion(env)).fetch(call);
+      const line = `cron ${path} -> ${res.status} ${(await res.text()).slice(0, 500)}`;
+      if (res.ok) console.log(line);
+      else console.error(line);
+    } catch (err) {
+      console.error(`cron ${path} -> no answer: ${err.message}`);
+      throw err;
+    }
   },
 };
 

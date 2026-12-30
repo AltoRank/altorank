@@ -270,6 +270,9 @@ exits 0 rather than failing every run. Set the `APP_URL` repository
 *variable* to your deployment's origin. Only `AltoRank/altorank` itself falls
 back to the hosted URL; in any other repository the workflows refuse to run
 without `APP_URL`, so a fork never sends its secret to someone else's server.
+GitHub leaves scheduled workflows off in a fork until you enable them in the
+*Actions* tab, and switches them off in a public repository after 60 days without
+activity.
 
 This repository is public and so are its Actions logs, so the workflows
 print only the HTTP status and counts (drafts generated, articles published,

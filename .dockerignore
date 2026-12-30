@@ -12,6 +12,8 @@
 **/.dev.vars*
 settings.json
 cloudflare/settings.json
+# Written anew by each deploy: with it, no image could reuse the build before.
+cloudflare/wrangler.deploy.json
 coverage
 apps/web/coverage
 **/playwright-report

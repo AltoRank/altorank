@@ -47,7 +47,8 @@ It needs:
 - the database: [deploy.md](deploy.md#supabase-project-setup) up to the sign-in addresses.
 
 ```
-npx wrangler login     # or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the shell
+npx wrangler login     # or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the shell; the token
+                       # needs the template "Edit Cloudflare Workers" and Account > Containers > Edit
 export NEXT_PUBLIC_SUPABASE_URL=… NEXT_PUBLIC_SUPABASE_ANON_KEY=… NEXT_PUBLIC_APP_URL=https://app.altorank.co
 node cloudflare/deploy.mjs --secrets-file settings.json     # the first time
 node cloudflare/deploy.mjs                                  # from then on
@@ -83,9 +84,10 @@ app that is an up-to-date `main`.
    down before.
 4. Set `CRON_SECRET` (a repository secret) and `APP_URL` (a repository variable) for
    the two GitHub workflows that add the hourly publish runs and three more generate
-   runs ([deploy.md](deploy.md#the-github-actions-cron-fallback)). Without them the app
-   publishes once a day at 09:00 UTC, and a site whose publish time is later than that
-   never publishes.
+   runs ([deploy.md](deploy.md#the-github-actions-cron-fallback)). In a fork, first enable the two in the Actions tab; in a public repository GitHub
+   switches them off again after 60 days without activity. Without them the app
+   publishes once a day at 09:00 UTC, and articles that are queued without a date never
+   go out on a site whose publish time is later than that.
 5. If the app ran on Vercel, switch its Cron Jobs off there and disconnect the
    repository. Vercel calls its own deployment, whatever the domain points to, and
    every job would run twice on the same database.
@@ -107,6 +109,16 @@ For an install of your own, change `cloudflare/wrangler.jsonc`:
   App Store. Don't make values up: any Stripe key turns billing on;
 - for a database outside Europe, `JURISDICTION`, and the `locationHint` in
   `cloudflare/worker.mjs`.
+
+### The log
+
+`npx wrangler tail altorank-app` shows it live, and *Workers & Pages → altorank-app →
+Observability* keeps it for seven days: every request, one line per job with its answer
+(`cron /api/cron/publish -> 200 …`, an error when the job failed), and `app: …` for what
+the app prints. Cloudflare stores nothing that a container in the EU jurisdiction prints
+(seen on 2026-12-30, not documented), so the app writes to files in the container and the
+Worker copies what is new every minute, without mail addresses. Lines from the last
+minute before a container ends can be missing.
 
 ### What a deploy does
 

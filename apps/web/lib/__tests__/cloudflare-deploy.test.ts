@@ -63,6 +63,13 @@ describe("node cloudflare/deploy.mjs", () => {
     expect(config.vars.VERCEL_GIT_COMMIT_SHA).toBe(git("rev-parse", "HEAD").trim());
   });
 
+  it("says which commit goes live, and when that one is not in main", () => {
+    const commit = git("rev-parse", "HEAD").slice(0, 8);
+    expect(deploy().said).toContain(`Deploying commit ${commit}, which is not in origin/main`);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    expect(deploy().said).toMatch(new RegExp(`Deploying commit ${commit}$`, "m"));
+  });
+
   it("refuses changes that are in no commit, and names them", () => {
     writeFileSync(path.join(folder, "half-done.ts"), "");
     const { code, said, args } = deploy();

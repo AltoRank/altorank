@@ -93,6 +93,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const written = readConfig(readFileSync(path.join(here, "wrangler.jsonc"), "utf8"));
   const file = path.join(here, "wrangler.deploy.json");
   const commit = process.env.WORKERS_CI_COMMIT_SHA || git("rev-parse", "HEAD");
+  const branches = git("branch", "--remotes", "--contains", commit || "HEAD", "--format=%(refname:short)").split("\n");
   try {
     // Cloudflare's own builds start from a commit, and installing may touch a file.
     const changed = trial || process.env.WORKERS_CI_COMMIT_SHA ? "" : git("status", "--porcelain");
@@ -101,6 +102,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } catch (err) {
     console.error(err.message);
     process.exit(1);
+  }
+  if (commit) {
+    const note = branches.includes("origin/main") ? "" : ", which is not in origin/main as this checkout knows it";
+    console.log(`${trial ? "Trying" : "Deploying"} commit ${commit.slice(0, 8)}${note}`);
   }
   const off = OPTIONAL.filter((name) => !process.env[name]?.trim());
   if (off.length) console.log(`Not set, so what they switch on stays off: ${off.join(", ")}`);
