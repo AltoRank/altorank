@@ -83,17 +83,36 @@ describe("the crawl behind a refusing host", () => {
   // next has others, and needs two of them to know.
   it("reads a page, is refused on the next four, stops and leaves the site in doubt", async () => {
     const links = Array.from({ length: 12 }, (_, i) => `<a href="https://acme.example/${i}">${i}</a>`).join("");
-    for (const answer of [() => new Response("no", { status: 403 }), () => Promise.reject(dropped)]) {
+    // In a first look the page is the homepage, which the site check has read already.
+    for (const [answer, seedHtml] of [[() => new Response("no", { status: 403 }), null], [() => Promise.reject(dropped), null], [() => new Response("no", { status: 403 }), HTML + links]] as const) {
       resetHostCircuit();
-      let n = 0;
+      let n = seedHtml ? 1 : 0;
       globalThis.fetch = (async () => { n += 1; return n === 1 ? new Response(HTML + links, { headers: { "content-type": "text/html" } }) : answer(); }) as typeof fetch;
-      const pages = await crawlSite("https://acme.example", 20, 1, 0);
+      const pages = await crawlSite("https://acme.example", 20, 1, 0, { seedHtml });
       expect(usablePages(pages)).toHaveLength(1);
       expect(pages).toHaveLength(5);
-      expect(n).toBe(8); // the page, and four refused ones, three of them under both names
+      expect(n).toBe(10); // the page, four refused ones, three of them under both names, and the page once more
       expect(refusing("https://acme.example/")).toBe(false);
       expect(doubtAbout("acme.example")).toBe(3);
     }
+  });
+
+  // Sign in, wishlist and cart come first, orders and the search last: the page furthest from the closed ones is closed too.
+  it("reads a shop whose closed pages stand at both ends of its menu", async () => {
+    const open = Array.from({ length: 8 }, (_, i) => `/coffee-${i}`);
+    const menu = ["/customer/login", "/checkout/cart", "/wishlist", ...open, "/sales/guest", "/catalogsearch/advanced"];
+    const page = HTML + menu.map((path) => `<a href="https://acme.example${path}">x</a>`).join("");
+    const asked: Array<{ pathname: string; at: number }> = [];
+    globalThis.fetch = (async (url: string) => {
+      const { pathname } = new URL(url);
+      asked.push({ pathname, at: Date.now() });
+      return pathname === "/" || open.includes(pathname) ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("no", { status: 403 });
+    }) as typeof fetch;
+    expect(usablePages(await crawlSite("https://acme.example", 20, 1, 20))).toHaveLength(1 + open.length);
+    // The page that settled it is asked for with the pause that every other gets.
+    expect(asked.filter(({ pathname }) => pathname === "/")).toHaveLength(2);
+    const pauses = asked.flatMap(({ pathname, at }, i) => (i && pathname !== asked[i - 1].pathname ? [at - asked[i - 1].at] : []));
+    expect(Math.min(...pauses)).toBeGreaterThanOrEqual(15);
   });
 });
 
@@ -153,27 +172,26 @@ describe("a site that refuses only one file", () => {
   const no = (status: number, headers: Record<string, string> = {}) => () => new Response("no", { status, headers });
 
   it("is crawled all the same", async () => {
-    for (const file of ["/llms.txt", "/sitemap.xml", "/robots.txt"]) {
-      site({ [file]: no(403) });
-      const fetcher = recordingFetcher();
-      await runAgentReadiness("acme.example", fetcher);
-      expect(refusing("https://acme.example/"), file).toBe(false);
-      const pages = await crawlSite("https://acme.example", 10, 2, 0, { seedHtml: fetcher.resources.get("https://acme.example/")!.body });
-      expect(usablePages(pages), file).toHaveLength(4);
+    for (const answer of [no(403), no(403, { "cf-mitigated": "challenge" }), no(202), no(405, { "x-amzn-waf-action": "captcha" })]) {
+      for (const file of ["/llms.txt", "/sitemap.xml", "/robots.txt"]) {
+        resetHostCircuit();
+        site({ [file]: answer });
+        const fetcher = recordingFetcher();
+        await runAgentReadiness("acme.example", fetcher);
+        expect(refusing("https://acme.example/"), file).toBe(false);
+        const pages = await crawlSite("https://acme.example", 10, 2, 0, { seedHtml: fetcher.resources.get("https://acme.example/")!.body });
+        expect(usablePages(pages), file).toHaveLength(4);
+      }
     }
   });
 
-  it("is left alone when the answer is a rate limit or a bot check", async () => {
-    const challenge = no(403, { "cf-mitigated": "challenge" }), captcha = no(405, { "x-amzn-waf-action": "captcha" });
-    for (const [kind, first, second] of [
-      ["rate", no(429), no(429)], ["rate", no(429), no(403)], ["challenge", challenge, no(403)], ["challenge", no(429), challenge],
-      ["challenge", no(202), no(202)], ["challenge", captcha, captcha],
-    ] as const) {
+  it("is left alone when the answer is a rate limit", async () => {
+    for (const second of [no(429), no(403)]) {
       resetHostCircuit();
       let n = 0;
-      const asked = site({ "/llms.txt": () => (n++ ? second : first)() });
+      const asked = site({ "/llms.txt": () => (n++ ? second : no(429))() });
       await runAgentReadiness("acme.example");
-      expect(refusalKind("https://acme.example/")).toBe(kind);
+      expect(refusalKind("https://acme.example/")).toBe("rate");
       expect(asked.filter((path) => path === "/")).toHaveLength(1);
     }
   });
@@ -327,7 +345,7 @@ describe("how a host refused us", () => {
   // browser. It was read as the page: "280 technical issues on 40 pages".
   it.each([
     [202, {}], [202, { "x-amzn-waf-action": "challenge" }], [405, { "x-amzn-waf-action": "captcha" }],
-    [202, { "sg-captcha": "challenge" }], [403, { "cf-mitigated": "challenge" }],
+    [202, { "sg-captcha": "challenge" }], [405, { "sg-captcha": "challenge" }], [403, { "cf-mitigated": "challenge" }],
   ])("knows a waiting page for a bot check: %i %o", async (status, headers) => {
     expect(turnsAway(res(status, headers))).toBe(true);
     expect(refusalOf(res(403), res(status, headers))).toBe("challenge");
@@ -338,6 +356,19 @@ describe("how a host refused us", () => {
   it("takes no other answer for a refusal", () => {
     for (const status of [200, 301, 401, 404, 405, 410, 500, 503]) expect(turnsAway(res(status)), String(status)).toBe(false);
     expect(turnsAway(res(200, { "x-amzn-waf-action": "allow" }))).toBe(false);
+    expect(turnsAway(res(500, { "retry-after": "60" }))).toBe(false);
+  });
+
+  // Wordfence blocks with a 503 and says for how long. Varnish says five seconds
+  // when a page has failed behind it: that is the page's own error, like one
+  // without a time.
+  it.each([["60", true], ["6", true], ["5", false], [undefined, false], ["Wed, 30 Dec 2026 12:00:00 GMT", false]])("takes a 503 for one when it says to come back later: in %s", async (seconds, away) => {
+    const answer = () => res(503, seconds ? { "retry-after": seconds } : {});
+    expect(turnsAway(answer())).toBe(away);
+    const agents: string[] = [];
+    const { refused } = await askSite("https://acme.example/a", "own", async (_, agent) => (agents.push(agent), answer()));
+    expect(refused).toEqual(away ? { at: "https://acme.example/a", kind: "refused" } : null);
+    expect(agents).toEqual(away ? ["own", FALLBACK_UA] : ["own"]);
   });
 
   it("does not crawl a waiting page", async () => {

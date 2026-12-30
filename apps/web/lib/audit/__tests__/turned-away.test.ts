@@ -148,6 +148,38 @@ describe("a folder that turns us away", () => {
     }
   });
 
+  // Its newest posts are for members, and the site has more pages than a run may
+  // ask for: a blog that waited behind all of them was never read, on any night.
+  it.each([1, 3, 4])("waits for the doubt about the site to pass, and not for the rest of a long one, %i at a time", (readers) => {
+    for (const newest of [3, 4, 7]) {
+      for (const before of [0, 9]) {
+        resetHostCircuit();
+        const site = [...top(1, before), ...inFolder("/blog", 20), ...top(before + 1, 90)];
+        const { read } = run(site, (p) => p.startsWith("/blog") && Number(p.split("-")[1]) <= newest, { readers, cap: 60 });
+        expect(read.filter((p) => p.startsWith("/blog")), `${newest} closed, after ${before} pages`).toHaveLength(20 - newest);
+      }
+    }
+  });
+
+  // The third to the fifth post are closed, and so is the oldest, which stands
+  // furthest from them. Two other pages turned the crawl away a moment ago.
+  it("is settled at once by a page of its own when it is one refusal from closed", () => {
+    for (const readBefore of [[], ["/blog/part-9"]]) {
+      resetHostCircuit();
+      for (const p of top(1, 2)) rememberWord(SITE + p, refusal(p));
+      const closed = [...top(1, 2), ...[3, 4, 5, 20].map((n) => `/blog/part-${n}`)];
+      const { again, read } = run([...top(1, 2), ...inFolder("/blog", 20), ...top(3, 90)], (p) => closed.includes(p), { readBefore });
+      expect(again).toEqual(readBefore.length ? [] : ["/blog/part-1"]);
+      expect(read.filter((p) => p.startsWith("/blog"))).toHaveLength(16);
+    }
+  });
+
+  it("is settled by the page furthest from the closed ones when none of its own has answered", () => {
+    const closed = [1, 2, 3, 4, 20].map((n) => `/blog/part-${n}`);
+    const { read } = run([...inFolder("/blog", 20), ...top(1, 90)], (p) => closed.includes(p));
+    expect(read.filter((p) => p.startsWith("/blog"))).toHaveLength(15);
+  });
+
   it("goes on being read when only its first pages are closed", () => {
     const closed = (p: string) => p.startsWith("/blog") && Number(p.split("-")[1]) <= 12;
     expect(run(inFolder("/blog", 40), closed).read).toHaveLength(28);
@@ -249,6 +281,17 @@ describe("the page to ask for in doubt", () => {
     const away = new TurnedAway();
     const list = after(away, 3, [...queued(...top(1, 6)), ...top(1, 9).map((p) => ({ url: `https://docs.example${p}` }))]);
     expect(list[away.next(list, 40)].url).toBe(`${SITE}/page-6`);
+  });
+
+  // In a ban the folder's next page would be refused too, and say nothing about the site.
+  it("is one of the site in doubt even when a folder is one refusal from closed", () => {
+    const away = new TurnedAway();
+    const list = queued(...inFolder("/blog", 9), ...top(1, 9));
+    away.next(list, 40);
+    away.told(list[0].url, 200, null);
+    for (const { url } of list.slice(1, 5)) away.told(url, 403, { at: url, kind: "refused" });
+    const rest = list.slice(5);
+    expect(rest[away.next(rest, 40)].url).toBe(`${SITE}/page-9`);
   });
 
   it("is as far from what is under way", () => {

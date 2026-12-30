@@ -119,18 +119,22 @@ export async function crawlSite(
 
   while (queue.length > 0 && results.length < maxPages) {
     const at = away.next(queue, maxPages - results.length);
+    // One more refusal would close the site, and a shop may have closed pages
+    // at both ends of its menu. A page that has answered says whether it is
+    // more than those.
+    const again = at < 0 ? away.witness(queue) : null;
     // What is left is closed to us, or may be. That is for whoever reads the
     // site next to settle, who finds it in doubt: its list may have pages that
     // this one had not. What was read is real.
-    if (at < 0) break;
-    const [item] = queue.splice(at, 1);
+    if (at < 0 && !again) break;
+    const [item] = again ? [{ url: again, depth: 0 }] : queue.splice(at, 1);
 
     try {
       const start = Date.now();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
 
-      const seeded = item.depth === 0 && opts.seedHtml && normalizeUrl(item.url) === normalizeUrl(base.href);
+      const seeded = !again && item.depth === 0 && opts.seedHtml && normalizeUrl(item.url) === normalizeUrl(base.href);
       const { res, refused } = seeded
         ? { res: new Response(opts.seedHtml as string, { status: 200, headers: { "content-type": "text/html" } }), refused: null }
         : await fetchPage(item.url, controller.signal);
@@ -141,6 +145,10 @@ export async function crawlSite(
       // A refusal after the site had been answering is recorded, without the
       // words of its error page: they are not the site's.
       away.told(item.url, res.status, refused);
+      if (again) {
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue; // read before
+      }
       if (refused && results.length) {
         results.push({
           url: item.url, status: res.status, title: "", metaDescription: "",
@@ -185,6 +193,7 @@ export async function crawlSite(
           const r = await fetchLenient(item.url, { userAgent: CRAWLER_UA, timeoutMs: 10_000 });
           const loadTimeMs = Date.now() - start;
           away.told(item.url, r.status, null);
+          if (again) continue;
           if ((r.headers["content-type"] ?? "").includes("text/html")) {
             const parsed = parseHtml(r.body, item.url, base.origin, r.url);
             results.push({ url: item.url, status: r.status, loadTimeMs, tlsUnverified: true, finalUrl: r.url, ...parsed });
@@ -199,6 +208,7 @@ export async function crawlSite(
       }
       // A closed connection is a refusal without a status.
       away.told(item.url, 0, isDroppedConnection(err) ? { at: item.url, kind: "dropped" } : null);
+      if (again) continue;
       // Status 0 is "we never got a response". Keep the reason: the
       // difference between a TLS error and a timeout is what the owner needs.
       results.push({

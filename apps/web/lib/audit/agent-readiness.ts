@@ -197,11 +197,11 @@ export async function fetchResource(
       throw err;
     });
     // One more try the way the wizard's reader asks - once. Refused again: a
-    // bot check, a rate limit or a refused homepage is the host's rule, and the
-    // run goes quiet on it. A plain 403 for one file is only about that file as
-    // long as the homepage answers: storage such as S3 gives it for files that
-    // do not exist, and closing the host on it left the crawl of such a site
-    // with one page.
+    // rate limit or a refused homepage is the host's rule, and the run goes
+    // quiet on it. A 403 or a bot check for one file is only about that file as
+    // long as the homepage answers: storage such as S3 gives a 403 for files
+    // that do not exist, and closing the host on it left the crawl of such a
+    // site with one page.
     if (turnsAway(res)) {
       // Read before anything else is asked: a request that then takes the rest
       // of the time must not turn this refusal into "did not answer".
@@ -212,7 +212,7 @@ export async function fetchResource(
       const answered = isSiteAnswer(again.status);
       res = answered ? again : refusal;
       if (!answered) {
-        const settled = new URL(url).href === homepage || refusalOf(refusal, again) !== "refused";
+        const settled = new URL(url).href === homepage || refusalOf(refusal, again) === "rate";
         const home = settled ? refusal : await ask(homepage, USER_AGENT).catch(() => refusal);
         if (turnsAway(home)) noteRefusal(url, Date.now(), refusalOf(refusal, again, home));
       }

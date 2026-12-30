@@ -285,6 +285,8 @@ NOT_REQUESTED = -1  # the status of a file we did not ask for, having just been 
 
 def turns_away(status: int, headers: dict) -> bool:
     """Whether an answer turns us away: by its status, or by the header of a bot check."""
+    if status == 503 and any(name.lower() == "retry-after" and value.isdigit() and int(value) > 5 for name, value in headers.items()):
+        return True
     return status in REFUSED or any(
         name.lower() in BOT_CHECK_HEADERS and re.search("challenge|captcha", value) for name, value in headers.items())
 

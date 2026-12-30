@@ -408,7 +408,8 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
   const homepage = async () => (home ??= await file(`${origin}/`));
   // Two in a row are enough where the crawl has left the site in doubt
   // (lib/audit/turned-away.ts), whatever a cache says for its homepage.
-  const closed = () => doubtAbout(hostOf(origin) ?? origin) >= IN_DOUBT && refusals.length >= CLOSED - IN_DOUBT;
+  const inDoubt = () => doubtAbout(hostOf(origin) ?? origin) >= IN_DOUBT;
+  const closed = () => inDoubt() && refusals.length >= CLOSED - IN_DOUBT;
   const fallback = opts.fallback !== false && !opts.sitemaps?.length;
 
   const result: SiteUrlRead = { urls: [], source: "none", sitemapUrl: null, blogRootUrl: null, truncated: false };
@@ -479,7 +480,8 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
         break;
       }
       childrenLeft--;
-      await walk(child.loc, depth + 1, fromPostList || isPostListName(child.loc));
+      // A file of the index that does not come leaves the list short, too.
+      if (!(await walk(child.loc, depth + 1, fromPostList || isPostListName(child.loc)))) result.truncated = true;
       if (refusals.length >= REFUSED_IN_A_ROW || closed()) break;
     }
     return true;
@@ -489,6 +491,7 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
     if (seen.size >= maxUrls) break;
     const answered = await walk(root, 0, isPostListName(root));
     turnedAway ||= refusals.length > 0;
+    if (!answered && !probing) result.truncated = true;
     // Probing conventional paths: the first that answers is the sitemap. The
     // rest are usually the same file under another name, and every probe is
     // one more request against a host that may be counting.
@@ -544,6 +547,12 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
     page = nextPageOf(html, page);
   }
   if (!seen.size && closed()) return turnedAwayBy(refusals.at(-1)!);
+  // No list of pages, going by files that may have been read before the crawl
+  // met a ban. The homepage says whether the site still answers.
+  if (!seen.size && inDoubt() && !outOfTime()) {
+    const { refused: now } = await (opts.get ?? plainGet)(`${origin}/`, timeoutMs).catch(() => ({ refused: undefined }));
+    if (now) return turnedAwayBy({ ...now, at: `${origin}/` });
+  }
   if (seen.size) result.source = "blog_index";
   result.urls = [...seen.values()];
   return result;

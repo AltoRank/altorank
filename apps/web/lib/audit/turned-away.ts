@@ -10,9 +10,10 @@
 //
 // Each part of a site, its host and the first folder of an address, has one
 // count: a refused page adds one, an answered page takes one off. From three
-// on the part is in doubt. A folder in doubt goes to the back of the list, and
-// what is asked for next is the page furthest from those that turned us away:
-// a cart and an account stand side by side in every sitemap.
+// on the part is in doubt. A folder in doubt goes to the back of the list until
+// the host has no count left, no longer: the rest of a site may be more than a
+// run can read. What is asked for next is the page furthest from those that
+// turned us away: a cart and an account stand side by side in every sitemap.
 //
 // At five the part is closed for this run, and the fifth has to be a page that
 // has answered before, where there is one: in the crawl a minute ago, on an
@@ -136,14 +137,19 @@ export class TurnedAway {
     const spokenFor = new Set([...this.witnesses().keys(), ...pages.filter((page) => page.answered).flatMap((page) => this.about(page.url))]);
     const open = pages.filter((page) => page.answered || !this.about(page.url).some((part) => worst(part) === CLOSED - 1 && spokenFor.has(part)));
 
+    // A folder that is one refusal from closed, while its host is out of doubt, is settled now, for the same reason.
+    const last = pages.find((page) => !this.count(page.host) && this.count(page.folder) === CLOSED - 1 && spokenFor.has(page.folder));
+    if (last) return open.find((page) => page.folder === last.folder)?.i ?? -1;
+
     // What turned the crawl away a moment ago comes last: it would tell us nothing new.
-    const best = least(open, (page) => this.refused.has(page.url), (page) => inDoubt(page.folder));
+    const best = least(open, (page) => this.refused.has(page.url), (page) => this.count(page.host) > 0 && inDoubt(page.folder));
     if (!best.length) return -1;
     const [{ i: first, host, folder }] = best;
     if (!inDoubt(host) && !inDoubt(folder)) return first;
     const taken = [...this.refused, ...underWay].flatMap((url) => this.places.get(url) ?? []);
     const nearness = (url: string) => -Math.min(...taken.map((place) => Math.abs(place - this.places.get(url)!)));
-    return least(best.filter((page) => page.host === host), (page) => worst(page.folder), (page) => nearness(page.url))[0].i;
+    const alike = best.filter((page) => (inDoubt(host) ? page.host === host : page.folder === folder));
+    return least(alike, (page) => worst(page.folder), (page) => nearness(page.url))[0].i;
   }
 
   /** Notes the addresses that are new to the list: where they stand, and what they said before. They are at its end. */
@@ -173,13 +179,13 @@ export class TurnedAway {
 
   /**
    * The page to ask for once more when `next` has none, may ask for more and
-   * nothing is under way: one more refusal would close a part of the site, and
+   * nothing is under way: one more refusal would close this part of the site, and
    * a page that has answered can say whether it is more than the pages. Null
    * when all is said.
    */
   witness(queue: ReadonlyArray<{ url: string }>): string | null {
     const witnesses = this.witnesses();
-    const part = queue.flatMap(({ url }) => (this.closed(url) ? [] : this.about(url))).find((part) => witnesses.has(part));
+    const part = queue.flatMap(({ url }) => (this.closed(url) ? [] : this.about(url))).find((part) => this.count(part) === CLOSED - 1 && witnesses.has(part));
     if (!part) return null;
     this.askedAgain.set(witnesses.get(part)!, part);
     return witnesses.get(part)!;

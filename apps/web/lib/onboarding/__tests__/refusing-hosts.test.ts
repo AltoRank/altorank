@@ -158,7 +158,7 @@ describe("a first look at a site", () => {
 
   it("stops at one that bans us during the crawl, as soon as the page step has seen it too", async () => {
     const run = await simulate({ refuse: banAfter(20) });
-    expect(run.asked).toHaveLength(31); // 23
+    expect(run.asked).toHaveLength(32); // 23
     // A page, one that the crawl had read, and whether it is a Shopify store behind its bot wall.
     expect(run.pageStep.filter((a) => a.status === 403).map((a) => a.path)).toEqual(["/pricing", "/", "/", "/robots.txt"]);
     expect(run).toMatchObject({ checked: 0, line: { status: "skipped", detail: refusalLine("refused") } });

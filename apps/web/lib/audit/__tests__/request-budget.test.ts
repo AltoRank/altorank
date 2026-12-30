@@ -38,8 +38,9 @@ describe("crawlSite against a host that counts requests", () => {
     const pages = await crawlSite("https://packhub.io", 40, 2, 0);
     expect(usablePages(pages)).toHaveLength(3);
     // 3 answered, then four pages were refused, the first three of them under
-    // both names. There it stopped, and nine pages were not asked for.
-    expect(host.requests()).toBe(3 + 7);
+    // both names, and so was one of those that had answered. There it stopped,
+    // and nine pages were not asked for.
+    expect(host.requests()).toBe(3 + 7 + 2);
     expect(pages.map((p) => p.status)).toEqual([200, 200, 200, 403, 403, 403, 403]);
   });
 

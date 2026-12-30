@@ -26,3 +26,15 @@ it("reads a site with a broken certificate to its end, though it closes every ot
   expect(pages).toHaveLength(17);
   expect(pages.filter((p) => p.tlsUnverified)).toHaveLength(9);
 });
+
+it("keeps each page once, also the one that it asks for again when others close the connection", async () => {
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(url);
+    const closed = Number(/\d+$/.exec(url)?.[0] ?? 0) > 1;
+    throw Object.assign(new TypeError("fetch failed"), { cause: { code: closed ? "UND_ERR_SOCKET" : "UNABLE_TO_VERIFY_LEAF_SIGNATURE" } });
+  }) as typeof fetch;
+  const read = (await crawlSite("https://acme.example", 20, 1, 0)).filter((p) => p.tlsUnverified).map((p) => p.url);
+  expect(asked.filter((url) => url === read[0]).length).toBeGreaterThan(1);
+  expect(read).toEqual(["https://acme.example/", "https://acme.example/0", "https://acme.example/1"]);
+});

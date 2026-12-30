@@ -17,7 +17,7 @@
 // Free: a page fetch, no model and no search-data call.
 
 import { crawlSite, isDroppedConnection, usablePages } from "./crawler";
-import { REFUSED_STATUSES } from "./host-circuit";
+import { clearRefusal, REFUSED_STATUSES } from "./host-circuit";
 
 export type SiteReach =
   | { ok: true }
@@ -29,6 +29,7 @@ export async function siteReach(domain: string): Promise<SiteReach> {
   // Refused: the run has a fallback for that; see the header.
   if (!home || usablePages([home]).length > 0 || REFUSED_STATUSES.has(home.status)) return { ok: true };
   if (home.status > 0) {
+    clearRefusal(`https://${domain}`); // "Try again" asks the site, not our memory of it
     return {
       ok: false,
       why: `HTTP ${home.status}`,

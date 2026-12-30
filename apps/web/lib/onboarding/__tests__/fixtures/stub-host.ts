@@ -121,18 +121,29 @@ export function banAfter(limit: number, { windowMs = 40_000, already = 0, by = 4
   };
 }
 
-/** Enough Supabase for a run's reads, and a `site_pages` that keeps what is written to it, column by column. */
-export function pagesDb() {
+/**
+ * Enough Supabase for a run's reads, and a `site_pages` that keeps what is
+ * written to it, column by column. `fails`: the error a statement comes back with.
+ */
+export function pagesDb({ fails }: { fails?: (rows: Record<string, unknown>[]) => string | false } = {}) {
   const pages = new Map<string, Record<string, unknown>>();
+  /** The rows of every statement, in their order. */
+  const written: Record<string, unknown>[] = [];
   const from = (table: string): unknown => {
+    let columns: string[] | null = null; // all of them
+    const picked = (row: Record<string, unknown>) => (columns ? Object.fromEntries(columns.map((name) => [name, row[name] ?? null])) : row);
     const self: unknown = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (ok: (v: unknown) => unknown, no: (e: unknown) => unknown) => Promise.resolve({ data: table === "site_pages" ? [...pages.values()] : [], error: null, count: 0 }).then(ok, no);
+        if (prop === "then") return (ok: (v: unknown) => unknown, no: (e: unknown) => unknown) => Promise.resolve({ data: table === "site_pages" ? [...pages.values()].map(picked) : [], error: null, count: 0 }).then(ok, no);
+        if (prop === "select" && table === "site_pages") return (names = "*") => ((columns = names === "*" ? null : names.split(",").map((name: string) => name.trim())), self);
         if (prop === "single" || prop === "maybeSingle") return async () => ({ data: table === "workspaces" ? { domain: DOMAIN } : null, error: null });
         if (prop === "upsert" && table === "site_pages") {
           return async (rows: Record<string, unknown>[], opts: { ignoreDuplicates?: boolean }) => {
             // As PostgREST does: one statement, one set of columns.
             if (new Set(rows.map((r) => Object.keys(r).sort().join())).size > 1) return { error: { message: "All object keys must match" } };
+            const message = fails?.(rows);
+            if (message) return { error: { message } };
+            written.push(...rows);
             for (const r of rows) if (!opts.ignoreDuplicates || !pages.has(String(r.url))) pages.set(String(r.url), { ...pages.get(String(r.url)), ...r });
             return { error: null };
           };
@@ -142,5 +153,5 @@ export function pagesDb() {
     });
     return self;
   };
-  return { client: { from } as never, pages };
+  return { client: { from } as never, pages, written };
 }

@@ -17,6 +17,8 @@ afterEach(() => { globalThis.fetch = original; resetHostCircuit(); });
 
 const PAGE_STEP: SyncOptions = { techChecks: true, skipUnchanged: false, maxPages: 40, concurrency: 1 };
 const NIGHTLY: SyncOptions = { concurrency: 1 };
+/** As the nightly job asks: with the findings, which it takes over from the first look. */
+const NIGHT: SyncOptions = { ...NIGHTLY, techChecks: true };
 
 async function read(rules: HostRules, opts = PAGE_STEP, db = pagesDb()) {
   resetHostCircuit();
@@ -105,6 +107,21 @@ describe("a page that is refused", () => {
     });
   });
 
+  // One or two are too few to doubt the site, and no fault of these pages.
+  it("is no finding about a cart or a checkout, which shops close to readers on purpose", async () => {
+    const open = ["/", "/about", "/services", "/contact", "/news", "/prices", "/cartoons"];
+    for (const opts of [PAGE_STEP, NIGHT]) {
+      for (const [closed, found] of [[["/it/cart"], []], [["/checkout", "/my-account/orders"], []], [["/cart", "/team"], ["/team"]]]) {
+        serve([...closed, ...open].map((path) => ORIGIN + path), (url) => (closed.includes(new URL(url).pathname) ? 403 : 200));
+        const db = pagesDb();
+        const { leftOut } = await syncSitePages(db.client, "ws1", DOMAIN, opts);
+        expect([...db.pages.values()].filter((p) => p.status === 403).map((p) => p.path)).toEqual(found);
+        const n = closed.length - found.length;
+        expect(leftOut).toEqual([{ who: null, kind: "refused", refused: n, pages: n, onPurpose: true }]);
+      }
+    }
+  });
+
   it("is a finding on a site that lets only AltoRankBot in", async () => {
     const { summary } = await read({ missing: 403, refuse: ({ agent }) => !isAltoRankBot(agent) && 403 });
     expect(summary).toMatchObject({ fetched: 39, failed: 1, leftOut: [] });
@@ -142,6 +159,15 @@ describe("more than two refused pages", () => {
     const { summary } = await read({ refuse: closedPosts(from, from + 11) }, { ...PAGE_STEP, maxPages: 60 });
     expect(summary).toMatchObject({ fetched: 38, failed: 1, truncated: false, leftOut: [{ who: null, kind: "refused", refused, pages: 12 }] });
     expect(refusing(ORIGIN)).toBe(false);
+  });
+
+  // On such a site none of its other posts was read, on any night.
+  it.each([["the first look", PAGE_STEP, 3], ["a night", { ...NIGHT, maxPages: 60 }, 4]] as const)("at the head of a blog do not cost the rest of it, on a site with more pages than %s reads", async (_, opts, closed) => {
+    const posts = Array.from({ length: 20 }, (_, i) => `${ORIGIN}/blog/${i + 1}`);
+    serve([...posts, ...Array.from({ length: 90 }, (_, i) => `${ORIGIN}/page-${i + 1}`)], (url) => (posts.indexOf(url) >= 0 && posts.indexOf(url) < closed ? 403 : 200));
+    const { pages, leftOut } = await syncSitePages(pagesDb().client, "ws1", DOMAIN, opts);
+    expect(pages.filter((p) => p.path.startsWith("/blog/"))).toHaveLength(20 - closed);
+    expect(leftOut).toMatchObject([{ who: null, refused: closed, pages: closed }]);
   });
 
   // They are closed to every reader, and need no word about a firewall.
@@ -378,6 +404,38 @@ describe("what an earlier night stored", () => {
     }
   });
 
+  // nginx answers with a 503 to whoever asks too fast, and so does a server that
+  // is down. The nights wrote "Page does not load" about half of a healthy site.
+  it("stands with its findings when three pages or more do not load: the server has a bad night", async () => {
+    const late = () => Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } }));
+    const answers: Array<[string, Array<number | "late">, SyncOptions, boolean]> = [
+      ["three are down", [503, 503, 503], NIGHT, true],
+      ["of three, one never answers", [502, "late", 504], NIGHT, true],
+      ["two are down by themselves", [503, "late"], NIGHT, false],
+      ["three have an error of their own", [500, 500, 500], NIGHT, false],
+      ["three are down in a first look, which has nothing better to say", [503, 503, 503], PAGE_STEP, false],
+    ];
+    for (const [name, says, opts, stands] of answers) {
+      const { db } = await read({});
+      const good = structuredClone(db.pages);
+      resetHostCircuit();
+      const host = stubHost({});
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        const n = Number(/part-(\d+)$/.exec(url)?.[1] ?? 0);
+        const said = n === 9 ? 500 : says[n - 4]; // the fourth post and those after it, and one with an error of its own
+        return said === "late" ? late() : said ? new Response("", { status: said }) : host.fetch(url, init);
+      }) as typeof fetch;
+      await syncSitePages(db.client, "ws1", DOMAIN, opts);
+      for (const [i, said] of says.entries()) {
+        const { tech_findings, tech_issue_count, tech_checked_at } = good.get(ORIGIN + post(4 + i))!;
+        const row = db.pages.get(ORIGIN + post(4 + i));
+        expect(row, name).toMatchObject({ status: said === "late" ? 0 : said, title: expect.any(String) });
+        expect(row, name).toMatchObject(stands ? { tech_findings, tech_issue_count, tech_checked_at } : { tech_findings: [{ code: "http_error" }], tech_issue_count: 1 });
+      }
+      expect(db.pages.get(ORIGIN + post(9)), name).toMatchObject({ status: 500, tech_findings: [{ code: "http_error" }] });
+    }
+  });
+
   // The last page before the site counts as closed is one that has been read.
   it.each([["a page we have read", "hash", "/old"], ["just an address", null, "/a"]])("tells a ban from closed pages, or a page of this night is asked for again: %s", async (_, content_hash, last) => {
     const db = pagesDb();
@@ -396,5 +454,77 @@ describe("what an earlier night stored", () => {
     expect(db.pages.get(ORIGIN + GONE[0])).toMatchObject({ status: 200, title: expect.any(String) });
     const { row } = await read({}, NIGHTLY, db);
     expect(row(GONE[0])).toMatchObject({ status: 404, title: null, extract: null });
+  });
+});
+
+// Nobody would look at such a page again: its finding stood on the site's page of issues for ever.
+describe("a finding whose page is no longer read", () => {
+  const without = (path: string) => (sitemap: string) => sitemap.replace(new RegExp(`<url><loc>${ORIGIN}${path}</loc>.*?</url>`), "");
+  /** The first look finds a removed post, and a night comes after it on which these files are different. */
+  async function night(files: Record<string, (body: string) => string | number>, opts: SyncOptions = NIGHT, rules: HostRules = {}, db = pagesDb()) {
+    await read({}, { ...PAGE_STEP, maxPages: 60 }, db);
+    const before = structuredClone(db.pages);
+    resetHostCircuit();
+    const host = stubHost(rules);
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const { pathname } = new URL(url);
+      const res = await host.fetch(url, init);
+      const file = files[pathname]?.(await res.clone().text());
+      return file === undefined ? res : typeof file === "number" ? new Response("", { status: file }) : new Response(file);
+    }) as typeof fetch;
+    await syncSitePages(db.client, "ws1", DOMAIN, opts);
+    return { before, after: db.pages };
+  }
+  const cleared = { tech_findings: null, tech_issue_count: null, tech_checked_at: null };
+  const removed = ORIGIN + GONE[0];
+
+  it("goes with the page: taken out of the sitemap, or past what a night reads", async () => {
+    const { before, after } = await night({ "/sitemap.xml": without(GONE[0]) });
+    expect(before.get(removed)).toMatchObject({ tech_issue_count: 1, tech_checked_at: expect.any(String) });
+    expect(after.get(removed)).toEqual({ ...before.get(removed), ...cleared });
+    expect([...after.values()].filter((p) => !p.tech_checked_at)).toHaveLength(1);
+
+    const short = await night({}, { ...NIGHT, maxPages: 20 });
+    expect(short.after.get(ORIGIN + post(30))).toEqual({ ...short.before.get(ORIGIN + post(30)), ...cleared });
+    expect([...short.after.values()].filter((p) => p.tech_checked_at)).toHaveLength(20);
+  });
+
+  // An index of two files, of which one does not come: is the post gone, or is its file?
+  const index = `<sitemapindex>${["posts", "pages"].map((name) => `<sitemap><loc>${ORIGIN}/${name}.xml</loc></sitemap>`).join("")}</sitemapindex>`;
+  it.each<[string, Parameters<typeof night>]>([
+    ["a file of the sitemap did not come", [{ "/sitemap.xml": () => index, "/posts.xml": () => `<urlset><url><loc>${ORIGIN}${post(1)}</loc></url></urlset>` }]],
+    ["the sitemap did not come", [{ "/sitemap.xml": () => 503 }]],
+    ["there is no sitemap any more, and the blog lists its newest posts only", [{ "/robots.txt": () => "", "/sitemap.xml": () => 404 }]],
+    ["robots.txt keeps us out", [{ "/robots.txt": () => "User-agent: *\nDisallow: /", "/sitemap.xml": without(GONE[0]) }]],
+    ["it was asked for some pages only", [{ "/sitemap.xml": without(GONE[0]) }, { ...NIGHT, only: "/services" }]],
+    ["it does not look for findings", [{ "/sitemap.xml": without(GONE[0]) }, NIGHTLY]],
+    ["it was a first look", [{ "/sitemap.xml": without(GONE[0]) }, PAGE_STEP]],
+  ])("stays when %s", async (_, args) => {
+    const { before, after } = await night(...args);
+    expect(after.get(removed)).toEqual(before.get(removed));
+  });
+
+  it("is taken away once, and a night that cannot do it says so", async () => {
+    const { db } = await read({}, { ...PAGE_STEP, maxPages: 60 });
+    for (const times of [1, 0]) {
+      db.written.length = 0;
+      resetHostCircuit();
+      const host = stubHost({});
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        const res = await host.fetch(url, init);
+        return url.endsWith("/sitemap.xml") ? new Response(without(GONE[0])(await res.text())) : res;
+      }) as typeof fetch;
+      await syncSitePages(db.client, "ws1", DOMAIN, NIGHT);
+      expect(db.written.filter((row) => row.url === removed)).toHaveLength(times);
+    }
+    const broken = pagesDb({ fails: ([row]) => row.tech_checked_at === null && "canceling statement due to statement timeout" });
+    await expect(night({ "/sitemap.xml": without(GONE[0]) }, NIGHT, {}, broken)).rejects.toThrow("statement timeout");
+  });
+
+  // The five pages behind the blog are past the cap, and read in place of its posts.
+  it("stays where the site kept us from the page, and where another was read in its place", async () => {
+    const { before, after } = await night({}, { ...NIGHT, maxPages: 40 }, { refuse: ({ path }) => path.startsWith("/blog/") && 403 });
+    for (const url of [removed, ORIGIN + post(20)]) expect(after.get(url)).toEqual(before.get(url));
+    expect(after.get(`${ORIGIN}/pricing`)).toMatchObject({ status: 200, tech_checked_at: expect.any(String) });
   });
 });

@@ -861,7 +861,7 @@ export async function syncSitePages(
 
   const { data: existing } = await supabase
     .from("site_pages")
-    .select("url, content_hash")
+    .select("url, content_hash, tech_checked_at")
     .eq("workspace_id", workspaceId);
   const knownHash = new Map(
     (existing ?? []).map((r) => [r.url as string, r.content_hash as string | null]),
@@ -947,7 +947,8 @@ export async function syncSitePages(
   if (ownRefusals.some((r) => away.closed(r.at) === "host") && !refusing(origin)) noteRefusal(origin, Date.now(), strongest(ownRefusals.map((r) => r.kind)));
   const itsOwnFault = (page: SitePage, i: number) => {
     const { at, kind } = refusals.get(page.url)!;
-    if (!own(at) || kind === "challenge" || kind === "rate" || ownRefusals.length >= IN_DOUBT) return false;
+    // Nor is a cart or an account at fault: a shop closes those to readers on purpose.
+    if (!own(at) || kind === "challenge" || kind === "rate" || ownRefusals.length >= IN_DOUBT || CLOSED_ON_PURPOSE.test(pathOf(page.url))) return false;
     return tried.slice(i).filter((p) => own(p.url) && !refusals.has(p.url) && isSiteAnswer(p.status)).length >= CLOSED;
   };
   const pages = tried.filter((p, i) => !refusals.has(p.url) || itsOwnFault(p, i));
@@ -998,6 +999,13 @@ export async function syncSitePages(
     }
   }
 
+  // One or two pages that give no answer, or a 503, may be down by themselves.
+  // From three on it may be the server's bad night, or its limit on us, which nginx
+  // answers with a 503: at night, what is known about those pages stands. A 500 is
+  // the page's own.
+  const down = (p: SitePage) => p.status === 0 || p.status > 500;
+  const badNight = skipUnchanged && pages.filter(down).length >= IN_DOUBT;
+
   // Upsert in chunks: one statement per page would be hundreds of round trips,
   // but 50 rows carrying audit and seo_checks JSON blew PostgREST's 8 s
   // statement_timeout. Ten is well inside it; a failure after some chunks
@@ -1010,7 +1018,7 @@ export async function syncSitePages(
     const statements = new Map<string, Record<string, unknown>[]>();
     for (const page of pages.slice(i, i + SITE_PAGES_UPSERT_CHUNK)) {
       const row = {
-        ...columnsToWrite(page, { stored: knownHash.has(page.url), techChecks }),
+        ...columnsToWrite(page, { stored: knownHash.has(page.url), techChecks: techChecks && !(badNight && down(page)) }),
         workspace_id: workspaceId,
         last_crawled_at: new Date().toISOString(),
       };
@@ -1023,6 +1031,22 @@ export async function syncSitePages(
         .upsert(rows, { onConflict: "workspace_id,url" });
       if (error) throw new SitePagesWriteError(`site_pages upsert: ${error.message}`, i);
     }
+  }
+
+  // A finding stands for as long as a night reads its page. Taken out of the
+  // sitemap, moved, or pushed past the cap by newer posts, a page would keep it
+  // for ever: nobody would look again. Only where the whole list was there.
+  const ofTonight = new Set([...tried, ...listed.slice(0, maxPages)].map((p) => p.url));
+  const whole = techChecks && skipUnchanged && read.source === "sitemap" && !read.truncated && !robotsBlocked && !opts.only;
+  const gone = whole ? (existing ?? []).filter((r) => r.tech_checked_at && !ofTonight.has(r.url as string)) : [];
+  for (let i = 0; i < gone.length; i += SITE_PAGES_UPSERT_CHUNK) {
+    const { error } = await supabase.from("site_pages").upsert(
+      gone.slice(i, i + SITE_PAGES_UPSERT_CHUNK).map(({ url }) => ({
+        workspace_id: workspaceId, url, path: pathOf(url as string), tech_findings: null, tech_issue_count: null, tech_checked_at: null,
+      })),
+      { onConflict: "workspace_id,url" },
+    );
+    if (error) throw new SitePagesWriteError(`site_pages upsert: ${error.message}`, pages.length);
   }
 
   // The addresses we would have read are the site's all the same. The planner

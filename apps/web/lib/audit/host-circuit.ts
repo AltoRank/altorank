@@ -204,9 +204,18 @@ function isBotCheck({ status, headers }: Answer): boolean {
   return status === 202 || BOT_CHECK_HEADERS.some((name) => /challenge|captcha/.test(headers.get(name) ?? ""));
 }
 
+/**
+ * "Come back later": Wordfence says it to whoever it blocks or slows down, with
+ * the seconds that are left, from 60 down to 1 where it only slows down. Varnish
+ * says five for a page that failed behind it, and that is the page's own fault.
+ */
+function comeBackLater({ status, headers }: Answer): boolean {
+  return status === 503 && Number(headers.get("retry-after")) > 5;
+}
+
 /** Did this answer turn us away? By its status, or by its header: Amazon asks for a captcha with a 405. */
 export function turnsAway(answer: Answer): boolean {
-  return REFUSED_STATUSES.has(answer.status) || isBotCheck(answer);
+  return REFUSED_STATUSES.has(answer.status) || isBotCheck(answer) || comeBackLater(answer);
 }
 
 /** A page, a redirect, or "there is no such file": the site speaking for itself. */

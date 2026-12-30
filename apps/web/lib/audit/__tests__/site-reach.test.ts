@@ -55,4 +55,14 @@ describe("siteReach", () => {
     const r = await siteReach("down.example");
     expect(r).toMatchObject({ ok: false, why: "HTTP 503" });
   });
+
+  // Wordfence's block: a refusal by what it says, and remembered for a minute as one.
+  it("asks the site and not our memory when they try again after a server error", async () => {
+    let asked = 0;
+    globalThis.fetch = (async () => (asked++, new Response("no", { status: 503, headers: { "retry-after": "60" } }))) as typeof fetch;
+    for (const requests of [2, 4]) {
+      expect(await siteReach("down.example")).toMatchObject({ ok: false, why: "HTTP 503" });
+      expect(asked).toBe(requests); // under both names
+    }
+  });
 });
