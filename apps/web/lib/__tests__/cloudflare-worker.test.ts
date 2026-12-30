@@ -1018,6 +1018,15 @@ describe("the deploy", () => {
     expect(config.secrets.required.filter((name: string) => name in config.vars)).toEqual([]);
   });
 
+  it("leaves a replaced container its time before the new code cuts what it has open", () => {
+    const source = readFileSync(path.join(__dirname, "../../../../cloudflare/worker.mjs"), "utf8");
+    const drain = Number(source.match(/^const DRAIN_MS = (\d+) \* MINUTE;$/m)?.[1]);
+    const { mode, max_delay } = config.durable_objects.code_update_strategy;
+    expect(mode).toBe("deferred");
+    // It is told to stop only when the new one answers, at the next check.
+    expect(max_delay / 60).toBeGreaterThanOrEqual(drain + 3);
+  });
+
   it("is a second app on a trial, away from the domain, the jobs and the secrets", () => {
     const trial = withBuildValues(forTrial(config), env);
     expect(trial.name).toBe("altorank-app-try");

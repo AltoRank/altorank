@@ -127,12 +127,14 @@ at most one container. A deploy or a changed secret is a new version. Its
 container starts beside the old one, and visitors stay with the old one until
 the new one answers. Within a minute after that the old one is told to stop:
 Next.js takes no new connections, finishes open requests and `after()` jobs, and
-exits. After 15 minutes it is ended.
+exits. After 15 minutes it is ended. After a changed secret Cloudflare cuts open
+requests sooner, after five minutes; jobs and drafts still finish.
 
 The script waits until visitors get the new version, and fails when they do not within
 five minutes. They still get the old one then, but only until its container ends, and
 nothing after that: deploy the last good commit again. Nobody waits like this after a
-changed secret, so look for `container: version … answers` in the log.
+changed secret, and a second deploy of the same commit cannot be told from the first.
+Look for `container: version … answers` in the log then.
 
 To go back, deploy the last good commit again. Don't use `wrangler rollback` or the
 Rollback button in the dashboard: it also brings back the settings of that time,

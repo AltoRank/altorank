@@ -363,7 +363,8 @@ export class AppContainer extends DurableObject {
       const since = await this.ctx.storage.get("silentSince");
       if (!since) return this.ctx.storage.put("silentSince", Date.now());
       // Cloudflare can stop a container for its own reasons, and nobody gets in
-      // while that one finishes its jobs. Two checks in a row are enough then.
+      // while that one finishes its jobs. Two checks in a row are enough then:
+      // a job that is still open is cut off, and everybody else gets in again.
       if (!this.closed && Date.now() - since < STUCK_MS) return;
       const why = this.closed ? "it was told to stop and takes no visitors" : `no answer for ${STUCK_MS / MINUTE} minutes`;
       console.error(`container: ${why}, replacing it`);

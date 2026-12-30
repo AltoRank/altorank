@@ -26,7 +26,14 @@
       "observability": { "enabled": true }
     }
   ],
-  "durable_objects": { "bindings": [{ "name": "APP", "class_name": "AppContainer" }] },
+  "durable_objects": {
+    "bindings": [{ "name": "APP", "class_name": "AppContainer" }],
+    // After a deploy Cloudflare restarts an object that still runs the code from
+    // before, by default after five minutes, and that cuts its open requests
+    // (seen on 2026-12-30). A replaced container has 15 minutes for them
+    // (DRAIN_MS in worker.mjs).
+    "code_update_strategy": { "mode": "deferred", "max_delay": 1200 }
+  },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AppContainer"] }],
   // The version's id names its Durable Object.
   "version_metadata": { "binding": "VERSION" },
