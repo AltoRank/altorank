@@ -11,6 +11,9 @@ This version has breaking changes — APIs, conventions, and file structure may 
 Until then a merged change is not live. A migration that goes in after its code
 goes in after that deploy, not after the merge.
 
+A fix for a security hole is the other way round: deploy it first, then push it.
+This repository is public, and anybody can read what is not live yet.
+
 # Scope: an account is not a workspace
 
 A workspace is one site. An account is what owns several: the thing that signs
