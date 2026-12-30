@@ -276,6 +276,14 @@ describe("a site that turns the walk away", () => {
     expect(refusing("https://acme.example/")).toBe(true);
   });
 
+  it("is told by its own name when that host begins to refuse us after the crawl", async () => {
+    let homes = 0;
+    serveHome(() => (homes++ ? Object.defineProperty(new Response("", { status: 403 }), "url", { value: "https://acmepumps.example/" }) : new Response("<html></html>")));
+    rememberDoubt("acme.example", 3);
+    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://acme.example/" } });
+    expect(refusing("https://acme.example/")).toBe(true);
+  });
+
   it("is not taken to refuse us when its homepage breaks off in the middle", async () => {
     const lost = Object.assign(new TypeError("terminated"), { cause: { code: "UND_ERR_SOCKET" } });
     serveHome(() => new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode("<html>")), c.error(lost)) })));

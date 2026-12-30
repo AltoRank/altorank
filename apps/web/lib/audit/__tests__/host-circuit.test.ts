@@ -187,10 +187,10 @@ describe("a site that refuses only one file", () => {
   });
 
   it("is left alone when the answer is a rate limit", async () => {
-    for (const second of [no(429), no(403)]) {
+    for (const [first, second] of [[no(429), no(429)], [no(429), no(403)], [no(403), no(429)]]) {
       resetHostCircuit();
       let n = 0;
-      const asked = site({ "/llms.txt": () => (n++ ? second : no(429))() });
+      const asked = site({ "/llms.txt": () => (n++ ? second : first)() });
       await runAgentReadiness("acme.example");
       expect(refusalKind("https://acme.example/")).toBe("rate");
       expect(asked.filter((path) => path === "/")).toHaveLength(1);

@@ -56,14 +56,16 @@ describe("siteReach", () => {
     expect(r).toMatchObject({ ok: false, why: "HTTP 503" });
   });
 
-  // Wordfence's block: a refusal by what it says, and remembered for a minute as one.
-  it("asks the site and not our memory when they try again after a server error", async () => {
+  // A refusal by what it says, and remembered for a minute as one.
+  it.each([["Wordfence's block", 503, { "retry-after": "60" }], ["Amazon's captcha", 405, { "x-amzn-waf-action": "captcha" }]] as const)("asks the site and not our memory when they try again after %s", async (_, status, headers) => {
     let asked = 0;
-    globalThis.fetch = (async () => (asked++, new Response("no", { status: 503, headers: { "retry-after": "60" } }))) as typeof fetch;
+    globalThis.fetch = (async () => (asked++, new Response("no", { status, headers: { "content-type": "text/html", ...headers } }))) as typeof fetch;
     for (const requests of [2, 4]) {
-      expect(await siteReach("down.example")).toMatchObject({ ok: false, why: "HTTP 503" });
+      expect(await siteReach("down.example")).toMatchObject({ ok: false, why: `HTTP ${status}` });
       expect(asked).toBe(requests); // under both names
     }
+    answer(200);
+    expect(await siteReach("down.example")).toEqual({ ok: true });
   });
 
   // WordPress, PrestaShop and Shopware answer so on every address while they are in maintenance.

@@ -27,13 +27,13 @@ export type SiteReach =
 
 export async function siteReach(domain: string): Promise<SiteReach> {
   // The site itself, not our memory of it: the wizard has read it a moment ago,
-  // and a shop in maintenance (a 503 that says when to come back) is remembered as one that refuses us.
+  // and so has this check before "Try again". A shop in maintenance (a 503 that
+  // says when to come back) is remembered as one that refuses us, and would be let through.
   clearRefusal(`https://${domain}`);
   const [home] = await crawlSite(`https://${domain}`, 1, 0, 0);
   // Refused: the run has a fallback for that; see the header.
   if (!home || usablePages([home]).length > 0 || REFUSED_STATUSES.has(home.status)) return { ok: true };
   if (home.status > 0) {
-    clearRefusal(`https://${domain}`); // "Try again" asks the site, not our memory of it
     return {
       ok: false,
       why: `HTTP ${home.status}`,

@@ -411,6 +411,7 @@ describe("what an earlier night stored", () => {
     const answers: Array<[string, Array<number | "late">, SyncOptions, boolean]> = [
       ["three are down", [503, 503, 503], NIGHT, true],
       ["of three, one never answers", [502, "late", 504], NIGHT, true],
+      ["Cloudflare says that the server behind it is down", [520, 522, 524], NIGHT, true],
       ["two are down by themselves", [503, "late"], NIGHT, false],
       ["three have an error of their own", [500, 500, 500], NIGHT, false],
       ["three are down in a first look, which has nothing better to say", [503, 503, 503], PAGE_STEP, false],
