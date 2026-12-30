@@ -231,6 +231,18 @@ describe("what a visitor gets back", () => {
     expect(out.headers.get("strict-transport-security")).toBe("max-age=63072000");
   });
 
+  it("passes on what the visitor's browser can unpack, and wants plain files for the cache", () => {
+    const from = (path: string, own: string | null, accepted?: string) => {
+      const request = new Request(`https://app.altorank.co${path}`, { headers: own ? { "accept-encoding": own } : {} });
+      if (accepted !== undefined) Object.assign(request, { cf: { clientAcceptEncoding: accepted } });
+      return forApp(request, new URL(request.url)).headers.get("accept-encoding");
+    };
+    expect(from("/signin", "br, gzip", "gzip, deflate")).toBe("gzip, deflate");
+    expect(from("/signin", "br, gzip", "")).toBeNull();
+    expect(from("/signin", "gzip")).toBe("gzip");
+    expect(from("/_next/static/a.js", "br, gzip", "gzip")).toBe("identity");
+  });
+
   it("asks Cloudflare not to rewrite pages, and leaves other files' caching alone", () => {
     const html = new Response("<p>a@b.co</p>", {
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" },
@@ -265,6 +277,14 @@ describe("the container", () => {
     ]);
     expect(container.idle.length).toBeGreaterThan(0);
     expect(cf.env.APP.jurisdiction).toHaveBeenCalledWith("eu");
+  });
+
+  it("takes the size from the settings", async () => {
+    const cf = cloudflare();
+    const size = { vcpu: 1, memoryMib: 1024, diskMb: 4000 };
+    Object.assign(cf.env, { CONTAINER_SIZE: size });
+    await visit(cf, "https://app.altorank.co/");
+    expect(cf.at("v1").container.started[0].instance).toEqual(size);
   });
 
   it("hands over text values only, not the Worker's own bindings", () => {
@@ -302,6 +322,26 @@ describe("the container", () => {
     }
     expect((await page).headers.get("content-type")).toContain("text/html");
     expect((await call).headers.get("content-type")).toContain("application/json");
+  });
+
+  it("keeps a visitor waiting 25 seconds at most, and a job for the whole start", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare();
+    const { container } = cf.at("v1");
+    container.behave = () => {
+      if (Date.now() < ready) throw new Error("connection refused");
+      return new Response("ok");
+    };
+    const ready = Date.now() + 40_000;
+    const page = visit(cf, "https://app.altorank.co/");
+    const job = worker.scheduled({ cron: "0 9 * * *" }, cf.env);
+    await vi.advanceTimersByTimeAsync(26_000);
+    expect((await page).status).toBe(503);
+    expect(container.asked).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await job;
+    expect(container.asked.map((r) => new URL(r.url).pathname)).toEqual(["/api/cron/publish"]);
+    expect(container.started).toHaveLength(1);
   });
 
   it("is replaced after five minutes without an answer, not before", async () => {

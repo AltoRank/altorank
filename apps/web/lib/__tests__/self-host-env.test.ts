@@ -36,10 +36,11 @@ const NOT_FORWARDED: Record<string, string> = {
   SHOPIFY_APP_GID: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
   SHOPIFY_APP_HANDLE: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
   SHOPIFY_PLAN_TIERS: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
-  VERCEL_PROJECT_PRODUCTION_URL: "set by Vercel itself; next.config.ts uses it to recognise the hosted build",
+  VERCEL_PROJECT_PRODUCTION_URL: "set by Vercel itself, and by cloudflare/wrangler.jsonc; next.config.ts uses it to recognise the hosted build",
+  SELF_INVOKE_URL: "set by cloudflare/wrangler.jsonc, where the public address leads out of the container and back",
   VERCEL_GIT_COMMIT_SHA: "set by Vercel itself; app/shopify/route.ts busts the embedded script's cache with it, and falls back to \"dev\"",
 };
-/** PostHog is read at build time and the Docker image is built without analytics. */
+/** PostHog is read at build time, and only the hosted image is built with it (cloudflare/deploy.mjs). */
 const NOT_FORWARDED_PREFIX = "NEXT_PUBLIC_POSTHOG_";
 
 const isExempt = (name: string) => name in NOT_FORWARDED || name.startsWith(NOT_FORWARDED_PREFIX);

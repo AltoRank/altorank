@@ -35,8 +35,12 @@
   "vars": {
     // Containers run in the EU, near the database.
     "JURISDICTION": "eu",
-    // 1/4 vCPU and 1 GiB. "standard-1" is the next size: 1/2 vCPU and 4 GiB.
-    "CONTAINER_SIZE": "basic",
+    // Memory and disk are paid for by the hour, the processor only while it
+    // works, so a whole vCPU costs no more than a quarter. With a quarter, one
+    // site crawl holds everybody's pages up for seconds.
+    "CONTAINER_SIZE": { "vcpu": 1, "memoryMib": 1024, "diskMb": 4000 },
+    // The app calls itself without leaving the container (lib/content/fan-out.ts).
+    "SELF_INVOKE_URL": "http://127.0.0.1:3000",
     // Next.js reads this name for the address of social preview images.
     "VERCEL_PROJECT_PRODUCTION_URL": "app.altorank.co"
   },

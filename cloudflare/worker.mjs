@@ -53,6 +53,8 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 /** Longest wait for a new container to answer its first request. */
 const START_MS = 90 * SECOND;
+/** A visitor waits this long for it, and then gets a page that reloads itself. */
+const PATIENCE_MS = 25 * SECOND;
 /** Longest wait for one answer to a health check. */
 const PING_MS = 20 * SECOND;
 /** How often the live container is checked, and started again if it is gone. */
@@ -105,9 +107,18 @@ export class AppContainer extends DurableObject {
         this.ctx.waitUntil(start.catch((err) => console.error(`container: ${err.message}`)));
         return before.serve(request);
       }
-      await start;
+      await (request.headers.has("x-cron-secret") ? start : this.briefly(start));
     }
     return this.serve(request);
+  }
+
+  /** The start goes on for the next visitor when this one has waited long enough. */
+  briefly(start) {
+    this.ctx.waitUntil(start.catch((err) => console.error(`container: ${err.message}`)));
+    const tooLong = sleep(PATIENCE_MS).then(() => {
+      throw new Error(`still starting after ${PATIENCE_MS / SECOND} s`);
+    });
+    return Promise.race([start, tooLong]);
   }
 
   async serve(request) {
@@ -141,7 +152,7 @@ export class AppContainer extends DurableObject {
         await this.ctx.storage.delete(["retired", "silentSince"]);
         this.container.start({
           image: this.container.images.base,
-          instance: this.env.CONTAINER_SIZE || "basic",
+          instance: this.env.CONTAINER_SIZE ?? "basic",
           enableInternet: true,
           env: appSettings(this.env),
         });
@@ -277,9 +288,20 @@ export function callerNetwork(ip) {
   return `${groups.slice(0, 4).join(":")}::`;
 }
 
+/** A file whose name holds a hash of its content: a copy of it is never out of date. */
+const isHashed = (request, url) => request.method === "GET" && url.pathname.startsWith("/_next/static/");
+
 /** The request as the app expects it: public host, and only our own word for who is calling. */
 export function forApp(request, url) {
   const headers = new Headers(request.headers);
+  // Cloudflare asks for its own compressions and keeps what the visitor accepts
+  // in `cf`. Pages go out as the app compressed them (see forVisitor), so the
+  // app has to know. Files for the cache stay plain: every visitor gets a copy.
+  const accepted = isHashed(request, url)
+    ? "identity"
+    : (request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"));
+  if (accepted) headers.set("accept-encoding", accepted);
+  else headers.delete("accept-encoding");
   const caller = callerNetwork(request.headers.get("cf-connecting-ip") ?? "");
   for (const name of [...headers.keys()]) {
     if (name.startsWith("x-vercel-") || name.startsWith("x-forwarded-") || name === "forwarded") headers.delete(name);
@@ -332,9 +354,8 @@ const worker = {
       url.protocol = "https:";
       return new Response(null, { status: 308, headers: { location: url.href } });
     }
-    // The file name holds a hash of the content, so a copy is never out of
-    // date, and an open page still finds its files after a deploy.
-    const hashed = request.method === "GET" && url.pathname.startsWith("/_next/static/");
+    // From the cache, an open page still finds its files after a deploy.
+    const hashed = isHashed(request, url);
     try {
       const cached = hashed && (await caches.default.match(request));
       if (cached) return cached;
