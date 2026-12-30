@@ -5,16 +5,16 @@ hand, and where the sharp edges are. Everything here is checked against the
 code in this repository; where the repository and a hosting dashboard
 disagree, the repository wins and the dashboard is wrong.
 
-The Cloudflare question ("can all of it run there?") has its own page:
-[deploy-cloudflare.md](deploy-cloudflare.md).
+Cloudflare has its own page: the whole app in one container behind a Worker, and
+why it does not run inside a Worker. See [deploy-cloudflare.md](deploy-cloudflare.md).
 
 ## The shape of it
 
 | Piece | What it is | Where it runs | How it gets there |
 |---|---|---|---|
-| `apps/web` | Next.js 16 dashboard and engine | Vercel (`fra1`) | automatically, on every push to `main` |
+| `apps/web` | Next.js 16 dashboard and engine | Vercel (`fra1`), or one container on Cloudflare | Vercel: automatically, on every push to `main`. Cloudflare: `node cloudflare/deploy.mjs` |
 | Database, auth, storage | Supabase (Postgres 17 + GoTrue + Storage) | a hosted Supabase project, or `supabase start` locally | migrations applied **by hand** |
-| Scheduled jobs | fourteen `/api/cron/*` routes | Vercel Cron, plus GitHub Actions for the extra generate and publish runs | `apps/web/vercel.json` on deploy; the workflows need a repository secret |
+| Scheduled jobs | fourteen `/api/cron/*` routes | Vercel Cron or Cloudflare Cron Triggers, plus GitHub Actions for the extra generate and publish runs | `apps/web/vercel.json` or `cloudflare/wrangler.jsonc` on deploy; the workflows need a repository secret |
 
 There is also a `docker/` setup that runs `apps/web` and a cron sidecar as two
 containers against a Supabase you provide. It is the self-host path if you do
@@ -439,6 +439,10 @@ env at all, which is exactly what CI does.
 rebuild. Then revert the commit on `main`, or the next push re-deploys the
 bad one.
 
+**`apps/web` (Cloudflare).** Check out the last good commit and run
+`node cloudflare/deploy.mjs` again. Visitors stay on the version that is live
+until the other one answers.
+
 **Database.** There are no down migrations. Rolling back a schema change means
 restoring the backup you took before applying it, or writing a new forward
 migration that undoes it. Application rollbacks that cross a migration are the
@@ -464,7 +468,8 @@ least once.
 5. **Google OAuth client** and its redirect URI.
 6. **Supabase Auth URL configuration** (Site URL, redirect allow-list) and a
    verified Resend sender domain.
-7. **Keeping `docker/crontab`, `vercel.json`, `apps/web/wrangler.jsonc` and
+7. **Keeping `docker/crontab`, `vercel.json`, `cloudflare/wrangler.jsonc`,
+   `cloudflare/worker.mjs`, `apps/web/wrangler.jsonc` and
    `apps/web/cloudflare/worker.mjs` in step.** They schedule the same fourteen
    jobs, and `cron-schedules.test.ts` fails when one misses a route. The three
    schedules Hobby forbids (`publish`, `analyze`, `generate`) differ on
