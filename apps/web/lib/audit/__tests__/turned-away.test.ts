@@ -161,6 +161,12 @@ describe("a folder that turns us away", () => {
     }
   });
 
+  // Three answers from elsewhere tell its refusals from a ban, and then the post furthest from them is asked for.
+  it("waits for as long as the site has a count, and not for a page more", () => {
+    const { asked } = run([...inFolder("/blog", 20), ...top(1, 20)], (p) => /^\/blog\/part-[1-3]$/.test(p));
+    expect(asked.slice(0, 7)).toEqual(["/blog/part-1", "/blog/part-2", "/blog/part-3", "/page-20", "/page-1", "/page-2", "/blog/part-20"]);
+  });
+
   // The third to the fifth post are closed, and so is the oldest, which stands
   // furthest from them. Two other pages turned the crawl away a moment ago.
   it("is settled at once by a page of its own when it is one refusal from closed", () => {

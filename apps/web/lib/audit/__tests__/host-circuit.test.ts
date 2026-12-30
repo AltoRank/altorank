@@ -117,13 +117,14 @@ describe("the crawl behind a refusing host", () => {
 });
 
 describe("the readiness check behind a refusing host", () => {
-  it("answers from the circuit instead of the network", async () => {
+  // Amazon's captcha turns us away by its header, not by its status.
+  it.each([[403, {}], [405, { "x-amzn-waf-action": "captcha" }]])("answers from the circuit instead of the network: %i", async (status, headers) => {
     let n = 0;
-    globalThis.fetch = (async () => { n += 1; return new Response("no", { status: 403 }); }) as typeof fetch;
+    globalThis.fetch = (async () => { n += 1; return new Response("no", { status, headers: headers as Record<string, string> }); }) as typeof fetch;
     const a = await fetchResource("https://packhub.io/", 1000);
     const b = await fetchResource("https://packhub.io/robots.txt", 1000);
     const c = await fetchResource("https://packhub.io/sitemap.xml", 1000);
-    expect([a.status, b.status, c.status]).toEqual([403, 403, 403]);
+    expect([a.status, b.status, c.status]).toEqual([status, 403, 403]);
     expect(n).toBe(2); // one resource, two agents; the other two never left
     await fetchResource("https://b\u00fccher.example/", 1000);
     await fetchResource("https://acme.example:443/", 1000);
