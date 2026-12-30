@@ -81,6 +81,9 @@ playwright/.cache/
 apps/marketing/.astro/
 
 # ── Cloudflare ────────────────────────────────────────────────────────────
+# The keys for the first deploy (docs/deploy-cloudflare.md).
+/settings.json
+/cloudflare/settings.json
 # Written by cloudflare/deploy.mjs for each deploy.
 cloudflare/wrangler.deploy.json
 cloudflare/.wrangler/

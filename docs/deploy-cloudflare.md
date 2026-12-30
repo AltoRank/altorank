@@ -37,9 +37,14 @@ In front of it, `cloudflare/worker.mjs` does what Vercel did around the app:
 
 ### Deploy it
 
-Containers need the Workers Paid plan. Cloudflare runs them on amd64, so build
-on such a machine: on an Apple or ARM one the build is emulated and takes many
-times as long.
+It needs:
+
+- a Cloudflare account on the Workers Paid plan, which Containers ask for, with your
+  domain as an active zone in it;
+- Docker, running. Cloudflare runs containers on amd64, so build on such a machine: on
+  an Apple or ARM one the build is emulated and takes many times as long;
+- Node 22;
+- the database: [deploy.md](deploy.md#supabase-project-setup) up to the sign-in addresses.
 
 ```
 npx wrangler login     # or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the shell
@@ -48,12 +53,21 @@ node cloudflare/deploy.mjs --secrets-file settings.json     # the first time
 node cloudflare/deploy.mjs                                  # from then on
 ```
 
+It builds from the checkout it is in and refuses uncommitted changes. For the hosted
+app that is an up-to-date `main`.
+
 1. The `NEXT_PUBLIC_*` values are compiled into the image, so they have to be
-   in the shell for every deploy.
+   in the shell for every deploy. Four more switch something on, and the app never
+   says that they are missing (the deploy does):
+   `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` with `NEXT_PUBLIC_POSTHOG_HOST` for analytics,
+   which the hosted app uses, and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` with
+   `NEXT_PUBLIC_STRIPE_EMBEDDED_CHECKOUT=true` for a card form on the app's own page
+   in place of Stripe's.
 2. `settings.json` holds the settings of the table in
    [deploy.md](deploy.md#environment-variables), as `{ "NAME": "value" }`. Every
-   variable and secret of the Worker is handed to the app. Delete the file
-   afterwards. Later changes: `npx wrangler secret put NAME --name altorank-app`.
+   variable and secret of the Worker is handed to the app. Git and the image build
+   ignore a file of that name in the root of the checkout; delete it afterwards.
+   Later changes: `npx wrangler secret put NAME --name altorank-app`.
    A deploy stops when one that `secrets.required` lists in
    `cloudflare/wrangler.jsonc` is missing: without the Stripe key the app starts
    all the same, and asks nobody to pay.
@@ -61,21 +75,38 @@ node cloudflare/deploy.mjs                                  # from then on
    **Cloudflare refuses the domain while a CNAME for that name exists**
    (`code: 100117`). The new version and the jobs are live by then, only the
    domain is missing. Write the old record down, it is the way back, then delete
-   it and deploy again right after. Delete it only once the new version answers:
-   until the domain is attached the name leads nowhere, and resolvers remember
-   that for up to half an hour.
-4. If the app ran on Vercel, switch its Cron Jobs off there and disconnect the
+   it and deploy again right after. Until the domain is attached the name leads
+   nowhere, and resolvers remember that for up to half an hour, so see the same build
+   answer first: `node cloudflare/deploy.mjs --try --secrets-file settings.json`, then
+   open `/signin` on the address it prints. An A or AAAA record does not stop the
+   deploy: Wrangler replaces it, and asks first only in a terminal. Write that one
+   down before.
+4. Set `CRON_SECRET` (a repository secret) and `APP_URL` (a repository variable) for
+   the two GitHub workflows that add the hourly publish runs and three more generate
+   runs ([deploy.md](deploy.md#the-github-actions-cron-fallback)). Without them the app
+   publishes once a day at 09:00 UTC, and a site whose publish time is later than that
+   never publishes.
+5. If the app ran on Vercel, switch its Cron Jobs off there and disconnect the
    repository. Vercel calls its own deployment, whatever the domain points to, and
    every job would run twice on the same database.
 
 To see a version before anybody else does, add `--try`: it deploys a second app,
-`altorank-app-try`, on a workers.dev address, without the domain, the jobs or the
-settings. Delete it afterwards (`npx wrangler delete --name altorank-app-try`),
-since its container costs money too.
+`altorank-app-try`, on a workers.dev address, without the domain and the jobs, and
+without the settings unless you hand them over. With them it works on the same
+database. Its container costs money too. Delete the app afterwards with
+`npx wrangler delete --name altorank-app-try` and answer yes when it asks about the
+container. A script is not asked: there, find it with `npx wrangler containers list`
+and end it with `npx wrangler containers delete <id>`.
 
-For an install of your own, put your domain in `routes` and in
-`VERCEL_PROJECT_PRODUCTION_URL` (Next.js takes the address of social preview
-images from it).
+For an install of your own, change `cloudflare/wrangler.jsonc`:
+
+- your domain in `routes` and in `VERCEL_PROJECT_PRODUCTION_URL` (Next.js takes the
+  address of social preview images from it);
+- `secrets.required`: take out what you do not use, `SHOPIFY_API_KEY` and
+  `SHOPIFY_API_SECRET` in any case. They belong to AltoRank's own app in the Shopify
+  App Store. Don't make values up: any Stripe key turns billing on;
+- for a database outside Europe, `JURISDICTION`, and the `locationHint` in
+  `cloudflare/worker.mjs`.
 
 ### What a deploy does
 
@@ -291,9 +322,9 @@ of the 103-second wall time per draft measured in
 
 ### `after()`
 
-Three call sites (`app/actions/exchange.ts`, `app/actions/google-properties.ts`,
-`app/api/audit/route.ts`). The adapter lists `after()` as supported; it maps
-onto `ctx.waitUntil`. Untested here.
+The first look, audits, and emails after an answer run in it. The adapter lists
+`after()` as supported; it maps onto `ctx.waitUntil`, which ends 30 seconds after the
+answer. Untested here.
 
 ### Request duration versus the generation path
 
@@ -317,7 +348,8 @@ fetches; expect them to be slower, not broken. Not measured.
 
 ### `sharp` and image processing
 
-There is no `sharp` in the dependency tree. Image work is: `lib/storage/images.ts`
+The app does not use `sharp` itself; Next.js brings it along for its image optimizer.
+Image work is: `lib/storage/images.ts`
 downloads bytes with `fetch` and uploads them to Supabase Storage (works
 anywhere `fetch` works); `@react-pdf/renderer` renders the monthly report to a
 `Buffer` (`lib/reports/generate.ts`). `@react-pdf` bundled, with the two
@@ -369,7 +401,8 @@ whose publish time falls later in the day would never auto-publish), `analyze`
 every 10 minutes, and `generate` four times a day (each run writes at most two
 drafts).
 
-The mapping, as committed in `wrangler.jsonc` and `cloudflare/worker.mjs`:
+The mapping, as committed in `apps/web/wrangler.jsonc` and
+`apps/web/cloudflare/worker.mjs` (the hosted app's own is in `/cloudflare`):
 
 ```jsonc
 "triggers": {
@@ -385,7 +418,9 @@ The mapping, as committed in `wrangler.jsonc` and `cloudflare/worker.mjs`:
     "30 7 * * *",         // /api/cron/refresh
     "0 8 * * *",          // /api/cron/geo
     "0 10 * * *",         // /api/cron/site-pages
-    "0 11 * * *"          // /api/cron/ops-digest
+    "0 11 * * *",         // /api/cron/ops-digest
+    "30 8 * * *",         // /api/cron/shopify-billing
+    "30 9 * * *"          // /api/cron/trial-guarantee
   ]
 }
 ```
@@ -555,8 +590,8 @@ hosted, Docker and any future deployment). Not recommended.
 | Database | Supabase Free $0 (pauses after a week idle) or Pro $25 | same | same |
 
 Realistic totals: Hobby + Supabase Free is $0 with a once-a-day product;
-Workers Paid + Pages Free + Supabase Pro is about $30; Vercel Pro + Supabase
-Pro is about $45 plus function usage. A self-hosted Supabase VM replaces the
+Workers Paid + Pages Free + Supabase Pro is about $30, and with the container about
+$37 plus processor time; Vercel Pro + Supabase Pro is about $45 plus function usage. A self-hosted Supabase VM replaces the
 $25 with the VM's price and your time.
 
 ## Checklist for the experiment inside a Worker

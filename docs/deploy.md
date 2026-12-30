@@ -160,7 +160,7 @@ build args, not runtime env.
 | `ALTORANK_ALLOW_PRIVATE_FETCH` | audits refuse private and local addresses. Set `1` to audit sites on your own network |
 | `TRIAL_GATE_DISABLED`, `TRIAL_GATE_BYPASS_EMAILS`, `PRETRIAL_FULL_ARTICLE` | billing only: the card-trial step before the dashboard, addresses that skip it, and whether an owner can read their first draft in full before the trial |
 | `DOGFOOD_EMAIL` | only read by `scripts/dogfood.ts`; irrelevant to a deployment |
-| the two `NEXT_PUBLIC_POSTHOG_*` variables (project token, host) | no product analytics; `npm run dev` logs one console warning. Read at build time; `docker/compose.yml` does not pass them, so the Docker image never sends analytics |
+| the two `NEXT_PUBLIC_POSTHOG_*` variables (project token, host) | no product analytics; `npm run dev` logs one console warning. Read at build time; `docker/compose.yml` does not pass them, so an image built with it never sends analytics. `cloudflare/deploy.mjs` does |
 
 **CSP_ENFORCE.** Unset, the policy below is sent as `Content-Security-Policy-Report-Only`: violations show in the browser console and nothing is blocked. Set `CSP_ENFORCE=1` once sign-in, the editor, checkout and the OAuth consent screen are clean, and redeploy.
 
@@ -245,9 +245,10 @@ schedule the same fourteen jobs; `apps/web/lib/__tests__/cron-schedules.test.ts`
 fails when any of them misses a route under `app/api/cron/`, and when a job
 other than those three runs on a different schedule from `vercel.json`.
 
-Cloudflare Cron Triggers have no once-a-day rule; if the Hobby limitation is
-the reason to move, [deploy-cloudflare.md](deploy-cloudflare.md#crons-the-hobby-problem-goes-away)
-maps the schedules onto them.
+Cloudflare Cron Triggers have no once-a-day rule. If that is your reason to move,
+raise `publish`, `analyze` and `generate` in `cloudflare/wrangler.jsonc` and
+`cloudflare/worker.mjs` together, to the times in `docker/crontab`;
+`cron-schedules.test.ts` holds them to `vercel.json` today, for the hosted app.
 
 ### The GitHub Actions cron fallback
 

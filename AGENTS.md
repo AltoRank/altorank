@@ -7,11 +7,12 @@ This version has breaking changes — APIs, conventions, and file structure may 
 # A merge is not a deploy
 
 `app.altorank.co` runs on Cloudflare, and nothing deploys it on a merge to
-`main`: somebody runs `node cloudflare/deploy.mjs` (`docs/deploy-cloudflare.md`).
-Until then a merged change is not live. A migration that goes in after its code
-goes in after that deploy, not after the merge.
+`main`: somebody runs `node cloudflare/deploy.mjs` from an up-to-date `main`
+(`docs/deploy-cloudflare.md`). Until then a merged change is not live. A
+migration that goes in after its code goes in after that deploy, not after the
+merge.
 
-A fix for a security hole is the other way round: deploy it first, then push it.
+A fix for a security hole is the other way round: commit it, deploy it, then push.
 This repository is public, and anybody can read what is not live yet.
 
 # Scope: an account is not a workspace

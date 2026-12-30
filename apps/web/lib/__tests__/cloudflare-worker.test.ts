@@ -20,7 +20,7 @@ vi.mock("cloudflare:workers", () => ({
   },
 }));
 
-import { forTrial, readConfig, withBuildValues } from "../../../../cloudflare/deploy.mjs";
+import { forTrial, OPTIONAL, readConfig, REQUIRED, withBuildValues } from "../../../../cloudflare/deploy.mjs";
 import worker, {
   AppContainer,
   appSettings,
@@ -866,6 +866,6 @@ describe("the deploy", () => {
     const used = [...dockerfile.matchAll(/(NEXT_PUBLIC_\w+)=\$(NEXT_PUBLIC_\w+)/g)];
     expect(used.map((m) => m[1]).sort()).toEqual([...known].sort());
     expect(used.every((m) => m[1] === m[2])).toBe(true);
-    expect(known).toContain("NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN");
+    expect([...REQUIRED, ...OPTIONAL].sort()).toEqual([...known].sort());
   });
 });

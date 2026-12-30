@@ -10,6 +10,8 @@
 **/.env.*
 !**/.env.example
 **/.dev.vars*
+settings.json
+cloudflare/settings.json
 coverage
 apps/web/coverage
 **/playwright-report

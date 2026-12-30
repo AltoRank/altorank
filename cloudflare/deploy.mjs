@@ -4,8 +4,11 @@
 //
 // --try deploys a second app, "altorank-app-try", on a workers.dev address: no
 // domain, no schedules, and none of the live app's secrets. Its links and
-// emails still point at NEXT_PUBLIC_APP_URL. Delete it afterwards with
-// `npx wrangler delete --name altorank-app-try`; its container costs money.
+// emails still point at NEXT_PUBLIC_APP_URL. Its container costs money: delete
+// both afterwards, as docs/deploy-cloudflare.md says.
+//
+// The image is built from this checkout, so uncommitted changes would go live in
+// a version that is in no commit. A deploy refuses them; --try does not.
 //
 // The NEXT_PUBLIC_* values are compiled into the image, and a Wrangler
 // configuration cannot read them from the environment. This writes a copy of
@@ -22,7 +25,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const WRANGLER = "wrangler@4.177.0";
 
 /** Without these the image would be built for no database or a wrong address. */
-const REQUIRED = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_APP_URL"];
+export const REQUIRED = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_APP_URL"];
+
+/** Each switches something on. The app works without them and nothing in it says so. */
+export const OPTIONAL = [
+  "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN",
+  "NEXT_PUBLIC_POSTHOG_HOST",
+  "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+  "NEXT_PUBLIC_STRIPE_EMBEDDED_CHECKOUT",
+];
 
 /** The configuration without its whole-line comments. */
 export function readConfig(text) {
@@ -67,26 +78,32 @@ export function withBuildValues(config, env, commit) {
   return out;
 }
 
-function currentCommit() {
-  if (process.env.WORKERS_CI_COMMIT_SHA) return process.env.WORKERS_CI_COMMIT_SHA;
+/** What git answers, or nothing where there is no git. */
+function git(...args) {
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: here, encoding: "utf8" }).trim();
+    return execFileSync("git", args, { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd();
   } catch {
     return "";
   }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const trial = process.argv.includes("--try");
   const flags = process.argv.slice(2).filter((flag) => flag !== "--try");
   const written = readConfig(readFileSync(path.join(here, "wrangler.jsonc"), "utf8"));
-  const config = process.argv.includes("--try") ? forTrial(written) : written;
   const file = path.join(here, "wrangler.deploy.json");
+  const commit = process.env.WORKERS_CI_COMMIT_SHA || git("rev-parse", "HEAD");
   try {
-    writeFileSync(file, JSON.stringify(withBuildValues(config, process.env, currentCommit()), null, 2));
+    // Cloudflare's own builds start from a commit, and installing may touch a file.
+    const changed = trial || process.env.WORKERS_CI_COMMIT_SHA ? "" : git("status", "--porcelain");
+    if (changed) throw new Error(`Commit these first, or put them aside: the image is built from this checkout.\n${changed}`);
+    writeFileSync(file, JSON.stringify(withBuildValues(trial ? forTrial(written) : written, process.env, commit), null, 2));
   } catch (err) {
     console.error(err.message);
     process.exit(1);
   }
+  const off = OPTIONAL.filter((name) => !process.env[name]?.trim());
+  if (off.length) console.log(`Not set, so what they switch on stays off: ${off.join(", ")}`);
   const run = spawnSync("npx", ["--yes", WRANGLER, "deploy", "--config", file, ...flags], {
     stdio: "inherit",
   });
