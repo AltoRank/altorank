@@ -34,13 +34,15 @@ jobs:
             --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder \
             --build-arg NEXT_PUBLIC_APP_URL=http://localhost:3000 .
 
-      - name: Start, and answer a page
+      - name: Start, answer a page, and hand over what it printed once
         run: |
-          start=$(sed -n 's/^const START_APP = \["sh", "-c", "\(.*\)"\];$/\1/p' cloudflare/worker.mjs)
-          test -n "$start"
+          part() { node -p 'fs.readFileSync("cloudflare/worker.mjs", "utf8").match(new RegExp(process.argv[1], "s"))[1]' "$1"; }
+          start=$(part 'const START_APP = \["sh", "-c", "(.*?)"\];')
+          read=$(part 'const NEW_LINES = `(.*?)`;')
           docker run -d --name app -m 1g -p 3000:3000 --entrypoint sh altorank -c "$start"
           curl -sS --retry 30 --retry-all-errors --retry-delay 1 -f -o /dev/null http://localhost:3000/signin
-          docker exec app cat /tmp/app.out | grep Ready
+          docker exec app sh -c "$read" | grep Ready
+          test -z "$(docker exec app sh -c "$read")"
           docker stop app
 
       - name: What it printed
