@@ -485,7 +485,7 @@ describe("a new version", () => {
     await cf.at("v1").object.alarm();
     expect(cf.at("v1").container.signals).toEqual([15]);
     expect(cf.at("v1").container.running).toBe(true);
-    expect(cf.at("v1").storage.alarmAt).toBe(Date.now() + 15 * MINUTE);
+    expect(cf.at("v1").storage.alarmAt).toBe(Date.now() + MINUTE);
     await vi.advanceTimersByTimeAsync(15 * MINUTE);
     await cf.at("v1").object.alarm();
     expect(cf.at("v1").container.running).toBe(false);
@@ -639,7 +639,7 @@ describe("a new version", () => {
     await vi.advanceTimersByTimeAsync(1000);
     const { object, container, storage } = cf.at("v1");
     await object.alarm();
-    const stopsAt = Date.now() + 15 * MINUTE;
+    const stopsAt = Date.now() + MINUTE;
     expect(storage.alarmAt).toBe(stopsAt);
 
     container.behave = () => {
@@ -778,12 +778,38 @@ describe("what the app prints", () => {
 
   it("is read once more before a container is ended", async () => {
     const { object, container, storage, cf } = await running();
-    await storage.put("retired", Date.now());
+    await storage.put("retired", Date.now() - 15 * MINUTE);
     container.printed.stderr = "the last words\n";
     await object.alarm();
     expect(container.destroyed).toHaveLength(1);
     expect(lines("error")).toContain("app: the last words");
     expect(cf.at("v1").storage.data.size).toBe(0);
+  });
+
+  it("keeps coming while a replaced container finishes its jobs", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    cf.deploy("v2");
+    await visit(cf, "https://app.altorank.co/b");
+    await vi.advanceTimersByTimeAsync(1000);
+    const { object, container, storage } = cf.at("v1");
+    await object.alarm();
+    expect(container.signals).toEqual([15]);
+    container.printed.stderr = "the job failed\n";
+    // Cloudflare runs the alarm when it is due; the container exits by itself in minute 3.
+    for (let minute = 1; minute <= 20 && storage.alarmAt !== null; minute++) {
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      if (minute === 3) {
+        container.printed.stderr = "";
+        container.exit();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      if (storage.alarmAt !== null && storage.alarmAt <= Date.now()) await object.alarm();
+    }
+    expect(lines("error")).toContain("app: the job failed");
+    expect(container.destroyed).toEqual([]);
+    expect(storage.data.size).toBe(0);
   });
 
   it("never holds up the checks, whether reading fails or hangs", async () => {

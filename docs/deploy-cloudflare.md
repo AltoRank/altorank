@@ -115,10 +115,10 @@ For an install of your own, change `cloudflare/wrangler.jsonc`:
 `npx wrangler tail altorank-app` shows it live, and *Workers & Pages → altorank-app →
 Observability* keeps it for seven days: every request, one line per job with its answer
 (`cron /api/cron/publish -> 200 …`, an error when the job failed), and `app: …` for what
-the app prints. Cloudflare stores nothing that a container in the EU jurisdiction prints
-(seen on 2026-12-30, not documented), so the app writes to files in the container and the
-Worker copies what is new every minute, without mail addresses. Lines from the last
-minute before a container ends can be missing.
+the app prints. Cloudflare stored nothing that this container printed (seen on 2026-12-30),
+probably because it runs in the EU jurisdiction; no documentation says so. So the app
+writes to files in the container, and the Worker copies what is new every minute, without
+mail addresses. Lines from the last minute before a container ends can be missing.
 
 ### What a deploy does
 

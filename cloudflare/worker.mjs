@@ -70,9 +70,10 @@ const MAX_BODY = 4.5 * 1024 * 1024;
 const SIGTERM = 15;
 
 /**
- * Cloudflare stores nothing that a container in the EU jurisdiction prints (seen
- * on 2026-12-30, not documented). So the app writes to files, and every minute
- * what is new in them goes into this Worker's log.
+ * Cloudflare stored nothing that this container printed (seen on 2026-12-30),
+ * probably because it runs in the EU jurisdiction; no documentation says so. So
+ * the app writes to files, and every minute what is new in them goes into this
+ * Worker's log.
  */
 const START_APP = ["sh", "-c", "exec node apps/web/server.js >>/tmp/app.out 2>>/tmp/app.err"];
 /** Prints what was added since the last time, at most the last 60 KB of each file. */
@@ -313,12 +314,12 @@ export class AppContainer extends DurableObject {
 
   /**
    * Tells the container to stop. Next.js then takes no new connections, lets
-   * open requests and `after()` jobs finish, and exits. The alarm ends it if it
-   * has not.
+   * open requests and `after()` jobs finish, and exits. The alarm reads what it
+   * prints meanwhile, and ends it if it has not stopped after DRAIN_MS.
    */
   async retire() {
     await this.ctx.storage.put("retired", Date.now());
-    await this.ctx.storage.setAlarm(Date.now() + DRAIN_MS);
+    await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
     this.answering = false;
     this.container.signal(SIGTERM);
   }
@@ -326,8 +327,13 @@ export class AppContainer extends DurableObject {
   // ── Every minute ───────────────────────────────────────────────────────────
 
   async alarm() {
-    if (await this.ctx.storage.get("retired")) {
+    const retired = await this.ctx.storage.get("retired");
+    if (retired) {
       await this.copyLines();
+      if (this.container.running && Date.now() - retired < DRAIN_MS) {
+        await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
+        return;
+      }
       if (this.container.running) await this.container.destroy("a newer version is live");
       await this.ctx.storage.deleteAll();
       return;
