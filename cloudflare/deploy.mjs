@@ -10,6 +10,9 @@
 // The image is built from this checkout, so uncommitted changes would go live in
 // a version that is in no commit. A deploy refuses them; --try does not.
 //
+// Visitors stay with the version before until the new one answers, so nobody
+// would notice one that never does. A deploy waits for it and fails without it.
+//
 // The NEXT_PUBLIC_* values are compiled into the image, and a Wrangler
 // configuration cannot read them from the environment. This writes a copy of
 // wrangler.jsonc that has them (and the commit), and deploys that copy.
@@ -87,6 +90,25 @@ function git(...args) {
   }
 }
 
+/**
+ * Whether visitors get this commit within five minutes. The page of the Shopify
+ * app names its commit (app/shopify/route.ts); null where that is not set up.
+ */
+async function isAnswering(domain, commit) {
+  const end = Date.now() + 5 * 60_000;
+  while (Date.now() < end) {
+    try {
+      const page = await fetch(`https://${domain}/shopify`, { signal: AbortSignal.timeout(30_000) }).then((res) => res.text());
+      if (page.includes(`/shopify/app.js?v=${commit.slice(0, 12)}"`)) return true;
+      if (page.includes("is not configured")) return null;
+    } catch {
+      // Not reachable: the domain may have been attached a moment ago.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  return false;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const trial = process.argv.includes("--try");
   const flags = process.argv.slice(2).filter((flag) => flag !== "--try");
@@ -112,5 +134,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const run = spawnSync("npx", ["--yes", WRANGLER, "deploy", "--config", file, ...flags], {
     stdio: "inherit",
   });
-  process.exit(run.status ?? 1);
+  const domain = written.routes?.[0]?.pattern;
+  if (run.status !== 0 || trial || flags.includes("--dry-run") || !commit || !domain) process.exit(run.status ?? 1);
+  console.log(`Waiting until https://${domain} answers with this commit ...`);
+  const answers = await isAnswering(domain, commit);
+  if (answers) {
+    console.log("It does.");
+  } else if (answers === null) {
+    console.log("This script cannot see that without the Shopify app. Look for `container: version ... answers` in the log.");
+  } else {
+    console.error(
+      "It has not in five minutes. Visitors get the version before for as long as its container runs, and nothing after that. " +
+        "Deploy the last commit that worked, then look for the reason in the log.",
+    );
+    process.exit(1);
+  }
 }

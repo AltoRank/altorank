@@ -129,6 +129,11 @@ the new one answers. Within a minute after that the old one is told to stop:
 Next.js takes no new connections, finishes open requests and `after()` jobs, and
 exits. After 15 minutes it is ended.
 
+The script waits until visitors get the new version, and fails when they do not within
+five minutes. They still get the old one then, but only until its container ends, and
+nothing after that: deploy the last good commit again. Nobody waits like this after a
+changed secret, so look for `container: version … answers` in the log.
+
 To go back, deploy the last good commit again. Don't use `wrangler rollback` or the
 Rollback button in the dashboard: it also brings back the settings of that time,
 without a key that was added since.

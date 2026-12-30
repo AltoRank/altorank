@@ -1,11 +1,13 @@
 /**
  * `node cloudflare/deploy.mjs` as a person runs it: in a checkout, with a
- * stand-in for `npx` that writes down what it was asked to deploy.
+ * stand-in for `npx` that writes down what it was asked to deploy, and one for
+ * the live site, whose Shopify page says PAGE.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const REPO = path.join(__dirname, "../../../..");
@@ -17,6 +19,7 @@ const VALUES = {
 
 let folder: string;
 let asked: string;
+let network: string;
 
 const git = (...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@shop.example", "-c", "commit.gpgsign=false", ...args], {
@@ -24,11 +27,19 @@ const git = (...args: string[]) =>
     encoding: "utf8",
   });
 
+const pageOf = (commit: string) => `<script type="module" src="/shopify/app.js?v=${commit.slice(0, 12)}"></script>`;
+
 function deploy(flags: string[] = [], env: Record<string, string> = {}) {
   const run = spawnSync(process.execPath, ["cloudflare/deploy.mjs", ...flags], {
     cwd: folder,
     encoding: "utf8",
-    env: { PATH: `${path.join(folder, ".git", "bin")}${path.delimiter}${process.env.PATH}`, ...VALUES, ...env } as unknown as NodeJS.ProcessEnv,
+    env: {
+      PATH: `${path.join(folder, ".git", "bin")}${path.delimiter}${process.env.PATH}`,
+      NODE_OPTIONS: `--import=${pathToFileURL(network)}`,
+      PAGE: pageOf(env.WORKERS_CI_COMMIT_SHA ?? git("rev-parse", "HEAD")),
+      ...VALUES,
+      ...env,
+    } as unknown as NodeJS.ProcessEnv,
   });
   const args = existsSync(asked) ? readFileSync(asked, "utf8").trim().split("\n") : null;
   const config = args && JSON.parse(readFileSync(args[args.indexOf("--config") + 1], "utf8"));
@@ -50,6 +61,19 @@ beforeEach(() => {
   const npx = path.join(folder, ".git", "bin", "npx");
   writeFileSync(npx, `#!/bin/sh\nprintf '%s\\n' "$@" > '${asked}'\n`);
   chmodSync(npx, 0o755);
+  network = path.join(folder, ".git", "network.mjs");
+  writeFileSync(
+    network,
+    `// Waiting takes no time, and the clock knows.
+    const { now } = Date;
+    let waited = 0;
+    Date.now = () => now() + waited;
+    globalThis.setTimeout = (run, ms) => { waited += ms; setImmediate(run); };
+    globalThis.fetch = async (url) => {
+      if (String(url) !== "https://app.altorank.co/shopify") throw new Error("not the live site: " + url);
+      return new Response(process.env.PAGE);
+    };`,
+  );
 });
 
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
@@ -88,6 +112,20 @@ describe("node cloudflare/deploy.mjs", () => {
     writeFileSync(path.join(folder, "settings.json"), "{}");
     expect(deploy(["--secrets-file", "settings.json"]).code).toBe(0);
     expect(readFileSync(path.join(REPO, ".dockerignore"), "utf8").split("\n")).toContain("settings.json");
+  });
+
+  it("waits until visitors get this commit, and fails when they never do", () => {
+    expect(deploy()).toMatchObject({ code: 0, said: expect.stringContaining("It does.") });
+    const { code, said } = deploy([], { PAGE: pageOf("0123456789abcdef") });
+    expect(code).toBe(1);
+    expect(said).toContain("It has not in five minutes.");
+  });
+
+  it("does not wait when nothing went live, and says so when it cannot tell", () => {
+    for (const flag of ["--dry-run", "--try"]) expect(deploy([flag], { PAGE: "" })).toMatchObject({ code: 0 });
+    const { code, said } = deploy([], { PAGE: "The AltoRank Shopify app is not configured on this server." });
+    expect(code).toBe(0);
+    expect(said).toContain("cannot see that without the Shopify app");
   });
 
   it("says which build values are missing, and only those", () => {
