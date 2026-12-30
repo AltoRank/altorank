@@ -12,8 +12,9 @@ This version has breaking changes — APIs, conventions, and file structure may 
 migration that goes in after its code goes in after that deploy, not after the
 merge.
 
-A fix for a security hole is the other way round: commit it, deploy it, then push.
-This repository is public, and anybody can read what is not live yet.
+A fix for a security hole is the other way round: run the tests, commit it, deploy it
+with the maintainer's word, then push. This repository is public, and anybody can read
+what is not live yet.
 
 # Scope: an account is not a workspace
 
