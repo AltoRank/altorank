@@ -112,7 +112,7 @@ services:
       retries: 3
       start_period: 20s
 
-  # Runs the scheduled jobs that the hosted deployment gets from Vercel
+  # Runs the scheduled jobs that the hosted deployment gets from its platform
   # (docker/crontab lists them).
   #
   # Without this, self-hosting shipped the dashboard but not the automation,

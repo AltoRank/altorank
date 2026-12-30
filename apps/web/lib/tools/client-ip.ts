@@ -9,7 +9,8 @@
 //
 // The trustworthy value is the one our own edge wrote. On Vercel that is
 // `x-real-ip` (and `x-vercel-forwarded-for`, which the platform sets and a
-// client cannot forge); behind any other single proxy it is the LAST entry of
+// client cannot forge), and on Cloudflare /cloudflare/worker.mjs writes
+// `x-real-ip`; behind any other single proxy it is the LAST entry of
 // the forwarded chain, not the first. When there is no proxy at all there is
 // nothing to read, and everyone shares the "unknown" bucket - which throttles
 // harder than it should rather than not at all.

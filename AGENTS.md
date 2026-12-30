@@ -4,6 +4,13 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
+# A merge is not a deploy
+
+`app.altorank.co` runs on Cloudflare, and nothing deploys it on a merge to
+`main`: somebody runs `node cloudflare/deploy.mjs` (`docs/deploy-cloudflare.md`).
+Until then a merged change is not live. A migration that goes in after its code
+goes in after that deploy, not after the merge.
+
 # Scope: an account is not a workspace
 
 A workspace is one site. An account is what owns several: the thing that signs

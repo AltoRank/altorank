@@ -36,7 +36,7 @@ export const reviewExplainer: Explainer = {
       bullets: [
         "It publishes through the site's connection, or the one you pick when several are connected, sets the article Live and stores the URL and external id it came back with.",
         "Schedule needs Approved first. A scheduled article publishes when its date passes, or, without a date, on the site's cadence days at or after the set time, one per day.",
-        "The publish cron runs every hour (Vercel at 09:00 UTC, GitHub Actions the other hours) and only picks up articles that are Scheduled with a recorded approval. An approved article waits until someone schedules it, adds it to the queue or publishes it; the publishing rule's approvals are scheduled as they are made.",
+        "The publish cron is scheduled every hour and only picks up articles that are Scheduled with a recorded approval. An approved article waits until someone schedules it, adds it to the queue or publishes it; the publishing rule's approvals are scheduled as they are made.",
         "After publishing, the URL is submitted to IndexNow and, when Search Console is connected, to Google. A git-based publish waits until the built page is live before telling anyone.",
         "Every attempt, manual or cron, success or failure, is written to the publish log.",
       ],

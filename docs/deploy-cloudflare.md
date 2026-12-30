@@ -4,8 +4,8 @@ There are two ways to run `apps/web` there, and one of them carries the whole
 product.
 
 - **One container behind a Worker** (`/cloudflare`): the same image that
-  `docker/Dockerfile` builds for self-hosting. Use this one. It has its own
-  section below.
+  `docker/Dockerfile` builds for self-hosting. Use this one: `app.altorank.co`
+  has run this way since 2026-12-30. It has its own section below.
 - **Inside a Worker**, with `@opennextjs/cloudflare`
   (`apps/web/wrangler.jsonc`): an experiment of 2026-09-05. Pages, middleware
   and API routes work, the product does not. See "Why not inside a Worker",
@@ -96,6 +96,9 @@ Tried on 2026-12-30 with `wrangler dev` and the production build of the app:
 |---|---|---|---|
 | two changes of version under traffic | 596 | 0 | 4.5 s |
 | the container killed under traffic, twice | 185 | 0 | 17.9 s |
+
+On Cloudflare itself, the same day, 617 visits during two more changes of version:
+none failed, and the longest took 0.6 s.
 
 ### Size and cost
 
@@ -397,8 +400,9 @@ with the routes under `app/api/cron/`.
 Limits: 5 Cron Triggers per account on Workers Free, 250 on Paid. Fourteen
 triggers therefore need the Paid plan, which the 10 ms CPU limit on Free
 requires anyway. The two GitHub workflows (`generate-cron.yml`,
-`publish-cron.yml`) are not needed on Cloudflare: the triggers above already
-run both jobs as often. If you arm them anyway, set the `APP_URL` repository
+`publish-cron.yml`) are not needed beside these triggers, which already run both
+jobs as often. They are needed beside `cloudflare/wrangler.jsonc`, which keeps the
+daily times of `vercel.json`. If you arm them, set the `APP_URL` repository
 variable; outside `AltoRank/altorank` they refuse to run without it.
 
 ### Environment variables
@@ -541,7 +545,7 @@ hosted, Docker and any future deployment). Not recommended.
 
 ### Cost, per month, order of magnitude
 
-| | Vercel Hobby (today) | Vercel Pro | Cloudflare Workers Paid |
+| | Vercel Hobby | Vercel Pro | Cloudflare Workers Paid |
 |---|---|---|---|
 | Base | $0, personal and non-commercial use only under Vercel's Hobby terms | $20 per seat, includes $20 of usage credit | $5 per account |
 | Included | 100 GB transfer, 1M function invocations | 1 TB transfer, usage-billed functions (active CPU + provisioned memory) | 10M requests and 30M CPU-ms, then $0.30 per million requests and $0.02 per million CPU-ms; no egress charge |

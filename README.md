@@ -24,8 +24,8 @@ Open source, the whole product. No feature-gated tier, no `ee/` directory.
 
 ## Status
 
-The hosted app at `app.altorank.co` is this repository, deployed from `main`
-([docs/deploy.md](docs/deploy.md)). A self-hosted install runs the same code
+The hosted app at `app.altorank.co` is this repository's `main`, in one
+container on Cloudflare ([docs/deploy.md](docs/deploy.md)). A self-hosted install runs the same code
 against your own Supabase and your own API keys. Research, drafting, scoring,
 fact-checking, audits, rank tracking and Search Console / Bing sync run today;
 the table below has the detail. What is not finished yet:
@@ -165,7 +165,7 @@ if you want them.
 
 Requires Node 22+, and a Supabase project (local via Docker, or hosted).
 The full deployment story, hosted and self-hosted, is in
-[docs/deploy.md](docs/deploy.md); the Cloudflare assessment is in
+[docs/deploy.md](docs/deploy.md); Cloudflare has a page of its own,
 [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md).
 
 ```bash

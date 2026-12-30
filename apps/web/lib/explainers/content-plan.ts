@@ -54,7 +54,7 @@ export const contentPlanExplainer: Explainer = {
       lead:
         "A cron writes drafts from the top of the queue. It writes into Review and nowhere else.",
       bullets: [
-        "It runs at 07:00 UTC on Vercel, and again at 01:00, 13:00 and 19:00 UTC from a GitHub Actions workflow calling the same endpoint with the same secret.",
+        "It is scheduled four times a day: 01:00, 07:00, 13:00 and 19:00 UTC.",
         "Each run writes at most 2 drafts across every site, serving the site that has waited longest first, and stops at each site's weekly pace and the account's monthly quota.",
         "Only sites with auto-generation switched on and not paused are served. A site whose own pages could not be read well enough to judge relevance is skipped, with the reason recorded, rather than guessed at.",
         "Every draft lands in Review. The generator does not publish and has no setting that makes it publish.",
