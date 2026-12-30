@@ -2,17 +2,20 @@
 // Every scheduler runs every cron job
 // ---------------------------------------------------------------------------
 //
-// The cron routes are called by four schedulers that live in four files:
-// vercel.json (hosted), docker/crontab (Docker self-host), and wrangler.jsonc
-// plus cloudflare/worker.mjs (Cloudflare). They drifted once already: three
+// The cron routes are called by schedulers that live in several files:
+// vercel.json, /cloudflare (the hosted app: wrangler.jsonc plus worker.mjs),
+// docker/crontab (Docker self-host), and apps/web/wrangler.jsonc plus
+// apps/web/cloudflare/worker.mjs (Workers self-host). They drifted once
+// already: three
 // jobs (refresh, site-pages, ops-digest) were added to vercel.json and never
 // reached the other two, so a self-hosted Refresh toggle saved a setting that
 // nothing ever acted on. This reads all of them and the route directories and
 // fails when they disagree about which jobs exist.
 //
-// Schedules may differ on purpose: the hosted plan allows each cron at most
-// once a day, the self-host schedulers do not, so publish, analyze and
-// generate run more often off Vercel. Every other job runs on the same
+// Schedules may differ on purpose: vercel.json is written for a plan that
+// allows each cron at most once a day, and the hosted app keeps those times
+// wherever it runs. The self-host schedulers have no such rule, so publish,
+// analyze and generate run more often there. Every other job runs on the same
 // schedule everywhere.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -51,9 +54,14 @@ function crontabSchedules(): Map<string, string> {
   return out;
 }
 
-function wranglerTriggers(): string[] {
+/** The hosted app's own Worker, in front of its container. */
+const HOSTED_DIR = path.join(REPO_DIR, "cloudflare");
+/** The experiment that runs the app inside a Worker. */
+const WORKERS_DIR = WEB_DIR;
+
+function wranglerTriggers(dir: string): string[] {
   // JSONC: drop whole-line comments, then parse.
-  const text = read(WEB_DIR, "wrangler.jsonc")
+  const text = read(dir, "wrangler.jsonc")
     .split("\n")
     .filter((l) => !l.trim().startsWith("//"))
     .join("\n");
@@ -61,10 +69,9 @@ function wranglerTriggers(): string[] {
   return json.triggers.crons;
 }
 
-function workerRoutes(): Map<string, string> {
-  const text = read(WEB_DIR, "cloudflare", "worker.mjs");
-  const block = text.match(/const CRON_ROUTES = \{([\s\S]*?)\};/);
-  if (!block) throw new Error("cloudflare/worker.mjs: CRON_ROUTES not found");
+function workerRoutes(file = path.join(WEB_DIR, "cloudflare", "worker.mjs")): Map<string, string> {
+  const block = read(file).match(/const CRON_ROUTES = \{([\s\S]*?)\};/);
+  if (!block) throw new Error(`${file}: CRON_ROUTES not found`);
   const out = new Map<string, string>();
   for (const m of block[1].matchAll(/"([^"]+)":\s*"([^"]+)"/g)) out.set(jobOf(m[2]), m[1]);
   return out;
@@ -92,9 +99,17 @@ describe("cron schedules", () => {
   });
 
   it("wrangler.jsonc triggers exactly the expressions worker.mjs maps", () => {
-    const triggers = wranglerTriggers();
+    const triggers = wranglerTriggers(WORKERS_DIR);
     expect(new Set(triggers).size).toBe(triggers.length);
     expect([...triggers].sort()).toEqual([...workerRoutes().values()].sort());
+  });
+
+  it("the hosted app on Cloudflare runs every job at the time vercel.json gives", () => {
+    const routes = workerRoutes(path.join(HOSTED_DIR, "worker.mjs"));
+    expect(Object.fromEntries(routes)).toEqual(Object.fromEntries(vercelSchedules()));
+    const triggers = wranglerTriggers(HOSTED_DIR);
+    expect(new Set(triggers).size).toBe(triggers.length);
+    expect([...triggers].sort()).toEqual([...routes.values()].sort());
   });
 
   it("Docker and Cloudflare run each job on the same schedule", () => {

@@ -1,0 +1,65 @@
+// The hosted app on Cloudflare: docker/Dockerfile in one container, worker.mjs
+// in front. Deploy with `node cloudflare/deploy.mjs`, which adds the values
+// that are compiled into the image; see docs/deploy-cloudflare.md.
+//
+// apps/web/wrangler.jsonc is something else: an experiment that runs the app
+// inside a Worker, without a container.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "altorank-app",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // A second address would be a second place to be signed in. For a first try
+  // without a domain, set this to true and remove "routes".
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "app.altorank.co", "custom_domain": true }],
+  "containers": [
+    {
+      "name": "altorank-app",
+      "class_name": "AppContainer",
+      // worker.mjs starts and stops the containers, so a new version comes up
+      // beside the old one. With the other policy Cloudflare stops the only
+      // container first and visitors wait until its jobs are finished.
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "../docker/Dockerfile", "build_context": ".." } },
+      "observability": { "enabled": true }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "APP", "class_name": "AppContainer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AppContainer"] }],
+  // The version's id names its Durable Object.
+  "version_metadata": { "binding": "VERSION" },
+  // Every variable and secret of the Worker is handed to the app. Secrets:
+  // `npx wrangler secret put NAME --config cloudflare/wrangler.jsonc`.
+  "vars": {
+    // Containers run in the EU, near the database.
+    "JURISDICTION": "eu",
+    // 1/4 vCPU and 1 GiB. "standard-1" is the next size: 1/2 vCPU and 4 GiB.
+    "CONTAINER_SIZE": "basic",
+    // Next.js reads this name for the address of social preview images.
+    "VERCEL_PROJECT_PRODUCTION_URL": "app.altorank.co"
+  },
+  // Every job in apps/web/vercel.json, on the same schedule. worker.mjs maps
+  // each expression to its route, so no two jobs may share one. Checked by
+  // apps/web/lib/__tests__/cron-schedules.test.ts.
+  "triggers": {
+    "crons": [
+      "0 9 * * *",
+      "0 2 * * *",
+      "0 4 * * *",
+      "0 3 * * *",
+      "20 3 * * *",
+      "0 5 * * *",
+      "0 7 * * *",
+      "0 6 1 * *",
+      "0 8 * * *",
+      "30 7 * * *",
+      "0 10 * * *",
+      "0 11 * * *",
+      "30 8 * * *",
+      "30 9 * * *"
+    ]
+  },
+  "observability": { "enabled": true }
+}

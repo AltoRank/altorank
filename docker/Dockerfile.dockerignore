@@ -1,0 +1,16 @@
+# What the image build does not get to see. Without this a checkout's own
+# node_modules (another platform's binaries) and .env files are copied in.
+.git
+**/node_modules
+**/.next
+**/.next-*
+**/.open-next
+**/.wrangler
+**/.env
+**/.env.*
+!**/.env.example
+**/.dev.vars*
+**/coverage
+**/playwright-report
+**/test-results
+**/*.log
