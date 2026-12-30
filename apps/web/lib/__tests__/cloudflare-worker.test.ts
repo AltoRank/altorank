@@ -276,6 +276,7 @@ describe("the container", () => {
       },
     ]);
     expect(container.idle.length).toBeGreaterThan(0);
+    expect(cf.at("v1").storage.alarmAt).toBeGreaterThan(Date.now());
     expect(cf.env.APP.jurisdiction).toHaveBeenCalledWith("eu");
   });
 
@@ -342,6 +343,40 @@ describe("the container", () => {
     await job;
     expect(container.asked.map((r) => new URL(r.url).pathname)).toEqual(["/api/cron/publish"]);
     expect(container.started).toHaveLength(1);
+  });
+
+  it("is asked once whether it is ready, however many visitors wait for that", async () => {
+    const cf = cloudflare();
+    let ready = () => {};
+    const checks: Response[] = [];
+    cf.at("v1").container.behave = async (request) => {
+      const answer = new Response("ok");
+      if (!request.url.endsWith("/signin")) return answer;
+      checks.push(answer);
+      await new Promise<void>((resolve) => (ready = resolve));
+      return answer;
+    };
+    const first = visit(cf, "https://app.altorank.co/a");
+    await vi.waitFor(() => expect(checks).toHaveLength(1));
+    const second = visit(cf, "https://app.altorank.co/b");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(checks).toHaveLength(1);
+    ready();
+    expect([(await first).status, (await second).status]).toEqual([200, 200]);
+    // An answer that is not read to the end can break the next request.
+    expect(checks[0].bodyUsed).toBe(true);
+  });
+
+  it("is not ready while the app answers with an error", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare();
+    const ready = Date.now() + 5_000;
+    cf.at("v1").container.behave = () => new Response("", { status: Date.now() < ready ? 500 : 200 });
+    const page = visit(cf, "https://app.altorank.co/");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(cf.at("v1").container.asked).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await page).status).toBe(200);
   });
 
   it("is replaced after five minutes without an answer, not before", async () => {
@@ -438,6 +473,7 @@ describe("a new version", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await cf.at("v1").object.alarm();
     cf.at("v2").container.exit();
+    await vi.advanceTimersByTimeAsync(0);
     expect(await (await visit(cf, "https://app.altorank.co/c")).text()).toBe("new");
     expect(cf.at("v2").container.started).toHaveLength(2);
   });
