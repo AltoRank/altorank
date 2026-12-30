@@ -58,9 +58,12 @@ node cloudflare/deploy.mjs                                  # from then on
    `cloudflare/wrangler.jsonc` is missing: without the Stripe key the app starts
    all the same, and asks nobody to pay.
 3. It attaches the domain in `cloudflare/wrangler.jsonc` and turns the jobs on.
-   **Without a terminal to ask in, Wrangler replaces an existing DNS record for
-   that name without a question.** Write the old record down first: it is the way
-   back.
+   **Cloudflare refuses the domain while a CNAME for that name exists**
+   (`code: 100117`). The new version and the jobs are live by then, only the
+   domain is missing. Write the old record down, it is the way back, then delete
+   it and deploy again right after. Delete it only once the new version answers:
+   until the domain is attached the name leads nowhere, and resolvers remember
+   that for up to half an hour.
 4. If the app ran on Vercel, switch its Cron Jobs off there and disconnect the
    repository. Vercel calls its own deployment, whatever the domain points to, and
    every job would run twice on the same database.
