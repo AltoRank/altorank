@@ -441,7 +441,8 @@ bad one.
 
 **`apps/web` (Cloudflare).** Check out the last good commit and run
 `node cloudflare/deploy.mjs` again. Visitors stay on the version that is live
-until the other one answers.
+until the other one answers. Don't use `wrangler rollback`: a version holds the
+settings as well, so an older one brings back the settings of its time.
 
 **Database.** There are no down migrations. Rolling back a schema change means
 restoring the backup you took before applying it, or writing a new forward

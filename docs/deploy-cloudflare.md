@@ -74,6 +74,9 @@ the new one answers. Within a minute after that the old one is told to stop:
 Next.js takes no new connections, finishes open requests and `after()` jobs, and
 exits. After 15 minutes it is ended.
 
+To go back, deploy the last good commit again. `wrangler rollback` also brings
+back the settings of that time, without a key that was added since.
+
 Tried on 2026-12-30 with `wrangler dev` and the production build of the app:
 
 | | Visits | Failed | Longest wait |
