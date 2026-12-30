@@ -379,6 +379,27 @@ describe("the container", () => {
     expect((await page).status).toBe(200);
   });
 
+  it("dies under a page load, which is then repeated, or under a job, which is not", async () => {
+    const cf = cloudflare();
+    const { container } = cf.at("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    let deadly = true;
+    container.behave = (request) => {
+      if (deadly && !request.url.endsWith("/signin")) {
+        deadly = false;
+        container.exit();
+        throw new Error("connection lost");
+      }
+      return new Response("ok");
+    };
+    expect((await visit(cf, "https://app.altorank.co/b")).status).toBe(200);
+    expect(container.asked.map((r) => new URL(r.url).pathname)).toEqual(["/a", "/b", "/b"]);
+
+    deadly = true;
+    await expect(worker.scheduled({ cron: "0 7 * * *" }, cf.env)).rejects.toThrow("connection lost");
+    expect(container.asked.map((r) => new URL(r.url).pathname).slice(3)).toEqual(["/api/cron/generate"]);
+  });
+
   it("is replaced after five minutes without an answer, not before", async () => {
     vi.useFakeTimers();
     const cf = cloudflare();
@@ -495,6 +516,129 @@ describe("a new version", () => {
     expect(cf.at("v1").container.signals).toEqual([]);
   });
 
+  it("that follows a broken one falls back on the last one that answered", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    cf.at("v1").container.behave = () => new Response("good");
+    await visit(cf, "https://app.altorank.co/a");
+    cf.deploy("v2");
+    cf.at("v2").container.behave = () => {
+      throw new Error("broken");
+    };
+    expect(await (await visit(cf, "https://app.altorank.co/b")).text()).toBe("good");
+
+    cf.deploy("v3");
+    let ready = false;
+    cf.at("v3").container.behave = () => {
+      if (!ready) throw new Error("starting");
+      return new Response("fixed");
+    };
+    expect(await (await visit(cf, "https://app.altorank.co/c")).text()).toBe("good");
+    await cf.at("v1").object.alarm();
+    expect(cf.at("v1").container.signals).toEqual([]);
+
+    ready = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await (await visit(cf, "https://app.altorank.co/d")).text()).toBe("fixed");
+    for (const old of ["v1", "v2"]) {
+      await cf.at(old).object.alarm();
+      expect(cf.at(old).container.signals).toEqual([15]);
+    }
+  });
+
+  it("falls back on the version that was taken back, not on the one it replaced", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    cf.at("v1").container.behave = () => new Response("one");
+    cf.at("v2").container.behave = () => new Response("two");
+    await visit(cf, "https://app.altorank.co/a");
+    cf.deploy("v2");
+    await visit(cf, "https://app.altorank.co/b");
+    await vi.advanceTimersByTimeAsync(1000);
+    await cf.at("v1").object.alarm();
+    cf.at("v1").container.exit();
+    cf.deploy("v1");
+    await visit(cf, "https://app.altorank.co/c");
+    await vi.advanceTimersByTimeAsync(1000);
+    await cf.at("v2").object.alarm();
+    expect(cf.at("v2").container.signals).toEqual([15]);
+
+    cf.deploy("v3");
+    cf.at("v3").container.behave = () => {
+      throw new Error("starting");
+    };
+    expect(await (await visit(cf, "https://app.altorank.co/d")).text()).toBe("one");
+  });
+
+  it("is served by the old container while its own object still runs the old code", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    cf.at("v1").container.behave = () => new Response("old");
+    await visit(cf, "https://app.altorank.co/a");
+    cf.deploy("v2");
+    const { object, container } = cf.at("v2");
+    container.behave = () => new Response("new");
+    const code = object as unknown as { env: typeof cf.env };
+    code.env = { ...cf.env, VERSION: { id: "v1" } };
+    expect(await (await visit(cf, "https://app.altorank.co/b")).text()).toBe("old");
+    expect(container.started).toHaveLength(0);
+
+    code.env = cf.env;
+    await visit(cf, "https://app.altorank.co/c");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await (await visit(cf, "https://app.altorank.co/d")).text()).toBe("new");
+  });
+
+  it("also gets the visitors of a server that has not heard of it yet", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    const late = { ...cf.env, VERSION: { id: "v1" } };
+    cf.deploy("v2");
+    cf.at("v2").container.behave = () => new Response("new");
+    await visit(cf, "https://app.altorank.co/b");
+    await vi.advanceTimersByTimeAsync(1000);
+    await cf.at("v1").object.alarm();
+    cf.at("v1").container.exit();
+    const res = await worker.fetch(new Request("https://app.altorank.co/c"), late, { waitUntil: () => {} });
+    expect(await res.text()).toBe("new");
+    expect(cf.at("v1").container.started).toHaveLength(1);
+  });
+
+  it("keeps the checks going when one of them fails", async () => {
+    const cf = cloudflare("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    const { object, storage } = cf.at("v1");
+    storage.alarmAt = null;
+    vi.spyOn(cf.at("versions").object, "versions").mockRejectedValue(new Error("unreachable"));
+    await expect(object.alarm()).rejects.toThrow("unreachable");
+    expect(storage.alarmAt).toBeGreaterThan(Date.now());
+  });
+
+  it("that is taken back is checked again after its unfinished job was ended", async () => {
+    vi.useFakeTimers();
+    const cf = cloudflare("v1");
+    await visit(cf, "https://app.altorank.co/a");
+    cf.deploy("v2");
+    await visit(cf, "https://app.altorank.co/b");
+    await vi.advanceTimersByTimeAsync(1000);
+    const { object, container, storage } = cf.at("v1");
+    await object.alarm();
+    container.behave = () => {
+      if (container.started.length === 1) throw new Error("no new connections");
+      return new Response("back");
+    };
+    cf.deploy("v1");
+    await visit(cf, "https://app.altorank.co/c");
+    expect(storage.alarmAt).toBe(Date.now() + MINUTE);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await object.alarm();
+    expect(container.destroyed).toEqual(["a newer version is live"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await (await visit(cf, "https://app.altorank.co/d")).text()).toBe("back");
+    expect(storage.alarmAt).toBeGreaterThan(Date.now());
+  });
+
   it("can be taken back while the old one is still stopping", async () => {
     vi.useFakeTimers();
     const cf = cloudflare("v1");
@@ -519,6 +663,24 @@ describe("a new version", () => {
     expect(old.started).toHaveLength(2);
     await cf.at("v1").object.alarm();
     expect(old.running).toBe(true);
+  });
+});
+
+describe("a request that is too large", () => {
+  it("is refused before the app holds it in memory", async () => {
+    const cf = cloudflare();
+    const send = (bytes: number) =>
+      visit(cf, "https://app.altorank.co/api/mcp", { method: "POST", body: "x", headers: { "content-length": `${bytes}` } });
+    expect((await send(4.5 * 1024 * 1024)).status).toBe(200);
+    expect((await send(4.5 * 1024 * 1024 + 1)).status).toBe(413);
+    expect(cf.at("v1").container.asked).toHaveLength(1);
+  });
+
+  it("is not a normal one, whose body arrives as it was sent", async () => {
+    const cf = cloudflare();
+    const body = '{"id": "evt_1",  "text": "caffè"}\n';
+    await visit(cf, "https://app.altorank.co/api/webhooks/stripe", { method: "POST", body });
+    expect(await cf.at("v1").container.asked[0].text()).toBe(body);
   });
 });
 
@@ -591,8 +753,21 @@ describe("the deploy", () => {
     );
   });
 
-  it("touches neither the domain nor the jobs on a trial", () => {
+  it("stops when a secret is missing that the app needs to be paid, to work or to keep promises", () => {
+    expect(config.secrets.required).toEqual(
+      expect.arrayContaining(["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SUPABASE_SERVICE_ROLE_KEY", "CRON_SECRET", "ENCRYPTION_KEY"]),
+    );
+    // A name in both places would make every deploy fail.
+    expect(config.secrets.required.filter((name: string) => name in config.vars)).toEqual([]);
+  });
+
+  it("is a second app on a trial, away from the domain, the jobs and the secrets", () => {
     const trial = withBuildValues(forTrial(config), env);
+    expect(trial.name).toBe("altorank-app-try");
+    expect(trial.containers[0].name).toBe("altorank-app-try");
+    expect(trial.containers[0].class_name).toBe("AppContainer");
+    expect(trial.secrets).toBeUndefined();
+    expect(config.containers[0].name).toBe("altorank-app");
     expect(trial.routes).toEqual([]);
     expect(trial.triggers.crons).toEqual([]);
     expect(trial.workers_dev).toBe(true);

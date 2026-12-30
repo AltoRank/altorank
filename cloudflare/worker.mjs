@@ -65,6 +65,8 @@ const STUCK_MS = 5 * MINUTE;
 const IDLE_MS = 30 * MINUTE;
 /** How long a replaced container may take to finish the jobs it has open. */
 const DRAIN_MS = 15 * MINUTE;
+/** The largest body Vercel let through. The app holds each one in memory. */
+const MAX_BODY = 4.5 * 1024 * 1024;
 const SIGTERM = 15;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -85,13 +87,16 @@ export class AppContainer extends DurableObject {
   /** True while the container is known to answer. Only in memory: a new object asks once. */
   answering = false;
   starting = null;
+  /** True once the object "versions" knows that this version has answered. */
+  noted = false;
 
   constructor(ctx, env) {
     super(ctx, env);
     this.container = ctx.container;
     if (this.container.running) {
-      // An object that restarts (each deploy restarts them all) has no idle
-      // limit until it sets one, and Cloudflare would stop the container soon.
+      // An object that restarts (each deploy restarts them all, within minutes)
+      // has no idle limit until it sets one, and Cloudflare would stop the
+      // container soon.
       ctx.blockConcurrencyWhile(() => this.container.setInactivityTimeout(IDLE_MS));
       this.watch();
     }
@@ -99,13 +104,32 @@ export class AppContainer extends DurableObject {
 
   // ── Requests ───────────────────────────────────────────────────────────────
 
+  /**
+   * The Worker asks the object of its own version. Right after a deploy that
+   * object can still run the code of the version before, or an old one already
+   * the new code, and would start the wrong image with the wrong settings. The
+   * object of the version it runs has the right container.
+   */
   async fetch(request) {
+    return this.runsItsVersion() ? this.visit(request) : named(this.env, liveVersion(this.env)).visit(request);
+  }
+
+  runsItsVersion() {
+    return idOf(this.env, liveVersion(this.env)).equals(this.ctx.id);
+  }
+
+  async visit(request) {
     if (!this.answering && (this.starting || !(await this.ping()))) {
       const start = this.start();
       const before = await this.versionBefore();
+      start.then(
+        () => this.note(),
+        () => {},
+      );
       if (before && (await before.isServing())) return before.serve(request);
       await (request.headers.has("x-cron-secret") ? start : this.briefly(start));
     }
+    this.note();
     return this.serve(request);
   }
 
@@ -118,8 +142,10 @@ export class AppContainer extends DurableObject {
   }
 
   async serve(request) {
-    // A body can be sent only once, so only a request without one is repeated.
-    const again = request.method === "GET" || request.method === "HEAD" ? request.clone() : null;
+    // Only a page load is repeated. A body can be sent only once, and a job
+    // would do its paid work twice, or bring the app down a second time.
+    const pageLoad = ["GET", "HEAD"].includes(request.method) && !request.headers.has("x-cron-secret");
+    const again = pageLoad ? request.clone() : null;
     try {
       return await this.container.getTcpPort(PORT).fetch(request);
     } catch (err) {
@@ -150,14 +176,16 @@ export class AppContainer extends DurableObject {
     while (Date.now() < until) {
       if (!this.container.running) {
         await this.ctx.storage.delete(["retired", "silentSince"]);
+        // Again: the alarm that ended a retired container has cleared this one.
+        await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
         this.container.start({
           image: this.container.images.base,
           instance: this.env.CONTAINER_SIZE ?? "basic",
           enableInternet: true,
           env: appSettings(this.env),
         });
-        await this.container.setInactivityTimeout(IDLE_MS);
         this.watch();
+        await this.container.setInactivityTimeout(IDLE_MS);
       }
       if (await this.ping()) {
         console.log(`container: version ${liveVersion(this.env)} answers`);
@@ -201,25 +229,51 @@ export class AppContainer extends DurableObject {
   // ── Versions ───────────────────────────────────────────────────────────────
 
   /**
-   * The Durable Object of the version that was live before this one, or null.
-   * The object named "versions" keeps the pair; it never starts a container.
+   * The Durable Object to use until this version answers, or null. The object
+   * named "versions" keeps two ids, the live one and the last one that answered
+   * ("good"); it never starts a container.
    */
   async versionBefore() {
+    this.noted = false;
     const before = await named(this.env, "versions").goLive(liveVersion(this.env));
     return before ? named(this.env, before) : null;
   }
 
-  /** On the object named "versions": `id` is live from now on. Returns the one before it. */
+  /**
+   * On the object named "versions": `id` is live from now on. Returns the last
+   * version that answered, which is not always the one before: a fix that
+   * follows a broken version falls back on the one before that.
+   */
   async goLive(id) {
-    const { live, before } = await this.versions();
-    if (live === id) return before;
-    await this.ctx.storage.put("versions", { live: id, before: live });
-    return live;
+    const { live, good } = await this.versions();
+    const last = good ?? live;
+    if (live !== id) await this.ctx.storage.put("versions", { live: id, good: last });
+    return last === id ? null : last;
+  }
+
+  /** On the object named "versions": the live version `id` has answered. */
+  async answered(id) {
+    const { live, good } = await this.versions();
+    if (live === id && good !== id) await this.ctx.storage.put("versions", { live, good: id });
   }
 
   /** On the object named "versions". */
   async versions() {
-    return (await this.ctx.storage.get("versions")) ?? { live: null, before: null };
+    return (await this.ctx.storage.get("versions")) ?? { live: null, good: null };
+  }
+
+  /** Says once that this version answers. No visitor waits for it. */
+  note() {
+    if (this.noted || !this.runsItsVersion()) return;
+    this.noted = true;
+    this.ctx.waitUntil(
+      named(this.env, "versions")
+        .answered(liveVersion(this.env))
+        .catch((err) => {
+          this.noted = false;
+          console.error(`versions: ${err.message}`);
+        }),
+    );
   }
 
   /** Whether another version is live and answers, so that this one can stop. */
@@ -254,12 +308,13 @@ export class AppContainer extends DurableObject {
       await this.ctx.storage.deleteAll();
       return;
     }
+    // First, so that a failure further down does not end the checks.
+    await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
     if (await this.isReplaced()) {
       if (this.container.running) await this.retire();
+      else await this.ctx.storage.deleteAll();
       return;
     }
-    // Before the check, so that a failure in it does not end the checks.
-    await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
     if (await this.ping()) {
       await this.ctx.storage.delete("silentSince");
       return;
@@ -317,6 +372,8 @@ export function forApp(request, url) {
     method: request.method,
     headers,
     body: request.body,
+    // Node wants this beside a body, for the tests. Cloudflare has no use for it.
+    duplex: "half",
     redirect: "manual",
     signal: request.signal,
   });
@@ -353,6 +410,9 @@ const worker = {
     if (url.protocol === "http:" && !isLocal(url)) {
       url.protocol = "https:";
       return new Response(null, { status: 308, headers: { location: url.href } });
+    }
+    if (Number(request.headers.get("content-length")) > MAX_BODY) {
+      return Response.json({ error: "The request is too large." }, { status: 413 });
     }
     // From the cache, an open page still finds its files after a deploy.
     const hashed = isHashed(request, url);
