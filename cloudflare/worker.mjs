@@ -100,13 +100,10 @@ export class AppContainer extends DurableObject {
   // ── Requests ───────────────────────────────────────────────────────────────
 
   async fetch(request) {
-    if (!this.answering && !(await this.ping())) {
+    if (!this.answering && (this.starting || !(await this.ping()))) {
       const start = this.start();
       const before = await this.versionBefore();
-      if (before && (await before.isServing())) {
-        this.ctx.waitUntil(start.catch((err) => console.error(`container: ${err.message}`)));
-        return before.serve(request);
-      }
+      if (before && (await before.isServing())) return before.serve(request);
       await (request.headers.has("x-cron-secret") ? start : this.briefly(start));
     }
     return this.serve(request);
@@ -114,7 +111,6 @@ export class AppContainer extends DurableObject {
 
   /** The start goes on for the next visitor when this one has waited long enough. */
   briefly(start) {
-    this.ctx.waitUntil(start.catch((err) => console.error(`container: ${err.message}`)));
     const tooLong = sleep(PATIENCE_MS).then(() => {
       throw new Error(`still starting after ${PATIENCE_MS / SECOND} s`);
     });
@@ -138,9 +134,13 @@ export class AppContainer extends DurableObject {
 
   /** Resolves once the container answers. Requests that arrive meanwhile share one start. */
   start() {
-    this.starting ??= this.startNow().finally(() => {
-      this.starting = null;
-    });
+    if (!this.starting) {
+      this.starting = this.startNow().finally(() => {
+        this.starting = null;
+      });
+      // It goes on when nobody waits for it any more.
+      this.ctx.waitUntil(this.starting.catch((err) => console.error(`container: ${err.message}`)));
+    }
     return this.starting;
   }
 
