@@ -44,8 +44,9 @@ reported and passes: OpenAI says it has no bearing on ChatGPT search.
 A file the server refused, or did not answer for in time, is unknown. The report
 lists it under "Non verificabili", the CSV has `?`, and no score or pass rate
 counts it. Only a 404, a 410 or a web page in its place says that there is no
-such file. After one refusal (403, 406 or 429) the remaining files of this tier
-are not requested, and are unknown too. The probes below are still sent.
+such file. After one refusal (202, 403, 406, 429, a bot check, or a 503 that says
+to come back in more than five seconds) the remaining files of this tier are not
+requested, and are unknown too. The probes below are still sent.
 
 There is no score when the crawler check is unknown, or when most of the points
 are. The report says "non calcolabile" and the CSV has `?`.

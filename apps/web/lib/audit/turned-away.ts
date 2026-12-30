@@ -137,17 +137,19 @@ export class TurnedAway {
     const spokenFor = new Set([...this.witnesses().keys(), ...pages.filter((page) => page.answered).flatMap((page) => this.about(page.url))]);
     const open = pages.filter((page) => page.answered || !this.about(page.url).some((part) => worst(part) === CLOSED - 1 && spokenFor.has(part)));
 
+    const taken = [...this.refused, ...underWay].flatMap((url) => this.places.get(url) ?? []);
+    const nearness = (url: string) => -Math.min(...taken.map((place) => Math.abs(place - this.places.get(url)!)));
+
     // A folder that is one refusal from closed, while its host is out of doubt, is settled now, for the same reason.
+    // By the page farthest from the refused ones: their neighbours may have closed as well since they answered.
     const last = pages.find((page) => !this.count(page.host) && this.count(page.folder) === CLOSED - 1 && spokenFor.has(page.folder));
-    if (last) return open.find((page) => page.folder === last.folder)?.i ?? -1;
+    if (last) return least(open.filter((page) => page.folder === last.folder), (page) => nearness(page.url))[0]?.i ?? -1;
 
     // What turned the crawl away a moment ago comes last: it would tell us nothing new.
     const best = least(open, (page) => this.refused.has(page.url), (page) => this.count(page.host) > 0 && inDoubt(page.folder));
     if (!best.length) return -1;
     const [{ i: first, host, folder }] = best;
     if (!inDoubt(host) && !inDoubt(folder)) return first;
-    const taken = [...this.refused, ...underWay].flatMap((url) => this.places.get(url) ?? []);
-    const nearness = (url: string) => -Math.min(...taken.map((place) => Math.abs(place - this.places.get(url)!)));
     const alike = best.filter((page) => (inDoubt(host) ? page.host === host : page.folder === folder));
     return least(alike, (page) => worst(page.folder), (page) => nearness(page.url))[0].i;
   }

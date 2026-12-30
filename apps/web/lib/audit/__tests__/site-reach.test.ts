@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { siteReach } from "../site-reach";
-import { resetHostCircuit } from "../host-circuit";
+import { noteRefusal, resetHostCircuit } from "../host-circuit";
 
 // The check the wizard makes before auto-start begins a run: the homepage,
 // fetched the way the run's crawl fetches it.
@@ -64,5 +64,14 @@ describe("siteReach", () => {
       expect(await siteReach("down.example")).toMatchObject({ ok: false, why: "HTTP 503" });
       expect(asked).toBe(requests); // under both names
     }
+  });
+
+  // WordPress, PrestaShop and Shopware answer so on every address while they are in maintenance.
+  it("asks the site and not our memory when the wizard has just read it", async () => {
+    let asked = 0;
+    globalThis.fetch = (async () => (asked++, new Response("no", { status: 503, headers: { "retry-after": "600" } }))) as typeof fetch;
+    noteRefusal("https://shop.example/sitemap.xml");
+    expect(await siteReach("shop.example")).toMatchObject({ ok: false, why: "HTTP 503" });
+    expect(asked).toBe(2);
   });
 });

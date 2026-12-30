@@ -1034,8 +1034,9 @@ export async function syncSitePages(
   }
 
   // A finding stands for as long as a night reads its page. Taken out of the
-  // sitemap, moved, or pushed past the cap by newer posts, a page would keep it
-  // for ever: nobody would look again. Only where the whole list was there.
+  // sitemap or moved, a page would keep it for ever: nobody would look again.
+  // One past the cap may be read again when the order changes, and then it is
+  // found again. Only where the whole list was there.
   const ofTonight = new Set([...tried, ...listed.slice(0, maxPages)].map((p) => p.url));
   const whole = techChecks && skipUnchanged && read.source === "sitemap" && !read.truncated && !robotsBlocked && !opts.only;
   const gone = whole ? (existing ?? []).filter((r) => r.tech_checked_at && !ofTonight.has(r.url as string)) : [];

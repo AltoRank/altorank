@@ -186,6 +186,17 @@ describe("a folder that turns us away", () => {
     expect(read.filter((p) => p.startsWith("/blog"))).toHaveLength(15);
   });
 
+  // Every page was read on an earlier night. The newest seven posts are for members now, and in one case the oldest too.
+  it.each([1, 3, 4])("goes on being read when pages that answered before are closed now, %i at a time", (readers) => {
+    const site = [...inFolder("/blog", 41), ...top(1, 39)];
+    for (const oldest of [41, 42]) {
+      resetHostCircuit();
+      const isClosed = (p: string) => p.startsWith("/blog") && (Number(p.split("-")[1]) <= 7 || Number(p.split("-")[1]) >= oldest);
+      const { read } = run(site, isClosed, { readers, cap: 120, readBefore: site });
+      expect(read.filter((p) => p.startsWith("/blog")), `closed from ${oldest} on`).toHaveLength(oldest - 1 - 7);
+    }
+  });
+
   it("goes on being read when only its first pages are closed", () => {
     const closed = (p: string) => p.startsWith("/blog") && Number(p.split("-")[1]) <= 12;
     expect(run(inFolder("/blog", 40), closed).read).toHaveLength(28);

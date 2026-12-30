@@ -42,8 +42,9 @@ const lastWords = new Map<string, { url: string; refusal: Refusal | null; until:
  *   challenge  a bot check (`isBotCheck`, the "Just a moment..." page): the
  *              site's own wall, which no wait clears
  *   rate       429: a rate limit, which clears on its own
- *   refused    403 or 406 with nothing else to go on: a ban that clears in a
- *              minute (packhub.io) or a firewall rule that never does
+ *   refused    403 or 406 with nothing else to go on, or a 503 that says when
+ *              to come back: a ban that clears in a minute (packhub.io), a
+ *              firewall rule that never does, or a shop in maintenance
  *   dropped    the connection closed with no answer (`isDroppedConnection`)
  */
 export type RefusalKind = "challenge" | "rate" | "refused" | "dropped";
@@ -100,7 +101,7 @@ export function addressOf(url: string): string {
   return hostOf(url) + pathname.replace(/\/+$/, "") + search;
 }
 
-/** The host answered 403/406/429: stop asking it anything for a while. */
+/** The host turned us away (`turnsAway`): stop asking it anything for a while. */
 export function noteRefusal(url: string, now: number = Date.now(), kind: RefusalKind = "refused"): void {
   const h = hostOf(url);
   if (!h) return;
