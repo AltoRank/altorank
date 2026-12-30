@@ -140,6 +140,26 @@ describe("self-host env", () => {
     expect(readme.slice(start, readme.indexOf("\n\n", readme.indexOf("\n- ", start) + 1))).toContain("NEXT_PUBLIC_APP_URL");
   });
 
+  /**
+   * A line for test coverage reports, at any depth, also hid the route
+   * app/api/agent/v1/gsc/coverage, and the image would have gone without it.
+   */
+  it("the image build gets to see every source file", () => {
+    const hides = readFileSync(path.join(REPO_DIR, ".dockerignore"), "utf8")
+      .split("\n")
+      .filter((line) => line && !/^[#!]/.test(line))
+      .map((line) => line.replace(/[.+]/g, "\\$&").replace(/\*\*\/|\*/g, (star) => (star === "*" ? "[^/]*" : "(?:.*/)?")))
+      .map((pattern) => new RegExp(`^${pattern}(?:/.*)?$`));
+    const sources = ["app", "components", "lib", "public"].flatMap((folder) =>
+      (readdirSync(path.join(WEB_DIR, folder), { recursive: true }) as string[]).map((file) => `apps/web/${folder}/${file}`),
+    );
+    expect(sources.length).toBeGreaterThan(1000);
+    expect(sources.filter((file) => hides.some((hidden) => hidden.test(file)))).toEqual([]);
+    // The rule itself still works.
+    expect(hides.some((hidden) => hidden.test("apps/web/node_modules/react/index.js"))).toBe(true);
+    expect(hides.some((hidden) => hidden.test("apps/web/.env.local"))).toBe(true);
+  });
+
   it("the exemptions are all still read somewhere", () => {
     const read = new Set(appEnvReads());
     expect(Object.keys(NOT_FORWARDED).filter((k) => !read.has(k))).toEqual([]);

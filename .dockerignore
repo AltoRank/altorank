@@ -10,7 +10,8 @@
 **/.env.*
 !**/.env.example
 **/.dev.vars*
-**/coverage
+coverage
+apps/web/coverage
 **/playwright-report
 **/test-results
 **/*.log
