@@ -28,6 +28,7 @@ import worker, {
   counted,
   forApp,
   forVisitor,
+  logEntries,
 } from "../../../../cloudflare/worker.mjs";
 
 const MINUTE = 60_000;
@@ -41,6 +42,8 @@ class FakeContainer {
   asked: Request[] = [];
   idle: number[] = [];
   images = { base: "registry/app@sha256:1" };
+  /** What the app has printed and nobody has read yet. */
+  printed = { stdout: "", stderr: "" };
   behave: (request: Request) => Response | Promise<Response> = () => new Response("ok");
   private end: () => void = () => {};
 
@@ -57,6 +60,13 @@ class FakeContainer {
   }
   signal(n: number) {
     this.signals.push(n);
+  }
+  async exec(_command: string[], _options: { signal: AbortSignal }): Promise<{ output(): Promise<object> }> {
+    if (!this.running) throw new Error("The container is not running");
+    const { stdout, stderr } = this.printed;
+    this.printed = { stdout: "", stderr: "" };
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    return { output: async () => ({ stdout: bytes(stdout), stderr: bytes(stderr), exitCode: 0 }) };
   }
   async destroy(why: string) {
     this.destroyed.push(why);
@@ -271,6 +281,7 @@ describe("the container", () => {
     expect(container.started).toEqual([
       {
         image: "registry/app@sha256:1",
+        entrypoint: expect.any(Array),
         instance: "basic",
         enableInternet: true,
         env: { JURISDICTION: "eu", CRON_SECRET: "s3cret", STRIPE_SECRET_KEY: "sk" },
@@ -731,6 +742,77 @@ describe("a new version", () => {
     expect(old.started).toHaveLength(2);
     await cf.at("v1").object.alarm();
     expect(old.running).toBe(true);
+  });
+});
+
+describe("what the app prints", () => {
+  const lines = (level: "log" | "error") => vi.mocked(console[level]).mock.calls.map(([line]) => line as string);
+
+  async function running() {
+    const cf = cloudflare();
+    await visit(cf, "https://app.altorank.co/");
+    return { ...cf.at("v1"), cf };
+  }
+
+  it("goes to files, since Cloudflare does not keep it, and node stays the process that is told to stop", async () => {
+    const { container } = await running();
+    const [shell, flag, command] = container.started[0].entrypoint as string[];
+    expect([shell, flag]).toEqual(["sh", "-c"]);
+    expect(command).toMatch(/^exec node apps\/web\/server\.js /);
+    // The same file as the image starts by itself (docker/Dockerfile).
+    const dockerfile = readFileSync(path.join(__dirname, "../../../../docker/Dockerfile"), "utf8");
+    expect(dockerfile).toContain('CMD ["node", "apps/web/server.js"]');
+  });
+
+  it("is in the log within a minute, errors as errors, and only once", async () => {
+    const { object, container } = await running();
+    container.printed = { stdout: "Ready in 86ms\n", stderr: " ⨯ Error: no such row\n    at get (page.js:1:2) {\n  digest: '1'\n}\n" };
+    await object.alarm();
+    await object.alarm();
+    expect(lines("log").filter((line) => line.startsWith("app: "))).toEqual(["app: Ready in 86ms"]);
+    expect(lines("error").filter((line) => line.startsWith("app: "))).toEqual([
+      "app:  ⨯ Error: no such row\n    at get (page.js:1:2) {\n  digest: '1'\n}",
+    ]);
+  });
+
+  it("is read once more before a container is ended", async () => {
+    const { object, container, storage, cf } = await running();
+    await storage.put("retired", Date.now());
+    container.printed.stderr = "the last words\n";
+    await object.alarm();
+    expect(container.destroyed).toHaveLength(1);
+    expect(lines("error")).toContain("app: the last words");
+    expect(cf.at("v1").storage.data.size).toBe(0);
+  });
+
+  it("never holds up the checks, whether reading fails or hangs", async () => {
+    const { object, container, storage } = await running();
+    container.exec = async () => {
+      throw new Error("no exec here");
+    };
+    storage.alarmAt = null;
+    await object.alarm();
+    expect(storage.alarmAt).not.toBeNull();
+    expect(lines("error").join()).toContain("no exec here");
+
+    vi.useFakeTimers();
+    container.exec = () => new Promise(() => {});
+    storage.data.set("silentSince", 1);
+    const check = object.alarm();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await check;
+    expect(storage.data.has("silentSince")).toBe(false);
+  });
+
+  it("keeps a message together and mail addresses out", () => {
+    const entries = logEntries(
+      new TextEncoder().encode("mail to jane.doe+x@shop.example failed\n\nTypeError: x\n    at a.js:1\nnext one").buffer,
+    );
+    expect(entries).toEqual(["mail to <address> failed", "TypeError: x\n    at a.js:1", "next one"]);
+    // A long line without a space is no work for the search.
+    const start = Date.now();
+    logEntries(new TextEncoder().encode("a".repeat(60_000)).buffer);
+    expect(Date.now() - start).toBeLessThan(500);
   });
 });
 

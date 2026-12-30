@@ -69,6 +69,25 @@ const DRAIN_MS = 15 * MINUTE;
 const MAX_BODY = 4.5 * 1024 * 1024;
 const SIGTERM = 15;
 
+/**
+ * Cloudflare stores nothing that a container in the EU jurisdiction prints (seen
+ * on 2026-12-30, not documented). So the app writes to files, and every minute
+ * what is new in them goes into this Worker's log.
+ */
+const START_APP = ["sh", "-c", "exec node apps/web/server.js >>/tmp/app.out 2>>/tmp/app.err"];
+/** Prints what was added since the last time, at most the last 60 KB of each file. */
+const NEW_LINES = `cd /tmp
+new() {
+  [ -f app.$1 ] || return 0
+  size=$(stat -c %s app.$1)
+  sent=$(cat sent.$1 2>/dev/null || echo 0)
+  tail -c +$((sent + 1)) app.$1 | head -c $((size - sent)) | tail -c 60000
+  if [ $size -gt 100000000 ]; then : >app.$1; size=0; fi
+  echo $size >sent.$1
+}
+new out
+new err >&2`;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** With JURISDICTION "eu" the objects and their containers stay in the EU. */
@@ -182,6 +201,7 @@ export class AppContainer extends DurableObject {
         await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
         this.container.start({
           image: this.container.images.base,
+          entrypoint: START_APP,
           instance: this.env.CONTAINER_SIZE ?? "basic",
           enableInternet: true,
           env: appSettings(this.env),
@@ -307,12 +327,15 @@ export class AppContainer extends DurableObject {
 
   async alarm() {
     if (await this.ctx.storage.get("retired")) {
+      await this.copyLines();
       if (this.container.running) await this.container.destroy("a newer version is live");
       await this.ctx.storage.deleteAll();
       return;
     }
     // First, so that a failure further down does not end the checks.
     await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
+    // Before anything below ends the container: its files go with it.
+    await this.copyLines();
     if (await this.isReplaced()) {
       if (this.container.running) await this.retire();
       else await this.ctx.storage.deleteAll();
@@ -333,6 +356,29 @@ export class AppContainer extends DurableObject {
     if (!this.runsItsVersion()) return this.ctx.storage.deleteAll();
     await this.start();
   }
+
+  /** Puts into the log what the app has printed since the last time. The checks never wait long for it. */
+  async copyLines() {
+    if (!this.container.running) return;
+    const copied = this.container
+      .exec(["sh", "-c", NEW_LINES], { signal: AbortSignal.timeout(PING_MS) })
+      .then((command) => command.output())
+      .then(({ stdout, stderr }) => {
+        for (const entry of logEntries(stdout)) console.log(`app: ${entry}`);
+        for (const entry of logEntries(stderr)) console.error(`app: ${entry}`);
+      })
+      .catch((err) => console.error(`container: the app's lines were not read: ${err.message}`));
+    await Promise.race([copied, sleep(PING_MS)]);
+  }
+}
+
+/** One entry per message: the lines of a stack trace stay with it. Mail addresses stay out of the log. */
+export function logEntries(bytes) {
+  return new TextDecoder()
+    .decode(bytes)
+    .replace(/[\w.+%-]{1,64}@[\w-]+\.[\w.-]+/g, "<address>")
+    .split(/\n(?!\s{2}|\})/)
+    .filter((entry) => entry.trim());
 }
 
 // ── The Worker ───────────────────────────────────────────────────────────────
