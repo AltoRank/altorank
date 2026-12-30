@@ -68,9 +68,10 @@ vi.mock("@/lib/plan/draft-claim", () => ({
 // (lib/plan/__tests__/resume-sweep.test.ts); here, only that it runs first
 // and its lines reach the report.
 vi.mock("@/lib/plan/resume-sweep", () => ({ sweepUnfinishedResumes: (...a: unknown[]) => (order.push("sweep"), sweep(...a)) }));
+// The run registers itself too, as a promise (lib/observability/cron.ts); here, only what the route adds.
 vi.mock("next/server", async () => {
   const real = await vi.importActual<typeof import("next/server")>("next/server");
-  return { ...real, after: (fn: () => unknown) => { deferred.push(fn); } };
+  return { ...real, after: (work: unknown) => { if (typeof work === "function") deferred.push(work as () => unknown); } };
 });
 vi.mock("@/lib/email/draft-batch", () => ({ announceDraftBatch: async () => "emailed", sweepUnannouncedDrafts: async () => [] }));
 vi.mock("@/lib/email/gate-followups", () => ({ sweepGateFollowups: async () => [] }));

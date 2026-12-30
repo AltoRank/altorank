@@ -13,6 +13,13 @@ vi.mock("../record", async (importOriginal) => ({
   recordEvent,
 }));
 
+/** What a server that is told to stop still waits for. */
+const { registered } = vi.hoisted(() => ({ registered: [] as Promise<unknown>[] }));
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  after: (work: Promise<unknown>) => void registered.push(work),
+}));
+
 import { observedCron } from "../cron";
 
 const request = () => new Request("http://localhost/api/cron/publish");
@@ -166,5 +173,39 @@ describe("what the wrapper does not change", () => {
     const handler = observedCron("cron.publish", async () => Response.json({ published: 1 }));
     const returned = await handler(request());
     expect(returned.status).toBe(200);
+  });
+});
+
+/** GitHub's schedules hang up after five minutes, and a deploy stops the server a job runs on. */
+describe("a deploy during a run", () => {
+  const over = (work: Promise<unknown>) => {
+    const state = { ended: false };
+    void work.then(() => (state.ended = true));
+    return state;
+  };
+
+  it("waits until the run has ended and is written down", async () => {
+    let goOn = () => {};
+    const working = new Promise<void>((resolve) => (goOn = resolve));
+    const handler = observedCron("cron.generate", async () => {
+      await working;
+      return Response.json({ generated: 1 });
+    });
+    const answer = handler(request());
+    const stop = over(registered.at(-1)!.then(() => expect(recordEvent).toHaveBeenCalledOnce()));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stop.ended).toBe(false);
+
+    goOn();
+    await answer;
+    await vi.waitFor(() => expect(stop.ended).toBe(true));
+  });
+
+  it("does not wait for a run that threw", async () => {
+    const handler = observedCron("cron.generate", async () => {
+      throw new Error("no database");
+    });
+    await expect(handler(request())).rejects.toThrow("no database");
+    await expect(registered.at(-1)).resolves.toBeUndefined();
   });
 });

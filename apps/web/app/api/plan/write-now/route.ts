@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getScopedWorkspaceId } from "@/lib/workspace-scope";
 import { writePlannedEntryNow } from "@/lib/plan/write-now";
+import { untilDone } from "@/lib/until-done";
 
 // ---------------------------------------------------------------------------
 // POST /api/plan/write-now — write a planned keyword's article now
@@ -37,7 +38,9 @@ export async function POST(request: NextRequest) {
   if (!workspaceId) return NextResponse.json({ error: "No workspace is selected." }, { status: 400 });
 
   try {
-    const result = await writePlannedEntryNow(supabase, workspaceId, body.entryId, auth.user.email ?? undefined);
+    const result = await untilDone(
+      writePlannedEntryNow(supabase, workspaceId, body.entryId, auth.user.email ?? undefined),
+    );
     revalidatePath("/content");
     revalidatePath("/dashboard");
     revalidatePath("/articles");
