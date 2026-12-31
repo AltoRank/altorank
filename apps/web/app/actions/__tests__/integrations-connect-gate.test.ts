@@ -41,6 +41,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { connectIntegration } from "../integrations";
 
+const wordpress = { type: "wordpress", siteUrl: "blog.example.com/wp-admin/", username: " editor ", applicationPassword: "p" } as never;
 const ghost = { type: "ghost", apiUrl: "https://blog.example.com", adminApiKey: "id:secret" } as never;
 
 beforeEach(() => {
@@ -52,7 +53,10 @@ beforeEach(() => {
 
 describe("connectIntegration gate", () => {
   it("refuses a new connection for a platform that is not connectable, before any vendor request", async () => {
-    await expect(connectIntegration("ws-1", "ghost", ghost)).rejects.toThrow(/set up on request.*Request integration/);
+    expect(await connectIntegration("ws-1", "ghost", ghost)).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/set up on request.*Request integration/),
+    });
     expect(testConnection).not.toHaveBeenCalled();
     expect(upsert).not.toHaveBeenCalled();
   });
@@ -73,7 +77,33 @@ describe("connectIntegration gate", () => {
   it("refuses a config filed under another platform's existing connection", async () => {
     // An existing WordPress row must not become a way to save a Ghost config.
     existing.row = { id: "wi-1" };
-    await expect(connectIntegration("ws-1", "wordpress", ghost)).rejects.toThrow(/does not belong to wordpress/);
+    expect(await connectIntegration("ws-1", "wordpress", ghost)).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/does not belong to wordpress/),
+    });
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("returns the site's refusal instead of throwing it, and saves nothing", async () => {
+    // A thrown message never reaches the person in production: Next replaces it.
+    connectable.add("wordpress");
+    testConnection.mockResolvedValueOnce({ ok: false, error: "Create a new application password." });
+    expect(await connectIntegration("ws-1", "wordpress", wordpress)).toEqual({ ok: false, error: "Create a new application password." });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("stores the site's address, not the page it was copied from", async () => {
+    connectable.add("wordpress");
+    expect(await connectIntegration("ws-1", "wordpress", wordpress)).toEqual({ ok: true, data: {} });
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ siteUrl: "https://blog.example.com", username: "editor" }) }),
+      expect.anything(),
+    );
+  });
+
+  it("says which field is missing in a sentence, not as JSON", async () => {
+    connectable.add("wordpress");
+    const r = await connectIntegration("ws-1", "wordpress", { type: "wordpress", siteUrl: "my site", username: "", applicationPassword: "p" } as never);
+    expect(r).toEqual({ ok: false, error: "Enter your site's address, like https://example.com. Enter the username of the WordPress account." });
   });
 });

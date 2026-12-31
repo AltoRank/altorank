@@ -30,7 +30,7 @@ export const CONNECTOR_NOTES: Record<CMSConfig["type"], ConnectorNote> = {
   },
   wordpress: {
     text:
-      "Uses a WordPress application password over the REST API. WordPress only offers application passwords on sites served over HTTPS, and the account needs to be able to publish posts. Works without a plugin; SEOPress and AIOSEO fields cannot be written this way.",
+      "No plugin to install, but the site needs https://. Yoast and Rank Math show the article's description in search results; SEOPress and AIOSEO fields cannot be written this way.",
     docUrl: "https://make.wordpress.org/core/2020/11/05/application-passwords-integration-guide/",
     docLabel: "WordPress: application passwords",
   },

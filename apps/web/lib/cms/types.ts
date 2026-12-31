@@ -84,7 +84,8 @@ export interface CmsPostSummary {
 export interface CMSAdapter {
   publish(article: PublishPayload): Promise<PublishResult>;
   unpublish(externalId: string): Promise<void>;
-  testConnection(): Promise<{ ok: boolean; error?: string }>;
+  /** `note`: a test that passed, with something the person should know before saving. */
+  testConnection(): Promise<{ ok: boolean; error?: string; note?: string }>;
   /**
    * Replace an existing post in place, keeping its id and URL.
    *

@@ -68,7 +68,7 @@ export const integrationsExplainer: Explainer = {
     },
   ],
   cannotYet: [
-    "Connect a CMS from its tile yourself. None of the adapters above has been watched publishing to a live site yet, so each tile asks you to request the integration and we set the first connection up with you. Existing connections keep Test and Reconnect.",
+    "Connect any CMS but WordPress from its tile yourself. The others have not been proven end to end yet, so each asks you to request the integration and we set the first connection up with you. Existing connections keep Test and Reconnect.",
     "Update a live post on Notion or Wix. Every other connection edits the post in place when it is published again; those two have no update call, so a second publish is refused rather than duplicated.",
     "Unpublish from AltoRank. Take a live post down in the CMS itself.",
     "Two-way sync. An edit made in the CMS after publishing does not come back into the editor.",

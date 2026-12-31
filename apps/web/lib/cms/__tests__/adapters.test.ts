@@ -23,64 +23,9 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// WordPress
+// WordPress and WooCommerce
 // ---------------------------------------------------------------------------
-describe("WordPressAdapter", () => {
-  const adapter = new WordPressAdapter({
-    type: "wordpress",
-    siteUrl: "https://example.com",
-    username: "admin",
-    applicationPassword: "secret",
-  });
-
-  it("publish() sends POST and returns id + link", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ id: 42, link: "https://example.com/hello-world" }),
-    });
-
-    const result = await adapter.publish({
-      title: "Hello",
-      html: "<p>world</p>",
-      slug: "hello-world",
-    });
-
-    expect(result).toEqual({ externalId: "42", url: "https://example.com/hello-world" });
-
-    const [url, opts] = mockFetch.mock.calls[0];
-    expect(url).toBe("https://example.com/wp-json/wp/v2/posts");
-    expect(opts.method).toBe("POST");
-    expect(JSON.parse(opts.body)).toMatchObject({ title: "Hello", status: "publish" });
-  });
-
-  it("unpublish() sets status to draft (not DELETE)", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
-
-    await adapter.unpublish("42");
-
-    const [url, opts] = mockFetch.mock.calls[0];
-    expect(url).toBe("https://example.com/wp-json/wp/v2/posts/42");
-    expect(opts.method).toBe("PUT");
-    expect(JSON.parse(opts.body)).toEqual({ status: "draft" });
-  });
-
-  it("unpublish() throws on failure", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
-    await expect(adapter.unpublish("999")).rejects.toThrow("WordPress unpublish failed (404)");
-  });
-
-  it("testConnection() returns ok on success", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true });
-    const result = await adapter.testConnection();
-    expect(result).toEqual({ ok: true });
-  });
-
-  it("testConnection() returns error on failure", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: false, status: 401 });
-    const result = await adapter.testConnection();
-    expect(result).toEqual({ ok: false, error: "HTTP 401" });
-  });
-});
+// Their cases need a site that answers, not one canned response: wordpress.test.ts.
 
 // ---------------------------------------------------------------------------
 // Shopify
@@ -768,89 +713,6 @@ describe("update() coverage", () => {
       new MagentoAdapter({ type: "magento", baseUrl: "https://m.test", adminToken: "t" }),
     ];
     for (const adapter of updatable) expect(canUpdate(adapter)).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// WooCommerce
-// ---------------------------------------------------------------------------
-describe("WooCommerceAdapter", () => {
-  const adapter = new WooCommerceAdapter({
-    type: "woocommerce",
-    siteUrl: "https://woo.example.com",
-    username: "admin",
-    applicationPassword: "secret",
-  });
-
-  it("publish() sends POST to wp posts endpoint", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ id: 55, link: "https://woo.example.com/post-55" }),
-    });
-
-    const result = await adapter.publish({
-      title: "WooCommerce Post",
-      html: "<p>product content</p>",
-      slug: "woo-post",
-    });
-
-    expect(result.externalId).toBe("55");
-    expect(result.url).toBe("https://woo.example.com/post-55");
-  });
-
-  it("uses basic auth with base64 encoding", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ id: 1, link: "https://x.com/y" }),
-    });
-
-    await adapter.publish({
-      title: "T",
-      html: "<p>h</p>",
-      slug: "t",
-    });
-
-    const headers = mockFetch.mock.calls[0][1].headers;
-    const expectedAuth = "Basic " + Buffer.from("admin:secret").toString("base64");
-    expect(headers.Authorization).toBe(expectedAuth);
-  });
-
-  it("unpublish() sets status to draft", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
-    await adapter.unpublish("55");
-
-    const [url, opts] = mockFetch.mock.calls[0];
-    expect(opts.method).toBe("PUT");
-    expect(JSON.parse(opts.body)).toEqual({ status: "draft" });
-  });
-
-  it("testConnection() returns ok", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true });
-    const result = await adapter.testConnection();
-    expect(result).toEqual({ ok: true });
-  });
-
-  // P1-C5: the note says "same as WordPress" and now it is - the adapter is
-  // the WordPress one, so images, SEO meta and update() come with it.
-  it("is the WordPress adapter, so it sends the SEO meta and imports images", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 1, link: "https://woo.example.com/p" }) });
-    await adapter.publish({
-      title: "T",
-      html: "<p>h</p>",
-      slug: "t",
-      metaDescription: "d",
-      focusKeyword: "k",
-    });
-    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body.meta).toBeTruthy();
-    expect(Object.values(body.meta)).toContain("d");
-  });
-
-  it("fails under its own name, not WordPress's", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: false, status: 401, text: async () => "no" });
-    await expect(adapter.publish({ title: "T", html: "<p>h</p>", slug: "t" })).rejects.toThrow(
-      /WooCommerce publish failed \(401\)/,
-    );
   });
 });
 

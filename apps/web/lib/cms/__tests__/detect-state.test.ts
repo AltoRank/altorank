@@ -41,7 +41,8 @@ describe("PLATFORM_CONNECT_TYPE", () => {
     expect(PLATFORM_CONNECT_TYPE.nextjs).toBe("git");
     expect(PLATFORM_CONNECT_TYPE.astro).toBe("git");
     expect(PLATFORM_CONNECT_TYPE.squarespace).toBeNull();
-    // Detected WordPress goes to the plugin path, not the app-password one.
-    expect(PLATFORM_CONNECT_TYPE.wordpress).toBe("wordpress-plugin");
+    // Detected WordPress goes to the form a person can finish alone, not to
+    // the plugin tab, which is a request.
+    expect(PLATFORM_CONNECT_TYPE.wordpress).toBe("wordpress");
   });
 });

@@ -9,7 +9,18 @@
 // uploads it to the site's own media library instead; the WordPress plugin does
 // the same in PHP (media_sideload_image).
 
+//
+// An image address comes from the article, and anyone can write one, so the
+// download goes through siteFetch: public addresses only, checked after DNS,
+// with a size cap and a deadline. Redirects are followed here, by hand, so
+// each hop gets the same check.
+
+import { createHash } from "node:crypto";
+import { siteFetch } from "./site-fetch";
+
 const MAX_BYTES = 10 * 1024 * 1024;
+const IMAGE_TIMEOUT_MS = 20_000;
+const MAX_REDIRECTS = 3;
 
 const EXTENSION_BY_TYPE: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -21,7 +32,7 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
 };
 
 export type RemoteImage = {
-  bytes: Buffer;
+  bytes: Uint8Array<ArrayBuffer>;
   filename: string;
   contentType: string;
 };
@@ -47,7 +58,14 @@ export function remoteImageUrls(html: string, destinationHost: string): string[]
 
 /** Download one image. Throws on non-image responses and on anything over 10MB. */
 export async function fetchRemoteImage(url: string): Promise<RemoteImage> {
-  const res = await fetch(url, { headers: { "User-Agent": "AltoRank" } });
+  let target = url;
+  let res = await requestImage(target);
+  for (let hop = 0; hop < MAX_REDIRECTS && res.status >= 300 && res.status < 400; hop++) {
+    const location = res.headers.get("location");
+    if (!location) break;
+    target = new URL(location, target).toString();
+    res = await requestImage(target);
+  }
   if (!res.ok) throw new Error(`Image fetch failed (${res.status}): ${url}`);
 
   const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
@@ -55,10 +73,30 @@ export async function fetchRemoteImage(url: string): Promise<RemoteImage> {
     throw new Error(`Not an image (${contentType || "no content-type"}): ${url}`);
   }
 
-  const bytes = Buffer.from(await res.arrayBuffer());
+  const bytes = new Uint8Array(await res.arrayBuffer());
   if (bytes.byteLength > MAX_BYTES) throw new Error(`Image over 10MB: ${url}`);
 
   return { bytes, filename: filenameFor(url, contentType), contentType };
+}
+
+function requestImage(url: string): Promise<Response> {
+  return siteFetch(url, { headers: { "User-Agent": "AltoRank" }, timeoutMs: IMAGE_TIMEOUT_MS, maxBytes: MAX_BYTES });
+}
+
+/**
+ * The same name with a short fingerprint of the source address before the
+ * extension: "chart-3f2a9c01d4.png". A CMS that names an upload after its file
+ * can then be asked whether it already has this image.
+ */
+export function fingerprintedFilename(url: string, contentType: string): string {
+  const name = filenameFor(url, contentType);
+  const dot = name.lastIndexOf(".");
+  const stem = name.slice(0, dot).replace(/\./g, "-").slice(0, 60);
+  return `${stem}-${imageFingerprint(url)}${name.slice(dot)}`.toLowerCase();
+}
+
+export function imageFingerprint(url: string): string {
+  return createHash("sha256").update(url).digest("hex").slice(0, 10);
 }
 
 /** A safe filename: the URL's last path segment when it has one, else derived from the type. */

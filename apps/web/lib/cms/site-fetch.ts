@@ -31,7 +31,8 @@ import { assertFetchableUrl, guardedLookup, UnsafeUrlError } from "@/lib/public-
 export interface SiteFetchInit {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  /** Text as UTF-8, or bytes as they are (an image for a media library). */
+  body?: string | Uint8Array<ArrayBuffer>;
   /** Whole-request deadline. Default 30s. */
   timeoutMs?: number;
   /** Response body cap in bytes. Default 5 MB. */
@@ -135,7 +136,8 @@ function decode(body: Buffer, encoding: string | undefined, maxBytes: number): B
  */
 export function requestOnce(target: URL, init: SiteFetchInit, timeoutMs: number, guard: boolean): Promise<Response> {
   const maxBytes = init.maxBytes ?? SITE_FETCH_MAX_BYTES;
-  const payload = init.body !== undefined ? Buffer.from(init.body, "utf8") : undefined;
+  const payload =
+    init.body === undefined ? undefined : typeof init.body === "string" ? Buffer.from(init.body, "utf8") : Buffer.from(init.body);
   const headers: Record<string, string> = {
     "Accept-Encoding": "gzip, deflate, br",
     ...init.headers,

@@ -69,9 +69,9 @@ export const PLATFORM_HINT: Record<DetectedPlatform, string> = {
  * platform with nothing to connect (Squarespace has no write API).
  */
 export const PLATFORM_CONNECT_TYPE: Record<DetectedPlatform, string | null> = {
-  // The plugin path, not the application-password one: it needs no WordPress
-  // user account and is the only one that writes every SEO plugin's fields.
-  wordpress: "wordpress-plugin",
+  // The application-password path, because it is the one a person can finish
+  // alone (lib/cms/connectable.ts). The plugin is set up on request.
+  wordpress: "wordpress",
   woocommerce: "woocommerce",
   shopify: "shopify",
   webflow: "webflow",

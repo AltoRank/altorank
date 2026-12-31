@@ -56,10 +56,32 @@ async function shipNeedsPlan(
  * editor when the workspace has more than one CMS connected. Omitted, the core
  * falls back to where the article already went, then to the first connection.
  */
-export async function publishArticle(articleId: string, destinationId?: string | null) {
+export async function publishArticle(articleId: string, destinationId?: string | null): Promise<PublishOutcome> {
   const { user } = await requireAuth();
+  return outcome(() => sendArticle(articleId, destinationId, user.email));
+}
+
+/**
+ * What Publish and Retry answer with. A failure is returned rather than thrown:
+ * Next replaces the message of an error thrown by a server action with a
+ * generic sentence in production, and here the message says what to do next.
+ */
+type PublishOutcome =
+  | { ok: true; url: string; status?: PublishResult["status"]; publishMode?: PublishContext["publishMode"] }
+  | { ok: false; message: string };
+
+async function outcome(send: () => Promise<PublishResult & Partial<PublishContext>>): Promise<PublishOutcome> {
+  try {
+    const { url, status, publishMode } = await send();
+    return { ok: true, url, status, publishMode };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "The article could not be published. Try again in a minute." };
+  }
+}
+
+async function sendArticle(articleId: string, destinationId: string | null | undefined, email: string | null | undefined) {
   const supabase = await createClient();
-  if (await shipNeedsPlan(supabase, [articleId], user.email)) throw new Error(CHOOSE_PLAN_MESSAGE);
+  if (await shipNeedsPlan(supabase, [articleId], email)) throw new Error(CHOOSE_PLAN_MESSAGE);
 
   // Fetch workspace_id up front so we can log to publish_log on BOTH the success
   // and the error path — closing the manual-publish audit gap fully (the cron
@@ -430,15 +452,17 @@ export async function unpublishArticle(articleId: string) {
  * never creates a second post: the core edits in place when the article
  * already has an external id (lib/publishing/core.ts says how).
  */
-export async function retryPublish(articleId: string) {
+export async function retryPublish(articleId: string): Promise<PublishOutcome> {
   const { user } = await requireAuth();
-  const supabase = await createClient();
-  if (await shipNeedsPlan(supabase, [articleId], user.email)) throw new Error(CHOOSE_PLAN_MESSAGE);
+  return outcome(async () => {
+    const supabase = await createClient();
+    if (await shipNeedsPlan(supabase, [articleId], user.email)) throw new Error(CHOOSE_PLAN_MESSAGE);
 
-  const result = await retryPublishCore(supabase, articleId, "manual");
-  revalidatePath("/articles");
-  revalidatePath(`/content/${articleId}`);
-  return result;
+    const result = await retryPublishCore(supabase, articleId, "manual");
+    revalidatePath("/articles");
+    revalidatePath(`/content/${articleId}`);
+    return result;
+  });
 }
 
 /**

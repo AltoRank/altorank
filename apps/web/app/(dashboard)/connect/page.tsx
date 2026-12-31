@@ -101,7 +101,7 @@ export default async function IntegrationsPage({
     <>
       <PageHead
         title="Integrations"
-        subtitle={<><span>Publishing connectors are set up on request for now.</span><DotSep /><Link href="/connect/google" className="text-accent-ink underline decoration-line underline-offset-[3px]">See every site this Google account can read</Link></>}
+        subtitle={<><span>Connect WordPress yourself; other publishing platforms are set up on request.</span><DotSep /><Link href="/connect/google" className="text-accent-ink underline decoration-line underline-offset-[3px]">See every site this Google account can read</Link></>}
         actions={
           <>
             {/* integrationsExplainer shipped complete and mounted nowhere; its
@@ -135,7 +135,7 @@ export default async function IntegrationsPage({
           </div>
         )}
 
-        <section className="mb-7" data-testid="integrations-ready">
+        <section className="mb-7" data-onboarding="connect-cms" data-testid="integrations-ready">
           <h2 className="text-[13px] font-mono uppercase tracking-[0.08em] text-ink-3 mb-3">Works today</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {ready.map((i) => (
@@ -218,14 +218,14 @@ export default async function IntegrationsPage({
         </section>
 
         {requestable.length > 0 && (
-          <section className="mb-7" data-onboarding="connect-cms" data-testid="integrations-requestable">
+          <section className="mb-7" data-testid="integrations-requestable">
             <h2 className="text-[13px] font-mono uppercase tracking-[0.08em] text-ink-3 mb-1">Publishing platforms</h2>
             <p className="text-[12.5px] text-ink-3 mb-3">
               We set these up with you. Request yours and we reply by email; until then every draft copies out as Markdown or HTML.
             </p>
-            {/* No adapter has been checked on a live site yet, so each row
-                asks instead of offering a form, and tells us which connector
-                to finish first. lib/cms/connectable.ts is the switch. */}
+            {/* These connectors have not been proven end to end, so each row
+                asks instead of offering a form, and tells us which one to
+                finish first. lib/cms/connectable.ts is the switch. */}
             <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {requestable.map((i) => (
                 <li

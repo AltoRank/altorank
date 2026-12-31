@@ -3,13 +3,11 @@
  * a draft, per adapter, and omitting it has to keep publishing live - every
  * caller before the field existed relies on that.
  *
- * One file for all twelve, so the question "which destinations honour draft"
- * has one answer, rather than twelve tests interleaved with the adapters'
+ * One file for all but WordPress, so the question "which destinations honour draft"
+ * has one answer, rather than tests interleaved with the adapters'
  * other behaviour in adapters.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { WordPressAdapter } from "../wordpress";
-import { WooCommerceAdapter } from "../woocommerce";
 import { GhostAdapter } from "../ghost";
 import { WebflowAdapter } from "../webflow";
 import { ShopifyAdapter } from "../shopify";
@@ -51,23 +49,7 @@ function body(n = 0): Record<string, unknown> {
   return JSON.parse(mockFetch.mock.calls[n][1].body);
 }
 
-describe("WordPress and WooCommerce", () => {
-  const wp = new WordPressAdapter({ type: "wordpress", siteUrl: "https://x.test", username: "u", applicationPassword: "p" });
-  const woo = new WooCommerceAdapter({ type: "woocommerce", siteUrl: "https://x.test", username: "u", applicationPassword: "p" });
-
-  it.each([
-    ["WordPress", wp],
-    ["WooCommerce", woo],
-  ])("%s: draft is status=draft, otherwise status=publish", async (_, adapter) => {
-    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ id: 1, link: "https://x.test/hello" }) });
-    await adapter.publish(draft);
-    await adapter.publish(live);
-    await adapter.publish(unspecified);
-    expect(body(0).status).toBe("draft");
-    expect(body(1).status).toBe("publish");
-    expect(body(2).status).toBe("publish");
-  });
-});
+// WordPress and WooCommerce: wordpress.test.ts, against a site that answers.
 
 describe("Ghost", () => {
   const ghost = new GhostAdapter({ type: "ghost", apiUrl: "https://g.test", adminApiKey: "abc:0011" });
@@ -322,11 +304,11 @@ describe("TEST_PROVES", () => {
     expect(Object.keys(TEST_PROVES).sort()).toEqual(Object.keys(DRAFT_BEHAVIOUR).sort());
   });
 
-  it("claims a write only for the two tests that perform one", () => {
+  it("claims a write only for the tests that perform one", () => {
     const write = Object.entries(TEST_PROVES)
       .filter(([, v]) => v === "write")
       .map(([k]) => k)
       .sort();
-    expect(write).toEqual(["webhook", "wordpress-plugin"]);
+    expect(write).toEqual(["webhook", "woocommerce", "wordpress", "wordpress-plugin"]);
   });
 });

@@ -97,7 +97,7 @@ rule) or one found already published on the customer's own site.
 | Domain audit | 9 readiness checks, crawl, PageSpeed |
 | Article generation | research → draft → score → fact-check |
 | Brand voice | per-workspace voice profiles |
-| Publishing | Markdown and HTML export of every draft; **13 adapters** (below), built but not yet verified end to end |
+| Publishing | Markdown and HTML export of every draft; **13 adapters** (below); WordPress connects self-serve, the others on request |
 | Locales | **35** (`apps/web/lib/seo/locales.ts`) |
 | Rank tracking | scheduled SERP checks |
 | Search analytics | Google Search Console; Bing Webmaster Tools (clicks and impressions per day) |
@@ -107,17 +107,16 @@ rule) or one found already published on the customer's own site.
 covering **ten CMS platforms**; WordPress is reachable two ways, and `git` and
 `webhook` are publishing targets rather than CMSs. Framer, Ghost, git, HubSpot, Magento,
 Notion, Shopify, Webflow, webhook, Wix, WooCommerce, WordPress, and the
-WordPress plugin — a second, recommended route to WordPress that installs a
+WordPress plugin — a second route to WordPress that installs a
 plugin and takes a per-site token instead of an application password
 (`apps/web/lib/cms/wordpress-plugin.ts`), which is why WordPress appears twice.
 
-None of the thirteen has yet been verified end to end against a live site, so
-`CONNECTABLE_CMS` in `apps/web/lib/cms/connectable.ts` is empty on purpose and
-every CMS tile on `/connect` offers "Request integration" instead of Connect;
-adding an id to that set brings that tile's Connect button back. The
-connection form itself is unchanged and still covers all thirteen: the
-page's "New connection" button, a draft's publish panel and
-`/connect?connect=<id>` all open it. Without a connection, the editor copies
+WordPress with an application password is the one you connect yourself on
+`/connect`. It has been run end to end against real WordPress installs on a
+local machine (7.2 and 6.4). The others have not been proven that way, so their
+rows ask for a request instead: `CONNECTABLE_CMS` in
+`apps/web/lib/cms/connectable.ts` is the list, and adding an id to it brings
+that platform's Connect button back. Without a connection, the editor copies
 any draft as Markdown (front matter included) or HTML, or downloads it as a
 `.md` file.
 
