@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import {
   childRank,
   feedEntries,
@@ -14,6 +14,7 @@ import {
   withSiteReads,
   type SiteGet,
 } from "../site-urls";
+import { clearRefusal, noteRefusal, refusing, rememberDoubt, resetHostCircuit } from "@/lib/audit/host-circuit";
 import { intentWords, wordsCover } from "@/lib/keyword-research/intent";
 import { slugWords } from "../recommendations";
 
@@ -132,6 +133,22 @@ describe("readSiteUrls", () => {
     expect(read.urls).toEqual([{ url: "https://x.co/hello-world", lastmod: null, fromPostList: true }]);
   });
 
+  // A night takes the page that is on no list for gone (./site-crawl.ts).
+  it("says that the list is short when a file that the site names does not come", async () => {
+    const list = `<urlset><url><loc>https://x.co/blog/a</loc></url></urlset>`;
+    const index = `<sitemapindex>${["list", "lost"].map((name) => `<sitemap><loc>https://x.co/${name}.xml</loc></sitemap>`).join("")}</sitemapindex>`;
+    const cases: Array<[Record<string, string>, boolean]> = [
+      [{ "robots.txt": "Sitemap: https://x.co/list.xml\nSitemap: https://x.co/lost.xml", "list.xml": list }, true],
+      [{ "sitemap.xml": index, "list.xml": list }, true],
+      [{ "sitemap.xml": index, "list.xml": list, "lost.xml": "<urlset></urlset>" }, false],
+      [{ "sitemap_index.xml": list }, false], // found at the second place we look, and named nowhere
+    ];
+    for (const [files, truncated] of cases) {
+      const get = getFrom(Object.fromEntries(Object.entries(files).map(([name, body]) => [`https://x.co/${name}`, body])));
+      expect(await readSiteUrls("x.co", { get })).toMatchObject({ source: "sitemap", urls: [{ url: "https://x.co/blog/a" }], truncated });
+    }
+  });
+
   it("stops at the deadline and says so", async () => {
     const read = await readSiteUrls("x.co", { deadline: Date.now() - 1, get: getFrom({}) });
     expect(read.urls).toEqual([]);
@@ -186,6 +203,201 @@ describe("withSiteReads", () => {
         expect((await getSiteFile("https://x.co/robots.txt")).body).toBe("ok");
       });
     } finally { globalThis.fetch = original; }
+  });
+});
+
+describe("a site that turns the walk away", () => {
+  const original = globalThis.fetch;
+  const asked: string[] = [];
+  /** `answer` gives a status, a body for a 200, or null to close the connection. */
+  const serve = (answer: (path: string, bot: boolean) => number | string | null) => {
+    asked.length = 0;
+    resetHostCircuit();
+    globalThis.fetch = (async (url: string, init: { headers: Record<string, string> }) => {
+      const path = new URL(url).pathname;
+      const bot = init.headers["User-Agent"].startsWith("AltoRankBot/");
+      asked.push(`${bot ? "AltoRankBot" : "own"} ${path}`);
+      const said = answer(path, bot);
+      if (said === null) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
+      return typeof said === "string" ? new Response(said) : new Response("no", { status: said });
+    }) as typeof fetch;
+  };
+  afterEach(() => { globalThis.fetch = original; resetHostCircuit(); });
+  const files: Record<string, string> = {
+    "/robots.txt": "User-agent: *\nSitemap: https://acme.example/sitemap.xml",
+    "/sitemap.xml": "<urlset><url><loc>https://acme.example/blog/a</loc></url></urlset>",
+  };
+  const HAS_FEED = '<link rel="alternate" type="application/rss+xml" href="/feed.xml">';
+  const FEED = "<rss><channel><item><link>https://acme.example/blog/a</link></item></channel></rss>";
+
+  it("is walked as AltoRankBot when that is who it lets in", async () => {
+    for (const no of [403, null]) {
+      serve((path, bot) => (bot ? files[path] ?? 404 : no));
+      expect((await readSiteUrls("acme.example")).urls).toHaveLength(1);
+      expect(asked).toEqual(["own /robots.txt", "AltoRankBot /robots.txt", "AltoRankBot /sitemap.xml"]);
+    }
+  });
+
+  // The homepage is asked for anyway where there is no sitemap: it tells a
+  // site that turns us away from one that only lacks the file.
+  it("is asked for no further file once its homepage is refused too", async () => {
+    for (const [no, kind] of [[403, "refused"], [429, "rate"], [null, "dropped"]] as const) {
+      serve(() => no);
+      expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://acme.example/", kind } });
+      expect(asked).toEqual(["/robots.txt", "/sitemap.xml", "/"].flatMap((path) => [`own ${path}`, `AltoRankBot ${path}`]));
+      expect(refusing("https://acme.example/")).toBe(true);
+    }
+  });
+
+  it("is walked on when it only has no such file, on storage that says 403 for that", async () => {
+    serve((path) => (path === "/" ? "<html></html>" : path === "/sitemap.xml" ? files[path] : 403));
+    expect((await readSiteUrls("acme.example")).urls).toHaveLength(1);
+    serve((path) => (path === "/" ? HAS_FEED : path === "/feed.xml" ? FEED : 403));
+    expect(await readSiteUrls("acme.example")).toMatchObject({ source: "feed", urls: [{ url: "https://acme.example/blog/a" }] });
+    expect(asked.filter((a) => a.endsWith(" /"))).toHaveLength(1);
+    expect(refusing("https://acme.example/")).toBe(false);
+  });
+
+  /** A site without any file, whose homepage is what `home` answers. */
+  const serveHome = (home: () => Response) => {
+    serve(() => 404);
+    const own = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: never) => {
+      const res = await own(url, init);
+      return new URL(url).pathname === "/" ? home() : res;
+    }) as typeof fetch;
+  };
+
+  // The old name of a company forwards to the new one: they typed the old one,
+  // and it is their site that we could not read.
+  it("is taken to refuse us when its homepage leads to a host that does", async () => {
+    serveHome(() => Object.defineProperty(new Response("", { status: 403 }), "url", { value: "https://acmepumps.example/" }));
+    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://acme.example/" } });
+    expect(refusing("https://acme.example/")).toBe(true);
+  });
+
+  it("is told by its own name when that host begins to refuse us after the crawl", async () => {
+    let homes = 0;
+    serveHome(() => (homes++ ? Object.defineProperty(new Response("", { status: 403 }), "url", { value: "https://acmepumps.example/" }) : new Response("<html></html>")));
+    rememberDoubt("acme.example", 3);
+    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://acme.example/" } });
+    expect(refusing("https://acme.example/")).toBe(true);
+  });
+
+  it("is not taken to refuse us when its homepage breaks off in the middle", async () => {
+    const lost = Object.assign(new TypeError("terminated"), { cause: { code: "UND_ERR_SOCKET" } });
+    serveHome(() => new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode("<html>")), c.error(lost)) })));
+    expect((await readSiteUrls("acme.example")).refused).toBeUndefined();
+    expect(refusing("https://acme.example/")).toBe(false);
+  });
+
+  // A shop's index lists a file per hundred products.
+  it("is not asked for every file of a sitemap index that it refuses, and its feed is read instead", async () => {
+    const index = `<sitemapindex>${Array.from({ length: 12 }, (_, i) => `<sitemap><loc>https://acme.example/map-${i}.xml</loc></sitemap>`).join("")}</sitemapindex>`;
+    for (const robots of [files["/robots.txt"], ""]) {
+      serve((path) => ({ "/robots.txt": robots, "/sitemap.xml": index, "/": HAS_FEED, "/feed.xml": FEED })[path] ?? 403);
+      expect(await readSiteUrls("acme.example")).toMatchObject({ source: "feed", urls: [{ url: "https://acme.example/blog/a" }] });
+      expect(asked.filter((a) => a.includes("/map-"))).toHaveLength(6);
+    }
+  });
+
+  // Its files were read before the crawl met the ban, and are not asked for again.
+  it("is asked for its homepage once more when it has no list of pages and the crawl left it in doubt", async () => {
+    for (const banned of [true, false]) {
+      let ban = false;
+      serve((path) => (ban ? 403 : path === "/" ? "<html></html>" : 404));
+      await withSiteReads(async () => {
+        expect((await readSiteUrls("acme.example")).refused).toBeUndefined();
+        expect(asked.filter((a) => a.endsWith(" /"))).toHaveLength(1); // nobody doubts it yet
+        ban = banned;
+        asked.length = 0;
+        rememberDoubt("acme.example", 3);
+        expect((await readSiteUrls("acme.example")).refused?.kind).toBe(banned ? "refused" : undefined);
+        expect(asked).toEqual(banned ? ["own /", "AltoRankBot /"] : ["own /"]);
+      });
+    }
+    // Not when its blog is the list, and not when the time is up.
+    serve((path) => (path === "/" ? `<a href="/blog/">Blog</a>` : path === "/blog/" ? `<a href="/blog/a-post">A post</a>` : 404));
+    rememberDoubt("acme.example", 3);
+    expect(await readSiteUrls("acme.example")).toMatchObject({ source: "blog_index", urls: [{ url: "https://acme.example/blog/a-post" }] });
+    expect(asked.filter((a) => a.endsWith(" /"))).toHaveLength(1);
+    const opts = { deadline: Infinity };
+    serve((path) => (path === "/blog/" && (opts.deadline = 0), path === "/" ? "<html></html>" : 404));
+    rememberDoubt("acme.example", 3);
+    await readSiteUrls("acme.example", opts);
+    expect(asked.filter((a) => a.endsWith(" /"))).toHaveLength(1);
+  });
+
+  it("is asked for all files of an index that refuses some of them here and there", async () => {
+    const index = `<sitemapindex>${Array.from({ length: 12 }, (_, i) => `<sitemap><loc>https://acme.example/map-${i}.xml</loc></sitemap>`).join("")}</sitemapindex>`;
+    serve((path) => {
+      const n = Number(/map-(\d+)/.exec(path)?.[1] ?? NaN);
+      if (n % 3 === 2) return `<urlset><url><loc>https://acme.example/blog/${n}</loc></url></urlset>`;
+      return { "/robots.txt": files["/robots.txt"], "/sitemap.xml": index, "/": "<html></html>" }[path] ?? 403;
+    });
+    expect((await readSiteUrls("acme.example")).urls).toHaveLength(4);
+  });
+
+  // They lie with the company that made the shop, which turns us away.
+  it("is not taken to refuse us for another host that keeps its sitemaps, even where the crawl has left it in doubt", async () => {
+    serve((path) => ({ "/robots.txt": "Sitemap: https://files.example/a.xml\nSitemap: https://files.example/b.xml", "/": "<html></html>" })[path] ?? 403);
+    rememberDoubt("acme.example", 3);
+    expect(await readSiteUrls("acme.example")).toMatchObject({ urls: [], refused: { at: "https://files.example/b.xml" } });
+    expect(refusing("https://acme.example/")).toBe(false);
+  });
+
+  // A cache went on answering for the homepage during a ban, and the first look
+  // said that the site had no sitemap.
+  it("needs two refused files to be known by where the crawl has left it in doubt, whatever a cache says for its homepage", async () => {
+    const index = (n: number) => `<sitemapindex>${Array.from({ length: n }, (_, i) => `<sitemap><loc>https://acme.example/map-${i}.xml</loc></sitemap>`).join("")}</sitemapindex>`;
+    const paths = () => [...new Set(asked.map((a) => a.split(" ")[1]))];
+    const cases: Array<[Record<string, string>, string[]]> = [
+      [{}, ["/robots.txt", "/sitemap.xml"]],
+      [{ ...files, "/sitemap.xml": index(12) }, ["/robots.txt", "/sitemap.xml", "/map-0.xml", "/map-1.xml"]],
+      [{ ...files, "/sitemap.xml": index(1) }, ["/robots.txt", "/sitemap.xml", "/map-0.xml", "/", "/blog/"]],
+    ];
+    for (const [there, want] of cases) {
+      for (const doubt of [3, 2]) {
+        serve((path) => (path === "/" ? "<html></html>" : there[path] ?? 403));
+        rememberDoubt("acme.example", doubt);
+        const read = await readSiteUrls("acme.example");
+        if (doubt === 3) expect(paths()).toEqual(want);
+        expect(read.refused?.kind).toBe(doubt === 3 ? "refused" : undefined);
+        expect(refusing("https://acme.example/")).toBe(doubt === 3);
+      }
+    }
+  });
+
+  // A run waited 45 seconds for a ban to clear, and then took the files it had
+  // been refused before for the site's answer: "No sitemap we could read".
+  it("is asked again for what it refused once its ban has been waited out", async () => {
+    let banned = true;
+    serve((path) => (banned ? 403 : files[path] ?? 404));
+    await withSiteReads(async () => {
+      await readSiteUrls("acme.example");
+      expect((await getSiteFile("https://acme.example/")).refused).toBeDefined(); // no request
+      expect(asked).toHaveLength(6);
+      banned = false;
+      clearRefusal("https://acme.example/");
+      expect((await readSiteUrls("acme.example")).urls).toHaveLength(1);
+      expect((await getSiteFile("https://acme.example/")).status).toBe(404);
+    });
+  });
+
+  it("is asked once in a run for a file it refuses while the rest of it answers", async () => {
+    serve((path) => (path === "/robots.txt" ? 403 : files[path] ?? "<html></html>"));
+    await withSiteReads(async () => {
+      for (let reader = 0; reader < 3; reader++) await readSiteUrls("acme.example");
+      expect(asked.filter((a) => a.endsWith("/robots.txt"))).toHaveLength(2);
+    });
+  });
+
+  it("is not taken to have refused us again when it was not asked", async () => {
+    serve(() => 200);
+    noteRefusal("https://acme.example/", Date.now() - 59_000, "rate");
+    expect((await readSiteUrls("acme.example")).refused).toEqual({ at: "https://acme.example/", kind: "rate" });
+    expect(asked).toEqual([]);
+    expect(refusing("https://acme.example/", Date.now() + 2_000)).toBe(false);
   });
 });
 

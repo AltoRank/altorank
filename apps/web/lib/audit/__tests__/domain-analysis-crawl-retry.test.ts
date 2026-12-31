@@ -129,6 +129,15 @@ describe("analyseDomain — a crawl that fails for a reason that will not change
     expect(stamped()).toBe(true);
   });
 
+  it("says how many pages turned the crawler away, next to those it read", async () => {
+    crawl.mockResolvedValue([page, { ...page, status: 403 }, { ...page, status: 404 }, { ...page, status: 202 }]);
+    const a = await run();
+    expect(crawl).toHaveBeenCalledTimes(1);
+    expect(crawlLayer(a)).toMatchObject({ status: "ok", detail: expect.stringMatching(/^1 pages crawled, .*; 2 more turned the crawler away$/) });
+    crawl.mockResolvedValue([page, { ...page, status: 404 }]);
+    expect(crawlLayer(await run()).detail).not.toContain("turned");
+  });
+
   it("waits the ban window out once when every page was refused, and reads on the second try", async () => {
     crawl.mockResolvedValueOnce([{ ...page, status: 403, error: "HTTP 403" }]).mockResolvedValueOnce([page]);
     const a = await run();

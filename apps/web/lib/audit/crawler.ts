@@ -7,67 +7,24 @@ import { fetchLenient, isTlsChainError } from "./lenient-fetch";
 export const CRAWLER_UA =
   "Mozilla/5.0 (compatible; AltoRank-Auditor/1.0; +https://altorank.co; site audit)";
 
-/**
- * The request shape the wizard's site reader uses, which some hosts admit
- * when they refuse the one above.
- *
- * packhub.io, 2026-09-09: from Vercel, this crawler and the readiness check
- * got HTTP 403 on every page, in the same invocation in which the wizard's
- * reader - "AltoRankBot/1.0 (content analysis)", no "Mozilla/5.0
- * (compatible; ...)" prefix - had just read the homepage. From a residential
- * address every agent got 200. That is the common bot-management rule:
- * datacenter address plus a "compatible;" agent string is treated as a scraper,
- * a plain product token is not. Two onboarding runs declared the site
- * unreadable on the strength of it. A 403 for this crawler is therefore tried
- * once more the way the reader asks, before it is believed.
- */
-export const FALLBACK_UA = "AltoRankBot/1.0 (content analysis)";
-
-import { noteRefusal, refusalOf, refusing } from "./host-circuit";
+import { askSite, FALLBACK_UA, isDroppedConnection, isSiteAnswer, noteRefusal, refusalKind, refusing, type AskAs, type Refusal } from "./host-circuit";
 import { extractFetchedPage, type SitePageExtract } from "./site-extract";
+import { TurnedAway } from "./turned-away";
 
-/** Statuses a bot rule returns; anything else is the site's real answer. */
-const REFUSED = new Set([403, 406, 429]);
-
-/**
- * The connection was closed under the request instead of answered: the other
- * way a bot rule turns an agent away.
- *
- * A SiteGround-hosted signup, 2026-11-04: every "Mozilla/5.0 (compatible; ...)"
- * agent, and a spoofed Chrome one, had the socket closed before any status
- * (undici's UND_ERR_SOCKET, "other side closed"); the reader's agent got 200
- * in the same minute. The 403 retry below never ran, because nothing came
- * back to have a status, and two onboarding runs read no page at all.
- */
-export function isDroppedConnection(err: unknown): boolean {
-  const code = (err as { cause?: { code?: string } } | null)?.cause?.code;
-  return code === "UND_ERR_SOCKET" || code === "UND_ERR_CLOSED" || code === "ECONNRESET" || code === "EPIPE";
-}
+export { FALLBACK_UA, isDroppedConnection } from "./host-circuit";
 
 const FALLBACK_HEADERS = { "User-Agent": FALLBACK_UA, Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" };
 
-async function fetchPage(url: string, signal: AbortSignal): Promise<Response> {
+async function fetchPage(url: string, signal: AbortSignal): Promise<{ res: Response; refused: Refusal | null }> {
   // A host that has refused this run is not asked again until the one place
   // that waits the window out says so (lib/audit/host-circuit.ts). Knocking
   // keeps a sliding-window ban alive.
-  if (refusing(url)) return new Response("", { status: 403, headers: { "content-type": "text/html" } });
-  let res: Response;
-  try {
-    res = await fetch(url, { signal, headers: { "User-Agent": CRAWLER_UA }, redirect: "follow" });
-  } catch (err) {
-    // Dropped rather than refused: the same one more try, the way the
-    // wizard's reader asks. Dropped again, the crawl reports the reason.
-    if (!isDroppedConnection(err)) throw err;
-    return fetch(url, { signal, headers: FALLBACK_HEADERS, redirect: "follow" });
+  if (refusing(url)) {
+    return { res: new Response("", { status: 403, headers: { "content-type": "text/html" } }), refused: { at: url, kind: refusalKind(url) ?? "refused" } };
   }
-  if (!REFUSED.has(res.status)) return res;
-  // One more try the way the wizard's reader asks - once. If that is refused
-  // too, it is the host's rule and not the agent string, and the run goes
-  // quiet on this host.
-  const again = await fetch(url, { signal, headers: FALLBACK_HEADERS, redirect: "follow" });
-  if (again.ok) return again;
-  noteRefusal(url, Date.now(), refusalOf(res) === "challenge" ? "challenge" : refusalOf(again));
-  return res;
+  const ask: AskAs = (address, agent) =>
+    fetch(address, { signal, headers: agent === FALLBACK_UA ? FALLBACK_HEADERS : { "User-Agent": agent }, redirect: "follow" });
+  return askSite(url, CRAWLER_UA, ask);
 }
 
 export function describeFetchError(err: unknown): string {
@@ -86,7 +43,7 @@ export function describeFetchError(err: unknown): string {
  *  must start from this, never from the raw crawl, or a failed fetch becomes
  *  a page with no title, no headings, a clean audit and an empty profile. */
 export function usablePages<T extends { status: number }>(pages: T[]): T[] {
-  return pages.filter((p) => p.status >= 200 && p.status < 400);
+  return pages.filter((p) => isSiteAnswer(p.status) && p.status < 400);
 }
 
 export interface CrawlResult {
@@ -141,45 +98,67 @@ export async function crawlSite(
   opts: CrawlOptions = {},
 ): Promise<CrawlResult[]> {
   const base = new URL(baseUrl);
-  const visited = new Set<string>();
   const results: CrawlResult[] = [];
 
   type QueueItem = { url: string; depth: number };
-  const queue: QueueItem[] = [{ url: base.href, depth: 0 }];
+  const queue: QueueItem[] = [];
+  // Each address once, however many pages link to it: the cart and the account
+  // are linked from all of them.
+  const listed = new Set<string>();
+  const list = (url: string, depth: number) => {
+    const key = normalizeUrl(url);
+    if (depth > maxDepth || listed.has(key)) return;
+    listed.add(key);
+    queue.push({ url, depth });
+  };
+  list(base.href, 0);
+  // Who turns us away: a page, a folder or the site (./turned-away.ts). It
+  // says what to ask for next, which is the front of the queue until a page
+  // is refused.
+  const away = new TurnedAway();
 
   while (queue.length > 0 && results.length < maxPages) {
-    const item = queue.shift()!;
-    const normalizedUrl = normalizeUrl(item.url);
-
-    if (visited.has(normalizedUrl)) continue;
-    if (item.depth > maxDepth) continue;
-    visited.add(normalizedUrl);
+    const at = away.next(queue, maxPages - results.length);
+    // One more refusal would close the site, and a shop may have closed pages
+    // at both ends of its menu. A page that has answered says whether it is
+    // more than those.
+    const again = at < 0 ? away.witness(queue) : null;
+    // What is left is closed to us, or may be. That is for whoever reads the
+    // site next to settle, who finds it in doubt: its list may have pages that
+    // this one had not. What was read is real.
+    if (at < 0 && !again) break;
+    const [item] = again ? [{ url: again, depth: 0 }] : queue.splice(at, 1);
 
     try {
       const start = Date.now();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
 
-      const seeded = item.depth === 0 && opts.seedHtml && normalizeUrl(item.url) === normalizeUrl(base.href);
-      const res = seeded
-        ? new Response(opts.seedHtml as string, { status: 200, headers: { "content-type": "text/html" } })
+      const seeded = !again && item.depth === 0 && opts.seedHtml && normalizeUrl(item.url) === normalizeUrl(base.href);
+      const { res, refused } = seeded
+        ? { res: new Response(opts.seedHtml as string, { status: 200, headers: { "content-type": "text/html" } }), refused: null }
         : await fetchPage(item.url, controller.signal);
 
       clearTimeout(timeout);
       const loadTimeMs = Date.now() - start;
 
-      // A refusal after the site had been answering is the site closing the
-      // door, not a page that is missing: keep spending requests and every one
-      // of them is refused too, and the ban window only gets longer. Record it
-      // and stop; what was read is real, and the layer says why it is short.
-      if (REFUSED.has(res.status) && results.some((r) => r.status >= 200 && r.status < 400)) {
+      // A refusal after the site had been answering is recorded, without the
+      // words of its error page: they are not the site's.
+      away.told(item.url, res.status, refused);
+      if (again) {
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue; // read before
+      }
+      if (refused && results.length) {
         results.push({
           url: item.url, status: res.status, title: "", metaDescription: "",
           h1: [], h2: [], images: [], links: [], loadTimeMs,
-          error: `HTTP ${res.status} after ${results.length} pages: the site rate-limits crawlers`,
         });
-        break;
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
       }
+      // The homepage speaks for the site at once, wherever its name leads.
+      if (refused) noteRefusal(base.href, Date.now(), refused.kind);
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!contentType.includes("text/html")) {
@@ -197,14 +176,7 @@ export async function crawlSite(
 
       results.push({ url: item.url, status: res.status, loadTimeMs, finalUrl, ...parsed });
 
-      // Enqueue internal links
-      if (item.depth < maxDepth) {
-        for (const link of parsed.links) {
-          if (link.isInternal && !visited.has(normalizeUrl(link.href))) {
-            queue.push({ url: link.href, depth: item.depth + 1 });
-          }
-        }
-      }
+      for (const link of parsed.links) if (link.isInternal) list(link.href, item.depth + 1);
 
       // Rate limit
       if (delayMs > 0) {
@@ -220,16 +192,12 @@ export async function crawlSite(
           const start = Date.now();
           const r = await fetchLenient(item.url, { userAgent: CRAWLER_UA, timeoutMs: 10_000 });
           const loadTimeMs = Date.now() - start;
+          away.told(item.url, r.status, null);
+          if (again) continue;
           if ((r.headers["content-type"] ?? "").includes("text/html")) {
             const parsed = parseHtml(r.body, item.url, base.origin, r.url);
             results.push({ url: item.url, status: r.status, loadTimeMs, tlsUnverified: true, finalUrl: r.url, ...parsed });
-            if (item.depth < maxDepth) {
-              for (const link of parsed.links) {
-                if (link.isInternal && !visited.has(normalizeUrl(link.href))) {
-                  queue.push({ url: link.href, depth: item.depth + 1 });
-                }
-              }
-            }
+            for (const link of parsed.links) if (link.isInternal) list(link.href, item.depth + 1);
           } else {
             results.push({ url: item.url, status: r.status, title: "", metaDescription: "", h1: [], h2: [], images: [], links: [], loadTimeMs, tlsUnverified: true });
           }
@@ -238,6 +206,9 @@ export async function crawlSite(
           err = err2;
         }
       }
+      // A closed connection is a refusal without a status.
+      away.told(item.url, 0, isDroppedConnection(err) ? { at: item.url, kind: "dropped" } : null);
+      if (again) continue;
       // Status 0 is "we never got a response". Keep the reason: the
       // difference between a TLS error and a timeout is what the owner needs.
       results.push({

@@ -44,7 +44,16 @@ reported and passes: OpenAI says it has no bearing on ChatGPT search.
 A file the server refused, or did not answer for in time, is unknown. The report
 lists it under "Non verificabili", the CSV has `?`, and no score or pass rate
 counts it. Only a 404, a 410 or a web page in its place says that there is no
-such file.
+such file. After one refusal (202, 403, 406, 429, a bot check, or a 503 that says
+to come back in more than five seconds) the remaining files of this tier are not
+requested, and are unknown too. The probes below are still sent.
+
+There is no score when the crawler check is unknown, or when most of the points
+are. The report says "non calcolabile" and the CSV has `?`.
+
+An organisation counts as the site's own unless the markup names it only as
+somebody else (`SOMEONE_ELSE`): the school in `alumniOf`, the band at an event,
+the brand of a product.
 
 `--report`, `--summary` and `--csv` read stored runs with today's crawler lists
 and weights. Until 2026-12-28 a blocked training crawler failed the check, and a
@@ -69,8 +78,8 @@ ranking outreach targets, which is its whole job.
 
 274 agency sites analysed, 2026-08-16. Scores and gaps below were recounted on
 2026-12-28 with today's weights and crawler lists. The run did not look for
-Claude-SearchBot or Claude-User, and it had bugs 7 to 10 below, so a new run would
-give other numbers.
+Claude-SearchBot or Claude-User, and it had bugs 7 to 10 and 12 below, so a new run
+would give other numbers.
 
 | | |
 |---|---|
@@ -131,8 +140,8 @@ declarable if anyone asks.
 
 ## Bugs already found and fixed, so they are not re-introduced
 
-The first six were found by running against live sites, the others by a review on
-2026-12-28. Each has a regression test:
+The first six were found by running against live sites, the others by reviews
+from 2026-12-28 to 2026-12-30. Each has a regression test:
 
 1. **JSON-LD `@type` must be collected recursively.** Yoast and most WordPress
    schema plugins emit `{"@context":..., "@graph":[...]}`. Reading only
@@ -158,6 +167,13 @@ The first six were found by running against live sites, the others by a review o
    sitemap.** Both passed on the 200.
 10. **Restaurant, Dentist and OnlineStore name a business too.** Only four types
     counted as Organization schema.
+11. **Four checks of nine are not 100/100.** A server that refused everything but
+    the homepage got the top score, with the crawler question unanswered.
+12. **A school in `alumniOf` is not the site's business.** With 10 fixed, it passed
+    the Organization check of a consultant whose markup names no business.
+13. **A waiting page is not the page.** Amazon's firewall and SiteGround answer a
+    reader with 202 and a page that waits for a browser. It passed as the
+    homepage, the robots.txt and the sitemap.
 
 ## Not implemented, deliberately
 

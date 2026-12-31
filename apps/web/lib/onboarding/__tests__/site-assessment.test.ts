@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { describeAssessment, ONBOARDING_CRAWL } from "../site-assessment";
+import { refusalLine } from "@/lib/audit/host-circuit";
 import { isReservedTestDomain } from "@/lib/e2e/stubs";
-import type { CrawlSummary } from "@/lib/seo/site-crawl";
+import type { CrawlSummary, LeftOut } from "@/lib/seo/site-crawl";
 import type { TechSummary } from "@/lib/seo/tech-audit";
 
 // The sentence this phase puts on the run screen is the whole of what a
@@ -33,6 +34,8 @@ const summary = (over: Partial<CrawlSummary> = {}): CrawlSummary => ({
   robotsBlocked: false,
   ...over,
 });
+
+const leftOut = (over: Partial<LeftOut>): LeftOut => ({ who: null, kind: "refused", refused: 1, pages: 1, ...over });
 
 describe("describeAssessment", () => {
   it("says what it read and what it found", () => {
@@ -77,6 +80,55 @@ describe("describeAssessment", () => {
     );
     expect(o.status).toBe("skipped");
     expect(o.detail).toBe("None of the 12 pages we tried would load.");
+  });
+
+  /** Refused on robots.txt, the sitemap or the first pages: the other sentences would each blame the site for it. */
+  it("says that the site turned us away, rather than that it has no sitemap or no page that loads", () => {
+    for (const over of [{ discovered: 0 }, { discovered: 51 }, { discovered: 51, failed: 2, pages: [{}, {}] as CrawlSummary["pages"] }]) {
+      const o = describeAssessment(summary({ fetched: 0, truncated: true, pages: [], leftOut: [leftOut({ refused: 5, pages: 51 })], ...over }));
+      expect(o).toMatchObject({ status: "skipped", detail: refusalLine("refused") });
+    }
+  });
+
+  it("does not say so of a site that is down, where one page of many refused us", () => {
+    const down = (refused: number) => describeAssessment(summary({ fetched: 0, failed: 13, pages: Array.from({ length: 13 }, () => ({})) as CrawlSummary["pages"], leftOut: [leftOut({ refused, pages: refused })] }));
+    expect(down(1)).toMatchObject({ status: "skipped", detail: "None of the 13 pages we tried would load. 1 page turned our reader away, so we left it out." });
+    expect(down(13).detail).toBe(refusalLine("refused"));
+  });
+
+  it("names somebody else when it is they who turned us away from every page", () => {
+    const o = describeAssessment(summary({ fetched: 0, pages: [], leftOut: [leftOut({ who: "blog.example", refused: 5, pages: 45 })] }));
+    expect(o).toMatchObject({ status: "skipped", detail: "blog.example turned our reader away, so we left 45 pages out." });
+  });
+
+  it("counts what turned us away and what we left out, after what it did read", () => {
+    const after = (...parts: LeftOut[]) => {
+      const { status, detail } = describeAssessment(summary({ fetched: 9, tech: tech({ findings: 0, pagesWithIssues: 0 }), leftOut: parts }));
+      expect(status).toBe("done");
+      return detail.replace("Read 9 pages. Nothing technical to fix. ", "");
+    };
+    expect(after(leftOut({ refused: 1, pages: 1 }))).toBe("1 page turned our reader away, so we left it out.");
+    expect(after(leftOut({ refused: 2, pages: 2 }))).toBe("2 pages turned our reader away, so we left them out.");
+    expect(after(leftOut({ refused: 1, pages: 0 }))).toBe("1 page turned our reader away, so we could not read its pages.");
+    // Several parts: one closed folder and a page of another service.
+    expect(after(leftOut({ who: "/blog", refused: 2, pages: 2 }), leftOut({ who: "booking.example", refused: 1, pages: 1 }))).toBe(
+      "/blog turned our reader away, so we left 2 pages out. booking.example turned our reader away, so we left 1 page out.",
+    );
+    // From three on the owner is told what they can do, unless it is not theirs to do.
+    const advice = "If it was a rate limit, the next look tries again; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
+    expect(after(leftOut({ refused: 7, pages: 28 }))).toBe(`7 pages turned our reader away, so we left 28 pages out. ${advice}`);
+    expect(after(leftOut({ refused: 1, pages: 28 }))).toContain(advice); // the others were not asked for
+    // Nor when it is the cart, the account and the like: they are closed on purpose.
+    expect(after(leftOut({ refused: 4, pages: 4, onPurpose: true }))).toBe("4 pages turned our reader away, so we left them out.");
+    // Once for all that it holds for, after the last of them.
+    expect(after(leftOut({ who: "/blog", refused: 5, pages: 45 }), leftOut({ who: "/shop", kind: "rate", refused: 5, pages: 9 }), leftOut({ who: "/docs", refused: 5, pages: 9 }))).toBe(
+      "/blog turned our reader away, so we left 45 pages out. " +
+      "/shop turned our reader away, so we left 9 pages out. It was a rate limit, which passes: the next look tries again. " +
+      `/docs turned our reader away, so we left 9 pages out. ${advice}`,
+    );
+    expect(after(leftOut({ who: "/blog", kind: "challenge", refused: 5, pages: 45 }))).toMatch(/left 45 pages out\. It was a bot check: allow AltoRankBot/);
+    expect(after(leftOut({ kind: "rate", refused: 5, pages: 45 }))).toMatch(/left 45 pages out\. It was a rate limit, which passes/);
+    expect(after(leftOut({ who: "booking.example", refused: 5, pages: 45 }))).toMatch(/left 45 pages out\.$/);
   });
 
   /** A partial read must say it is partial, or the count reads as the site. */

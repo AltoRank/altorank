@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { crawlSite, usablePages, FALLBACK_UA } from "../crawler";
 import { fetchResource } from "../agent-readiness";
 import { resetHostCircuit } from "../host-circuit";
+import { buildReadinessReport } from "../readiness-report";
 
 /**
  * packhub.io from Vercel, 2026-09-09: HTTP 403 for the crawler and the
@@ -65,6 +66,20 @@ describe("readiness fetchResource behind the same rule", () => {
     expect(r.status).toBe(200);
     expect(r.body).toContain("Scan-driven packout");
     expect(server.calls.map((c) => c.ua)).toEqual([expect.stringContaining("AgentReadiness"), FALLBACK_UA]);
+  });
+
+  // The report asked for the homepage a second time, as the refused agent
+  // only, and proposed markup for a business called "403 Forbidden".
+  it("drafts the markup from the homepage it read, not from the error page", async () => {
+    const server = serverThatRefusesCompatibleAgents();
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      const res = await server.impl(input, init);
+      return new Response(`<html><head><title>${res.ok ? "Acme Pumps" : "403 Forbidden"}</title></head></html>`, res);
+    }) as typeof fetch;
+    const report = await buildReadinessReport("acme.example");
+    expect(report.proposals.find((p) => p.type === "Organization")?.jsonLd.name).toBe("Acme Pumps");
+    expect(JSON.stringify(report)).not.toContain("Forbidden");
+    expect(server.calls.filter((c) => c.url === "https://acme.example/")).toHaveLength(2); // the check's two tries
   });
 });
 

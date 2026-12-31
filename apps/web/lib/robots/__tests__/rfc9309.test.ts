@@ -129,6 +129,9 @@ describe("the same file in the robots.txt tester", () => {
     ["User-agent: a\nHost: x.co\nnonsense\n\nUser-agent: b\nAllow: /\n", [["a,b", "+/"]]],
     ["User-agent: a\nDisallow: /x\nUser-agent: b\nDisallow: /\n", [["a", "-/x"], ["b", "-/"]]],
     ["User-agent: a\nDisallow:\nUser-agent: b\nDisallow: /\n", [["a"], ["b", "-/"]]],
+    // A misspelled rule is none, and still not the next group's: Google closes only /admin to the first crawler.
+    ["User-agent: a\nDissallow: /admin\n\nUser-agent: b\nDisallow: /\n", [["a"], ["b", "-/"]]],
+    ["User-agent: a\nDisallowed: /admin\nUser-agent: b\nDisallow: /\n", [["a"], ["b", "-/"]]],
     // An underscore does not make a field name.
     ["User_agent: a\nDisallow: /\n", []],
     ["User-agent: *\nAllow: /\nUser_agent: a\nDisallow: /x\n", [["*", "+/", "-/x"]]],

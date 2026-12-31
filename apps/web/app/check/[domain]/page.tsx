@@ -10,6 +10,7 @@ import {
   scoreLabel,
   shortDate,
   badgeText,
+  countsText,
   describeCheckWeights,
   signupHrefFor,
   APP_URL,
@@ -54,9 +55,9 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   if (!domain) return { title: "AI-readiness check" };
   const cached = await loadCachedCheck(createServiceClient(), domain);
   const description = cached
-    ? cached.score === null
+    ? cached.known === 0
       ? `AltoRank could not complete the AI-readiness check for ${domain}.`
-      : `${cached.passed} of ${cached.known} AI-readiness checks pass for ${domain}. Checked ${shortDate(cached.checked_at)} by AltoRank.`
+      : `AI-readiness of ${domain}: ${countsText(cached)}. Checked ${shortDate(cached.checked_at)} by AltoRank.`
     : `Can an AI agent read ${domain}? Nine checks on its public configuration, by AltoRank.`;
   return {
     title: `AI-readiness check: ${domain}`,
@@ -111,7 +112,6 @@ export default async function CheckPage(props: Props) {
 
   const { data, cached } = loaded;
   const failing = data.checks.filter((c) => c.status === "fail");
-  const unknown = data.checks.filter((c) => c.status === "unknown");
   // A shared result is opened from wherever it was shared (a chat, a post, an
   // email), so that site is the signup's `ref`.
   const requestHeaders = await headers();
@@ -139,12 +139,11 @@ export default async function CheckPage(props: Props) {
                 <span className="text-[44px] font-semibold leading-none tracking-[-0.03em]">
                   {data.score === null ? "?" : data.score}
                 </span>
-                <span className="text-[15px] text-ink-3">/100</span>
+                {data.score !== null && <span className="text-[15px] text-ink-3">/100</span>}
                 <span className="ml-2 text-[15px] font-medium text-ink-2">{scoreLabel(data.score)}</span>
               </div>
               <p className="mt-2 mb-0 text-[13.5px] text-ink-2">
-                {data.passed} of {data.known} completed checks pass
-                {unknown.length > 0 && `, ${unknown.length} could not be decided`}. Checked {shortDate(data.checked_at)}
+                {countsText(data)}.{data.score === null && " We could not read enough of the site for a score."} Checked {shortDate(data.checked_at)}
                 {cached ? ", served from the six-hour cache" : ""}.
                 {data.partial && " The site was slow to answer; checks that did not finish are marked unknown."}
               </p>
@@ -195,7 +194,7 @@ export default async function CheckPage(props: Props) {
       <section className="flex flex-col gap-3 rounded-xl border border-line bg-bg p-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="m-0 text-[15px] font-semibold">
-            {failing.length > 0 ? `Fix ${failing.length === 1 ? "this" : `these ${failing.length}`} with AltoRank` : "Keep it this way with AltoRank"}
+            {failing.length > 0 ? `Fix ${failing.length === 1 ? "this" : `these ${failing.length}`} with AltoRank` : data.score === null ? "Add it to AltoRank" : "Keep it this way with AltoRank"}
           </p>
           <p className="mt-1 mb-0 text-[13px] text-ink-2">
             Add the domain and it generates the schema and llms.txt for you to review. Open source; self-host it free.

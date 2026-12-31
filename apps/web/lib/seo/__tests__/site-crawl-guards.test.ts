@@ -346,7 +346,7 @@ describe("what the crawl records", () => {
     } finally { net.restore(); }
   });
 
-  // A business page's extract is what the writer knows about it. One 429 or
+  // A business page's extract is what the writer knows about it. One 503 or
   // timeout in a nightly run used to write it back to null.
   it("leaves a stored extract alone when the page could not be read, and clears it when the page is gone", async () => {
     const net = serve({
@@ -354,7 +354,7 @@ describe("what the crawl records", () => {
         body: sitemap(["https://x.co/iletisim", "https://x.co/hakkimizda", "https://x.co/hizmetler"]),
         type: "text/xml",
       },
-      "https://x.co/iletisim": { status: 429, body: "slow down" },
+      "https://x.co/iletisim": { status: 503, body: "later" },
       "https://x.co/hakkimizda": { status: 404, body: "no" },
       "https://x.co/hizmetler": { body: `<html><head><title>Hizmetler</title></head><body><main><h1>Hizmetlerimiz</h1><h2>Web Tasarım</h2><p>${"kelime ".repeat(80)}</p></main></body></html>` },
     });
@@ -364,7 +364,7 @@ describe("what the crawl records", () => {
       const row = (path: string) => db.upserted.find((r) => r.url === `https://x.co${path}`)!;
       // Not read: the column is not named, so the upsert does not touch it.
       expect(row("/iletisim")).not.toHaveProperty("extract");
-      expect(row("/iletisim").status).toBe(429);
+      expect(row("/iletisim").status).toBe(503);
       // Gone: cleared.
       expect(row("/hakkimizda").extract).toBeNull();
       // Read: written.

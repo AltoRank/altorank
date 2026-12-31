@@ -431,6 +431,7 @@ describe("link-extractor", () => {
       '<a href="javascript:void(0)">JS</a>',
       '<a href="https://y.org/"><img src="a.png" alt="Logo"></a>',
       "<!-- <a href=\"https://hidden.org\">hidden</a> -->",
+      `<script><!-- document.write('<a href="mailto:' + who + '">mail</a>'); //--></script>`,
       "<a name=anchor-only>no href</a>",
     ].join(""),
   );
@@ -442,6 +443,11 @@ describe("link-extractor", () => {
     expect(links[1].rel).toEqual(["nofollow"]);
     expect(links[2]).toMatchObject({ target: "_blank", rel: ["sponsored"] });
     expect(links[6].anchor).toBe("[image: Logo]");
+  });
+
+  it("lists the links after an attribute that names a tag", () => {
+    const page = `<meta name="description" content="What the <script> tag does"><nav><a href="/a">A</a><a href="/b">B</a></nav><script src="/app.js"></script>`;
+    expect(extractLinks(page, "https://x.com/").map((l) => l.url)).toEqual(["https://x.com/a", "https://x.com/b"]);
   });
 
   it("runs end to end with counts", async () => {

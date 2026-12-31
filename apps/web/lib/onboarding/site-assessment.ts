@@ -22,7 +22,9 @@
 
 import type { RankedKeyword } from "@/lib/seo/ranked-keywords";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { syncSitePages, type CrawlSummary } from "@/lib/seo/site-crawl";
+import { refusalLine } from "@/lib/audit/host-circuit";
+import { IN_DOUBT } from "@/lib/audit/turned-away";
+import { syncSitePages, type CrawlSummary, type LeftOut } from "@/lib/seo/site-crawl";
 import { e2eStubsEnabled, isReservedTestDomain, stubAssessExistingPages } from "@/lib/e2e/stubs";
 import { plural } from "@/lib/utils";
 
@@ -72,6 +74,15 @@ export function describeAssessment(summary: CrawlSummary): PagesPhaseOutcome {
   if (summary.robotsBlocked) {
     return skip("Your robots.txt asks crawlers not to read these pages, so we did not.");
   }
+  // Before "no sitemap" and "none would load": a site that turned us away has
+  // not shown us whether it has either. Not when more pages failed than turned
+  // us away: one for members beside thirteen that answer 503 is a site that is
+  // down.
+  const leftOut = summary.leftOut ?? [];
+  if (summary.fetched === 0 && leftOut.length && leftOut.reduce((n, part) => n + part.refused, 0) >= summary.failed) {
+    const site = leftOut.find((part) => part.who === null);
+    return skip(site ? refusalLine(site.kind) : leftOutLines(leftOut).join(" "));
+  }
   if (summary.discovered === 0) {
     // Two different facts, and "no sitemap" is the wrong one to report for a
     // site whose sitemap index we simply did not finish walking inside the
@@ -92,7 +103,7 @@ export function describeAssessment(summary: CrawlSummary): PagesPhaseOutcome {
     );
   }
   if (summary.fetched === 0) {
-    return skip(`None of the ${plural(summary.pages.length, "page")} we tried would load.`);
+    return skip([`None of the ${plural(summary.pages.length, "page")} we tried would load.`, ...leftOutLines(leftOut)].join(" "));
   }
 
   const read = plural(summary.fetched, "page");
@@ -122,7 +133,41 @@ function tailNotes(summary: CrawlSummary): string {
   if (summary.failed > 0) {
     notes.push(`${plural(summary.failed, "page")} did not load.`);
   }
+  notes.push(...leftOutLines(summary.leftOut ?? []));
   return notes.length ? ` ${notes.join(" ")}` : "";
+}
+
+/**
+ * What we left out because we were turned away, and what the owner can do
+ * about it. Advice that holds for several is given once, after the last.
+ */
+function leftOutLines(parts: readonly LeftOut[]): string[] {
+  const advice = parts.map(adviceOn);
+  return parts.map((part, i) => leftOutLine(part) + (advice[i] && advice.lastIndexOf(advice[i]) === i ? ` ${advice[i]}` : ""));
+}
+
+/**
+ * It counts, and does not say what the rest of the site would have done: part
+ * of a site cannot tell a ban from a rule for those pages, and the numbers are
+ * true either way.
+ */
+function leftOutLine({ who, refused, pages }: LeftOut): string {
+  const left =
+    pages === 0 ? "we could not read its pages"
+    : who || pages > refused ? `we left ${plural(pages, "page")} out`
+    : `we left ${pages === 1 ? "it" : "them"} out`;
+  return `${who ?? plural(refused, "page")} turned our reader away, so ${left}.`;
+}
+
+/**
+ * None for one or two pages, which every site closes, for the cart and the
+ * account, which are closed on purpose, or for a host that may not be theirs.
+ */
+function adviceOn({ who, kind, pages, onPurpose }: LeftOut): string | null {
+  if (pages < IN_DOUBT || onPurpose || (who && !who.startsWith("/"))) return null;
+  if (kind === "challenge") return "It was a bot check: allow AltoRankBot through it in your firewall or Cloudflare settings and the next look tries again.";
+  if (kind === "rate") return "It was a rate limit, which passes: the next look tries again.";
+  return "If it was a rate limit, the next look tries again; if it keeps happening, allow AltoRankBot in your firewall or host settings.";
 }
 
 /**

@@ -20,7 +20,7 @@ const pages = vi.fn(() => [] as unknown[]);
 
 vi.mock("@/lib/e2e/stubs", () => ({ e2eStubsEnabled: () => false, stubAnalyseDomain: vi.fn() }));
 vi.mock("../agent-readiness", () => ({ recordingFetcher: () => Object.assign(async () => ({ status: 0, headers: {}, body: "" }), { resources: new Map() }), runAgentReadiness: async () => ({ error: "not run in this test", score: 0, findings: [] }) }));
-vi.mock("../crawler", () => ({ crawlSite: async () => pages(), usablePages: (p: Array<{ status: number }>) => p.filter((x) => x.status >= 200 && x.status < 400) }));
+vi.mock("../crawler", async () => ({ ...(await vi.importActual<typeof import("../crawler")>("../crawler")), crawlSite: async () => pages() }));
 vi.mock("../pagespeed", () => ({ fetchPageSpeedDetailed: async () => ({ ok: false, kind: "unavailable", detail: "test" }) }));
 vi.mock("@/lib/cms/detect", () => ({ detectPlatform: async () => null }));
 vi.mock("@/lib/seo/client", () => ({ hasDataForSEOCredentials: () => true }));
@@ -97,7 +97,8 @@ beforeEach(() => {
 });
 
 describe("a site that refuses the crawl", () => {
-  it("judges its rankings against the business profile and stores them", async () => {
+  it.each([202, 403, 406, 429])("judges its rankings against the business profile and stores them: %i", async (status) => {
+    pages.mockReturnValue([{ ...refused("https://babybath.example/"), status }]);
     const { analysis, stored } = await analyse();
     expect(analysis.layers.find((l) => l.id === "crawl")?.status).toBe("failed");
     expect(fit).toHaveBeenCalled();

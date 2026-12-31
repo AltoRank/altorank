@@ -973,14 +973,12 @@ async function firstTopic(
  */
 async function readExistingPages(supabase: SupabaseClient, workspaceId: string, domain: string | null, emit: Emit, ranked?: RankedKeyword[]): Promise<void> {
   emit({ phase: "pages", status: "active" });
-  if (domain && refusing(`https://${domain}/`)) {
-    // More requests into a ban only extend it. The nightly pass reads the
-    // pages when the host is not counting.
-    //
-    // Unless it is a Shopify store behind its own bot wall, which no night
-    // will change and connecting the store gets past (lib/shopify/bot-wall.ts):
-    // say that, and the run screen offers the connection.
-    if (await looksLikeShopify(domain)) {
+  // Turned away by the whole site, in the crawl or by its pages just now. A
+  // Shopify store behind its own bot wall, which no night will change and
+  // connecting the store gets past (lib/shopify/bot-wall.ts), is told so
+  // instead, and the run screen offers the connection.
+  const turnedAway = async (site: string, detail: string) => {
+    if (await looksLikeShopify(site)) {
       emit({
         phase: "pages",
         status: "skipped",
@@ -988,8 +986,13 @@ async function readExistingPages(supabase: SupabaseClient, workspaceId: string, 
         detail: "Your store turns automated readers away, so we could not read its pages. Connect your Shopify store and we read them through Shopify instead.",
       });
     } else {
-      emit({ phase: "pages", status: "skipped", detail: refusalLine(refusalKind(`https://${domain}/`)) });
+      emit({ phase: "pages", status: "skipped", detail });
     }
+  };
+  if (domain && refusing(`https://${domain}/`)) {
+    // More requests into a ban only extend it. The nightly pass reads the
+    // pages when the host is not counting.
+    await turnedAway(domain, refusalLine(refusalKind(`https://${domain}/`)));
   } else if (!domain) {
     emit({ phase: "pages", status: "skipped", detail: "No domain to read pages from." });
   } else {
@@ -1001,7 +1004,8 @@ async function readExistingPages(supabase: SupabaseClient, workspaceId: string, 
       // pages" until somebody closed it.
       const pages = await timed("pages", () => within(AbortSignal.timeout(PAGES_PHASE_MS), "the read of your pages", () => assessExistingPages(supabase, workspaceId, domain, { ranked })));
       console.log(`[onboarding] pages: ${pages.status} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s - ${pages.detail}`);
-      emit({ phase: "pages", status: pages.status, detail: pages.detail });
+      if (pages.status === "skipped" && refusing(`https://${domain}/`)) await turnedAway(domain, pages.detail);
+      else emit({ phase: "pages", status: pages.status, detail: pages.detail });
     } catch (err) {
       if (!isOutOfTime(err)) throw err;
       console.warn(`[onboarding] pages: not finished in ${PAGES_PHASE_MS / 1000}s; skipped`);

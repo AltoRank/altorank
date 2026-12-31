@@ -130,8 +130,14 @@ function Readiness({ readiness }: { readiness: NonNullable<FirstLookReport["read
   return (
     <Section
       title="Can AI assistants read it"
-      sub={readiness.partial ? "Some checks did not finish in time; the score covers the ones that did." : "robots.txt, sitemap, structured data, machine-readable copy"}
-      meta={<Pill tone={scoreTone(readiness.score)}>{readiness.score}/100</Pill>}
+      sub={
+        readiness.score === null
+          ? "We could not read enough of the site for a score."
+          : readiness.partial
+            ? "Some checks did not finish in time; the score covers the ones that did."
+            : "robots.txt, sitemap, structured data, machine-readable copy"
+      }
+      meta={<Pill tone={scoreTone(readiness.score)}>{readiness.score === null ? "not scored" : `${readiness.score}/100`}</Pill>}
     >
       {readiness.error && <p className="m-0 mb-2 text-[12px] text-err-ink">{readiness.error}</p>}
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

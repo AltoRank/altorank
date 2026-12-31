@@ -125,5 +125,6 @@ export function absoluteUrl(href: string, base: string): string | undefined {
  * that is looked for in the first characters, not only at the very start.
  */
 export function isHtmlPage(body: string): boolean {
-  return /^\s*</.test(body) && /<(?:!doctype\s+html|html|head|body)[\s>]/i.test(body.slice(0, 2000));
+  const start = body.trimStart().slice(0, 2000);
+  return start.startsWith("<") && /<(?:!doctype\s+html|html|head|body)[\s>]/i.test(start);
 }

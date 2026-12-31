@@ -32,7 +32,7 @@ describe("checks the site did not let us decide", () => {
     expect(unread.map((f) => f.check)).toEqual(UNREAD);
     expect(failed).toEqual([]);
     expect(passed).toHaveLength(4);
-    expect(result.score).toBe(100);
+    expect(result.score).toBeNull();
   });
 
   it("get no instruction and no llms.txt in the report", async () => {
@@ -42,17 +42,21 @@ describe("checks the site did not let us decide", () => {
   it("are told to an agent as unknown", async () => {
     const answer = await GET(new NextRequest("https://app.altorank.test/api/agent/v1/readiness?domain=acme.example"), {} as never);
     const { agent_guidance } = answer as unknown as { agent_guidance: string };
-    expect(agent_guidance).toContain("with no failing check");
-    expect(agent_guidance).toContain("5 check(s) could not be read");
-    expect(agent_guidance).toContain("as unknown, not as failures");
+    expect(agent_guidance).toBe(
+      "No score (not enough could be read), no failing check. 5 check(s) could not be read, " +
+        "because the site refused, returned an error or did not answer in time. Report those as unknown, not as failures.",
+    );
   });
 
   it("are named as such in the growth plan and its email", async () => {
     const plan = await buildGrowthPlan("acme.example", { ranked: async () => [], competitors: async () => [], readiness: buildReadinessReport });
     expect(plan.readiness.failing).toEqual([]);
     expect(plan.readiness.unread?.map((f) => f.check)).toEqual(UNREAD);
+    expect(plan.layers.find((l) => l.id === "readiness")?.detail).toBe("No score (not enough could be read)");
     const email = renderGrowthPlanEmail(plan, "https://app.altorank.test/signup");
     expect(email).toContain("Could not be read, so not counted: robots reachable, ai crawlers allowed, sitemap, machine readable, content signals.");
+    expect(email).toContain("No score: we could not read enough of the site.");
+    expect(email).not.toMatch(/null|\/100/);
     expect(email).not.toContain("Every check passes");
     expect(email).not.toContain("Failing:");
   });

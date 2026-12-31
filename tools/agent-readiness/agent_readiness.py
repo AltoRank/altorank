@@ -134,6 +134,14 @@ TennisComplex TheaterGroup TireShop TouristInformationCenter ToyStore TravelAgen
 VacationRental VeterinaryCare WholesaleStore Winery WorkersUnion
 """.split())
 
+# Properties whose value is usually somebody else, from the same file: an
+# organisation named only there does not say whose site it is.
+SOMEONE_ELSE = set("""
+affiliation alumniOf awayTeam brand byArtist competitor containedInPlace containsPlace funder
+hasCredential homeTeam itemListElement location manufacturer memberOf mentions performer review
+sponsor subjectOf
+""".split())
+
 # ── advanced tier ─────────────────────────────────────────────────────────────
 # Probed but deliberately NOT scored. Checking for these is cheap (one GET each);
 # *implementing* adapters for them is what the scope note above rules out, and
@@ -206,10 +214,14 @@ class Run:
         return [f for f in self.findings if not f.inconclusive]
 
     @property
-    def score(self) -> int:
+    def score(self) -> int | None:
+        """None when the checks we could decide do not support a number: nobody
+        knows whether AI crawlers may read the site, or most points are undecided."""
         earned = sum(CHECK_IMPACT[f.check] for f in self.known if f.passed)
         total = sum(CHECK_IMPACT[f.check] for f in self.known)
-        return round(100 * earned / total) if total else 0
+        if "ai_crawlers_allowed" not in {f.check for f in self.known} or 2 * total < sum(CHECK_IMPACT.values()):
+            return None
+        return round(100 * earned / total)
 
     @property
     def passed(self) -> int:
@@ -261,8 +273,27 @@ def content_type(headers: dict) -> str:
 def is_html(body: str) -> bool:
     """A web page where a robots.txt or a sitemap was asked for. Mirrors
     isHtmlPage() in apps/web/lib/audit/html-utils.ts, which says why."""
-    return bool(re.match(r"\s*<", body)
-                and re.search(r"<(?:!doctype\s+html|html|head|body)[\s>]", body[:2000], re.I))
+    start = body.lstrip()[:2000]
+    return start.startswith("<") and bool(re.search(r"<(?:!doctype\s+html|html|head|body)[\s>]", start, re.I))
+
+
+# Mirrors apps/web/lib/audit/host-circuit.ts, which says why: change them together.
+REFUSED = {202, 403, 406, 429}
+BOT_CHECK_HEADERS = ("cf-mitigated", "x-amzn-waf-action", "sg-captcha")
+NOT_REQUESTED = -1  # the status of a file we did not ask for, having just been refused
+
+
+def turns_away(status: int, headers: dict) -> bool:
+    """Whether an answer turns us away: by its status, or by the header of a bot check."""
+    if status == 503 and any(name.lower() == "retry-after" and value.isdigit() and int(value) > 5 for name, value in headers.items()):
+        return True
+    return status in REFUSED or any(
+        name.lower() in BOT_CHECK_HEADERS and re.search("challenge|captcha", value) for name, value in headers.items())
+
+
+def answered(status: int) -> bool:
+    """The file itself came back, and not a bot check's waiting page."""
+    return 200 <= status < 300 and status not in REFUSED
 
 
 def unreadable(path: str, status: int) -> str | None:
@@ -272,8 +303,10 @@ def unreadable(path: str, status: int) -> str | None:
     answer in time says nothing about the site, and must not be reported to an
     agency as "you have no robots.txt" when they do.
     """
-    if 200 <= status < 300 or status in (404, 410):
+    if answered(status) or status in (404, 410):
         return None
+    if status == NOT_REQUESTED:
+        return f"{path} was not requested after the server refused us, not conclusive"
     return (f"server returned {status} for {path}, not conclusive" if status
             else f"{path} did not answer, not conclusive")
 
@@ -294,15 +327,30 @@ ATTRIBUTE = re.compile(r"""[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']
 
 def strip_page(page: str, scripts: bool = False) -> str:
     """The page without its comments and, if asked, its scripts and styles."""
-    opening = re.compile(r"<!--|<(script|style)(?=[\s/>])", re.I)
-    out, kept, at = [], 0, 0
+    opening = re.compile(r'''<!--|<(script|(?:style|title)(?!(?:[^<>]*[\s"'])?/>))(?=[\s/>])|<[a-z][^\s/>]*''', re.I)
+    out, kept, at, drawing = [], 0, 0, False
     while m := opening.search(page, at):
-        closing = re.compile(rf"</{m[1]}\s*>" if m[1] else "-->", re.I)
-        end = closing.search(page, m.end() if m[1] else m.start() + 2)  # "<!-->" is a whole comment
+        name = (m[1] or "").lower()
+        if drawing and name == "title":  # the title of a drawing holds markup
+            name = ""
+        if not name and m[0] != "<!--":
+            _, at = read_tag(page, m.end())
+            if not at:
+                break
+            # "What the <script> tag does" opens no script in an attribute.
+            out.append(page[kept:m.end()] + page[m.end():at].replace("<", "&lt;"))
+            kept = at
+            drawing = drawing or m[0].lower() == "<svg"
+            continue
+        closing = re.compile(r"</title(?=[\s/>])" if name == "title" else rf"</{name}\s*>" if name else "-->", re.I)
+        end = closing.search(page, m.end() if name else m.start() + 2)  # "<!-->" is a whole comment
         if not end:
             break
         at = end.end()
-        if scripts or not m[1]:
+        if name == "title":  # text, tags included
+            out.append(page[kept:m.end()] + page[m.end():end.start()].replace("<", "&lt;"))
+            kept = end.start()
+        elif scripts or not name:
             out.append(page[kept:m.start()])
             kept = at
     return "".join(out) + page[kept:]
@@ -350,8 +398,9 @@ def json_ld_blocks(page: str) -> list[str]:
             if attrs.get("type", "").strip().lower() == "application/ld+json"]
 
 
-def collect_types(blocks: list[str]) -> list[str]:
-    """Every @type in a set of JSON-LD blocks, however deeply nested.
+def collect_types(blocks: list[str], skip: set[str] = frozenset()) -> list[str]:
+    """Every @type in a set of JSON-LD blocks, however deeply nested, except
+    under the properties in `skip`.
 
     Yoast and most WordPress schema plugins emit a single block shaped
     {"@context":..., "@graph":[{...}, {...}]}, so reading only top-level @type
@@ -370,13 +419,16 @@ def collect_types(blocks: list[str]) -> list[str]:
                 found.extend(str(x) for x in t)
             elif t:
                 found.append(str(t))
-            for value in node.values():
-                if isinstance(value, (dict, list)):
+            for name, value in node.items():
+                if isinstance(value, (dict, list)) and name not in skip:
                     walk(value)
+
+    def not_json(constant: str) -> None:
+        raise ValueError(constant)
 
     for b in blocks:
         try:
-            walk(json.loads(b))
+            walk(json.loads(b, parse_constant=not_json))  # a bare NaN is not JSON
         except Exception:
             continue
     return found
@@ -399,6 +451,10 @@ def robots_lines(body: str) -> list[tuple[str, str]]:
     return [(m[1].lower(), m[2]) for m in found if m]
 
 
+# How a field name starts that Google reads as a rule (robots.cc).
+MEANT_AS_RULE = re.compile("allow|disallow|dissallow|dissalow|disalow|diasllow|disallaw")
+
+
 def parse_robots(body: str) -> list[dict]:
     """Groups as {agents, rules}; consecutive User-agent lines share rules."""
     groups: list[dict] = []
@@ -412,9 +468,9 @@ def parse_robots(body: str) -> list[dict]:
             m = re.match(r"\*(?=\s|$)|[A-Za-z_-]+", value)  # "GPTBot, CCBot" names GPTBot
             if m:
                 current["agents"].append(m[0].lower())
-        elif name in ("allow", "disallow"):  # only a rule ends the run of agents (2.2.4)
+        elif MEANT_AS_RULE.match(name):  # only a rule ends the run of agents (2.2.4), a misspelled one too
             is_open = False
-            if current is not None and value:
+            if name in ("allow", "disallow") and current is not None and value:
                 current["rules"].append((name == "allow", value))
     return groups
 
@@ -477,16 +533,28 @@ def check_domain(domain: str) -> Run:
     if status == 0:
         run.error = "unreachable over https"
         return run
-    if status >= 400:
+    if status >= 400 or status in REFUSED:
         run.error = f"homepage returned {status}"
         return run
 
     add = run.findings.append
 
+    # One refused file and the others are not asked for: on a host that counts
+    # requests, each one more keeps the ban going.
+    refused = False
+
+    def file(path: str) -> tuple[int, dict, str]:
+        nonlocal refused
+        if refused:
+            return NOT_REQUESTED, {}, ""
+        answer = fetch(f"{base}{path}")
+        refused = turns_away(*answer[:2])
+        return answer
+
     # 1. robots.txt reachable. A web page is not one: a site that answers every
     # address with its homepage has no robots.txt.
-    r_status, _, r_body = fetch(f"{base}/robots.txt")
-    robots_ok = 200 <= r_status < 300 and r_body.strip() != "" and not is_html(r_body)
+    r_status, _, r_body = file("/robots.txt")
+    robots_ok = answered(r_status) and r_body.strip() != "" and not is_html(r_body)
     robots_unread = unreadable("/robots.txt", r_status)
     robots_body = r_body if robots_ok else ""
     add(Finding(
@@ -507,8 +575,8 @@ def check_domain(domain: str) -> Run:
     declared = sum(1 for name, value in lines if name == "sitemap" and value)
     sitemap, sitemap_detail = bool(declared), f"declared in robots.txt ({declared})"
     if not sitemap:
-        s_status, _, s_body = fetch(f"{base}/sitemap.xml")
-        sitemap = 200 <= s_status < 300 and not is_html(s_body)
+        s_status, _, s_body = file("/sitemap.xml")
+        sitemap = answered(s_status) and not is_html(s_body)
         sitemap_detail = (
             "/sitemap.xml reachable" if sitemap
             else unreadable("/sitemap.xml", s_status)
@@ -517,7 +585,8 @@ def check_domain(domain: str) -> Run:
     add(Finding("sitemap", sitemap, MEDIUM, sitemap_detail))
 
     # 4. structured data present
-    types = collect_types(json_ld_blocks(home))
+    blocks = json_ld_blocks(home)
+    types = collect_types(blocks)
     add(Finding(
         "structured_data", bool(types), HIGH,
         f"JSON-LD present: {', '.join(sorted(set(types))[:5])}" if types
@@ -525,10 +594,12 @@ def check_domain(domain: str) -> Run:
     ))
 
     # 5. entity schema: the markup that says which business the site belongs to.
-    has_entity = bool(ENTITY_TYPES & set(types))
+    has_entity = bool(ENTITY_TYPES & set(collect_types(blocks, SOMEONE_ELSE)))
+    elsewhere = ", ".join(sorted(ENTITY_TYPES & set(types))[:5])
     add(Finding(
         "entity_schema", has_entity, HIGH,
         "Organization-type schema present" if has_entity
+        else f"no Organization schema for the site itself, only inside other markup ({elsewhere})" if elsewhere
         else "no Organization schema on the homepage",
     ))
 
@@ -536,10 +607,10 @@ def check_domain(domain: str) -> Run:
     # Status alone is not enough: a site that 301s /llms.txt to its homepage
     # returns 200 text/html after the redirect and would pass. Seen on
     # cloudflare.com and agenziabrand.it. Require a non-HTML body with content.
-    l_status, l_headers, l_body = fetch(f"{base}/llms.txt")
+    l_status, l_headers, l_body = file("/llms.txt")
     body = l_body.lstrip()
     llms = (
-        200 <= l_status < 300
+        answered(l_status)
         and "html" not in content_type(l_headers)
         and not body.startswith("<")
         and len(body) > 20
@@ -583,7 +654,7 @@ def check_domain(domain: str) -> Run:
     for name, path in ADVANCED_PROBES:
         st, hd, bd = fetch(f"{base}{path}")
         run.advanced[name] = (
-            200 <= st < 300 and "html" not in content_type(hd) and not bd.lstrip().startswith("<")
+            answered(st) and "html" not in content_type(hd) and not bd.lstrip().startswith("<")
         )
     _, md_headers, _ = fetch_accept(f"{base}/", "text/markdown")
     run.advanced["markdown_negotiation"] = "markdown" in content_type(md_headers)
@@ -641,7 +712,9 @@ def store(conn: sqlite3.Connection, run: Run, meta: dict) -> int:
             run.domain, meta.get("AGENCY"), meta.get("CONTACT_NAME"),
             meta.get("EMAIL"), meta.get("LOCALE"),
             datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            run.score, run.passed, len(run.known), run.error,
+            # The column takes no NULL. Nothing reads it: reports work the
+            # score out again from the findings.
+            run.score or 0, run.passed, len(run.known), run.error,
         ),
     )
     rid = cur.lastrowid
@@ -690,7 +763,7 @@ def stored_run(conn: sqlite3.Connection, row: sqlite3.Row) -> Run:
 # a fail read as different sentences rather than a negated label. None is a
 # check that could not be decided.
 IT = {
-    ("entity_schema", False): "**Nessuno schema Organization.** Il markup non dice di quale azienda è il sito.",
+    ("entity_schema", False): "**Nessuno schema Organization per il sito.** Il markup non dice di quale azienda è il sito.",
     ("entity_schema", True): "Schema Organization presente: il markup dice di quale azienda è il sito",
     ("structured_data", False): "**Nessun dato strutturato (JSON-LD) in homepage.** La pagina non dichiara i suoi dati nel formato che i motori di ricerca leggono direttamente.",
     ("structured_data", True): "Dati strutturati presenti: {types}",
@@ -706,10 +779,10 @@ IT = {
     ("single_h1", True): "Una sola intestazione H1",
     ("content_signals", False): "Nessuna direttiva `content-signal` (facoltativa, standard ancora giovane).",
     ("content_signals", True): "Direttiva content-signal presente",
-    ("robots_reachable", None): "**robots.txt non leggibile.** Il server ha rifiutato la richiesta o non ha risposto: il file può esserci.",
+    ("robots_reachable", None): "**robots.txt non leggibile.** Non è stato possibile leggerlo, quindi può esserci.",
     ("ai_crawlers_allowed", None): "Accesso dei crawler della ricerca AI: le regole stanno in robots.txt, che non è leggibile.",
     ("sitemap", None): "Sitemap: robots.txt o `/sitemap.xml` non è leggibile, quindi può esserci.",
-    ("machine_readable", None): "`/llms.txt`: il server ha rifiutato la richiesta o non ha risposto, quindi può esserci.",
+    ("machine_readable", None): "`/llms.txt`: non è stato possibile leggerlo, quindi può esserci.",
     ("content_signals", None): "Direttiva `content-signal`: sta in robots.txt, che non è leggibile.",
 }
 
@@ -764,7 +837,8 @@ def report(conn: sqlite3.Connection, domain: str) -> str:
     unread = [f for f in fs if f.inconclusive]
     fs = [f for f in fs if not f.inconclusive]
     unknown = f", {len(unread)} non verificabil{'e' if len(unread) == 1 else 'i'}" if unread else ""
-    out += [f"**Punteggio: {run.score}/100** ({run.passed} di {len(fs)} controlli superati{unknown})", ""]
+    score = "non calcolabile" if run.score is None else f"{run.score}/100"
+    out += [f"**Punteggio: {score}** ({run.passed} di {len(fs)} controlli superati{unknown})", ""]
 
     # Split blocking from cosmetic. A missing content-signal directive listed
     # beside "assistants cannot read this site" makes the real finding cheaper.
@@ -811,11 +885,15 @@ def summary(conn: sqlite3.Connection) -> str:
         got = [f.passed for _, run in ok for f in run.known if f.check == check]
         if got:
             lines.append(f"  {check:24s} {sum(got):>4}/{len(got):<4} pass  ({100*sum(got)//len(got)}%)")
-    avg = sum(run.score for _, run in ok) / len(ok)
-    lines += ["", f"mean score {avg:.0f}/100"]
-    worst = sorted(ok, key=lambda x: x[1].score)[:10]
-    lines += ["", "lowest scoring (best outreach targets):"]
-    lines += [f"  {run.score:>3}  {r['domain']:<38} {r['agency'] or ''}" for r, run in worst]
+    scored = [(r, run) for r, run in ok if run.score is not None]
+    if scored:
+        avg = sum(run.score for _, run in scored) / len(scored)
+        lines += ["", f"mean score {avg:.0f}/100"]
+        worst = sorted(scored, key=lambda x: x[1].score)[:10]
+        lines += ["", "lowest scoring (best outreach targets):"]
+        lines += [f"  {run.score:>3}  {r['domain']:<38} {r['agency'] or ''}" for r, run in worst]
+    if len(scored) < len(ok):
+        lines += ["", f"no score, not enough could be read: {len(ok) - len(scored)}"]
     return "\n".join(lines)
 
 
@@ -846,7 +924,7 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
     # Ordered by how useful the gap is to open a conversation with.
     GAP_PRIORITY = [
         ("ai_crawlers_allowed", "AI search crawlers blocked in robots.txt"),
-        ("entity_schema", "No Organization schema"),
+        ("entity_schema", "No Organization schema for the site itself"),
         ("structured_data", "No structured data on the homepage"),
         ("machine_readable", "No machine-readable version (llms.txt / markdown)"),
         ("sitemap", "No sitemap declared"),
@@ -865,7 +943,7 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
             **({} if redact else {"CONTACT": r["contact"] or "", "EMAIL": r["email"] or ""}),
             "LOCALE": r["locale"] or "", "RAN_AT": r["ran_at"][:10],
             "ERROR": r["error"] or "",
-            "SCORE": run.score, "PASSED": run.passed, "TOTAL": len(run.known),
+            "SCORE": "" if r["error"] else "?" if run.score is None else run.score, "PASSED": run.passed, "TOTAL": len(run.known),
             "AGENT_TIER": sum(1 for p in probes if a.get(p)),
             "AGENT_TIER_MAX": len(probes),
             "TOP_GAP": gap,
@@ -883,11 +961,12 @@ def export_csv(conn: sqlite3.Connection, path: Path, redact: bool = False) -> st
         w.writerows(rows)
 
     ok = [r for r in rows if not r["ERROR"]]
+    scores = [r["SCORE"] for r in ok if r["SCORE"] != "?"]
     tier = sum(r["AGENT_TIER"] for r in ok)
     return (f"{len(rows)} rows -> {path}"
             f"{'  (redacted: no CONTACT/EMAIL)' if redact else '  (INCLUDES CONTACT DATA, keep local)'}\n"
             f"  analysed {len(ok)}, unreachable {len(rows) - len(ok)}\n"
-            f"  mean stable score {sum(r['SCORE'] for r in ok) / max(1, len(ok)):.0f}/100\n"
+            f"  mean stable score {f'{sum(scores) / len(scores):.0f}/100' if scores else '-'} over {len(scores)} scored\n"
             f"  advanced-tier probes passed: {tier} of {len(ok) * len(probes)} "
             f"({100 * tier // max(1, len(ok) * len(probes))}%)\n"
             f"  agencies with ANY advanced-tier signal: "
@@ -950,7 +1029,7 @@ def main() -> None:
         for run, row in pool.map(work, targets):
             store(conn, run, row)
             done += 1
-            flag = f"ERR  {run.error}" if run.error else f"{run.score:>3}/100"
+            flag = f"ERR  {run.error}" if run.error else "no score" if run.score is None else f"{run.score:>3}/100"
             print(f"  [{done:>3}/{len(targets)}] {flag}  {run.domain}")
 
     print()

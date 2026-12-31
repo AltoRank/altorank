@@ -45,7 +45,8 @@ const n = (x: number) => x.toLocaleString("en-US");
 
 /** The first `count` sentences of a phase's own detail. */
 function sentences(text: string | undefined, count: number): string {
-  const parts = (text ?? "").match(/[^.!?]+[.!?]+/g) ?? (text ? [text] : []);
+  // Up to a dot with a space or nothing after it: the one in "acme.example" ends no sentence.
+  const parts = (text ?? "").match(/\S[^]*?[.!?]+(?=\s|$)/g) ?? (text ? [text] : []);
   return parts.slice(0, count).map((p) => p.trim()).join(" ");
 }
 

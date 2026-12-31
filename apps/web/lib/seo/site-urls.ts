@@ -29,7 +29,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fetchSite } from "@/lib/audit/lenient-fetch";
 import { decodeEntities } from "@/lib/audit/html-utils";
-import { refusing } from "@/lib/audit/host-circuit";
+import {
+  askSite, doubtAbout, hostOf, isDroppedConnection, noteRefusal, refusalKind, refusing, type AskAs, type Refusal,
+} from "@/lib/audit/host-circuit";
+import { CLOSED, IN_DOUBT } from "@/lib/audit/turned-away";
 import { POST_SEGMENTS } from "@/lib/audit/site-extract";
 
 const UA = "Mozilla/5.0 (compatible; AltoRank-Auditor/1.0; +https://altorank.co; site audit)";
@@ -46,6 +49,8 @@ export interface SiteFetchResult {
   body: string | null;
   /** Where redirects ended. */
   finalUrl: string;
+  /** Set when we were turned away, under both our names where the second was worth a try. */
+  refused?: Refusal;
 }
 
 /** A GET, injectable so the walk can be tested against fixture bodies. */
@@ -53,6 +58,8 @@ export type SiteGet = (url: string, timeoutMs: number) => Promise<SiteFetchResul
 
 interface SiteReadScope {
   bodies: Map<string, Promise<SiteFetchResult>>;
+  /** The files among them that were refused. */
+  refused: Set<string>;
   /** Requests that actually left, for the log and the tests. */
   requests: number;
 }
@@ -67,7 +74,7 @@ const scope = new AsyncLocalStorage<SiteReadScope>();
  */
 export function withSiteReads<T>(fn: () => Promise<T>): Promise<T> {
   if (scope.getStore()) return fn();
-  return scope.run({ bodies: new Map(), requests: 0 }, fn);
+  return scope.run({ bodies: new Map(), refused: new Set(), requests: 0 }, fn);
 }
 
 /** Requests made inside the current scope; null outside one. */
@@ -88,18 +95,25 @@ export function primeSiteReads(bodies: ReadonlyMap<string, string>): void {
   }
 }
 
+/** One request to the site as whichever of our agents `askSite` picks. */
+export function siteAsk(timeoutMs: number, redirect: RequestRedirect = "follow"): AskAs {
+  return (url, agent) => fetchSite(url, { headers: { "User-Agent": agent }, signal: AbortSignal.timeout(timeoutMs), timeoutMs, redirect });
+}
+
 async function plainGet(url: string, timeoutMs: number): Promise<SiteFetchResult> {
+  const turnedAway = (refused: Refusal, status: number): SiteFetchResult => ({ status, body: null, finalUrl: refused.at, refused });
   // A host that refused this run is not asked again (lib/audit/host-circuit.ts).
-  if (refusing(url)) return { status: 403, body: null, finalUrl: url };
+  if (refusing(url)) return turnedAway({ at: url, kind: refusalKind(url) ?? "refused" }, 403);
   try {
-    const res = await fetchSite(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeoutMs), timeoutMs });
-    if (!res.ok) {
-      await res.text().catch(() => "");
-      return { status: res.status, body: null, finalUrl: res.url || url };
-    }
-    return { status: res.status, body: (await res.text()).slice(0, MAX_BODY_CHARS), finalUrl: res.url || url };
-  } catch {
-    return { status: 0, body: null, finalUrl: url };
+    const { res, refused } = await askSite(url, UA, siteAsk(timeoutMs));
+    if (refused) return turnedAway(refused, res.status);
+    const text = await res.text().catch(() => null);
+    if (!res.ok) return { status: res.status, body: null, finalUrl: res.url || url };
+    // Breaking off in the middle is no refusal: the host had answered.
+    if (text === null) return { status: 0, body: null, finalUrl: url };
+    return { status: res.status, body: text.slice(0, MAX_BODY_CHARS), finalUrl: res.url || url };
+  } catch (err) {
+    return isDroppedConnection(err) ? turnedAway({ at: url, kind: "dropped" }, 0) : { status: 0, body: null, finalUrl: url };
   }
 }
 
@@ -113,16 +127,30 @@ export function getSiteFile(url: string, timeoutMs: number = 10_000): Promise<Si
   if (!s) return plainGet(url, timeoutMs);
   const hit = s.bodies.get(url);
   if (hit) return hit;
+  if (refusing(url)) return plainGet(url, timeoutMs); // not asked, so there is no answer to keep
   s.requests++;
   const pending = plainGet(url, timeoutMs);
   s.bodies.set(url, pending);
   // No answer at all (a timeout, a reset) is not the file's answer: a later
   // reader with more time left may ask again. Anything the host said - a 404,
-  // a refusal - stands for the run.
+  // a refusal - stands for the run, unless it turns out to refuse us
+  // everything (`forgetRefused`).
   void pending.then((r) => {
+    if (r.refused) s.refused.add(url);
     if (r.status === 0 && s.bodies.get(url) === pending) s.bodies.delete(url);
   });
   return pending;
+}
+
+/**
+ * The site as a whole turns us away, so what it said about a file is not that
+ * file's answer. Nobody asks again while it does (`plainGet`), and once its ban
+ * has been waited out the file still has to be read.
+ */
+function forgetRefused(): void {
+  const s = scope.getStore();
+  for (const url of s?.refused ?? []) s?.bodies.delete(url);
+  s?.refused.clear();
 }
 
 /** `getSiteFile`'s body, or null. For callers that only want 2xx text. */
@@ -318,6 +346,8 @@ export interface SiteUrlRead {
   blogRootUrl: string | null;
   /** True when the clock or a cap stopped the walk short. */
   truncated: boolean;
+  /** Set when we were turned away before anything was found: by the homepage, or by the sitemaps the site lists. */
+  refused?: Refusal;
 }
 
 export interface ReadSiteUrlsOptions {
@@ -339,6 +369,8 @@ export interface ReadSiteUrlsOptions {
 }
 
 const CANDIDATES = ["/sitemap.xml", "/sitemap_index.xml", "/sitemap-index.xml", "/wp-sitemap.xml"];
+/** Files of a sitemap index refused one after the other before the rest of it is left alone. */
+const REFUSED_IN_A_ROW = 3;
 /** Index pages read past the first, on a blog with no sitemap and no feed. */
 const BLOG_PAGES_PAST_FIRST = 2;
 
@@ -359,15 +391,26 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
   const origin = (domain.startsWith("http") ? new URL(domain).origin : `https://${domain.replace(/\/+$/, "")}`);
   const outOfTime = () => opts.deadline !== undefined && Date.now() >= opts.deadline;
   const fetchOne = opts.get ?? getSiteFile;
-  const body = async (url: string): Promise<string | null> => {
+  const file = async (url: string): Promise<Pick<SiteFetchResult, "body" | "refused">> => {
     const held = opts.bodies?.get(url);
-    if (held !== undefined) return held;
-    try {
-      return (await fetchOne(url, timeoutMs)).body;
-    } catch {
-      return null;
-    }
+    return held !== undefined ? { body: held } : fetchOne(url, timeoutMs).catch(() => ({ body: null }));
   };
+  // The refusals since the last file that answered. One says nothing about the
+  // site: storage such as S3 gives a 403 for files it does not have, and most
+  // addresses asked for here are guesses.
+  let refusals: Refusal[] = [];
+  const body = async (url: string): Promise<string | null> => {
+    const got = await file(url);
+    refusals = got.refused ? [...refusals, got.refused] : [];
+    return got.body;
+  };
+  let home: Awaited<ReturnType<typeof file>> | null = null;
+  const homepage = async () => (home ??= await file(`${origin}/`));
+  // Two in a row are enough where the crawl has left the site in doubt
+  // (lib/audit/turned-away.ts), whatever a cache says for its homepage.
+  const inDoubt = () => doubtAbout(hostOf(origin) ?? origin) >= IN_DOUBT;
+  const closed = () => inDoubt() && refusals.length >= CLOSED - IN_DOUBT;
+  const fallback = opts.fallback !== false && !opts.sitemaps?.length;
 
   const result: SiteUrlRead = { urls: [], source: "none", sitemapUrl: null, blogRootUrl: null, truncated: false };
   const seen = new Map<string, SiteUrl>();
@@ -437,31 +480,52 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
         break;
       }
       childrenLeft--;
-      await walk(child.loc, depth + 1, fromPostList || isPostListName(child.loc));
+      // A file of the index that does not come leaves the list short, too.
+      if (!(await walk(child.loc, depth + 1, fromPostList || isPostListName(child.loc)))) result.truncated = true;
+      if (refusals.length >= REFUSED_IN_A_ROW || closed()) break;
     }
     return true;
   };
+  let turnedAway = false;
   for (const root of roots) {
     if (seen.size >= maxUrls) break;
     const answered = await walk(root, 0, isPostListName(root));
+    turnedAway ||= refusals.length > 0;
+    if (!answered && !probing) result.truncated = true;
     // Probing conventional paths: the first that answers is the sitemap. The
     // rest are usually the same file under another name, and every probe is
     // one more request against a host that may be counting.
     if (answered && probing) break;
+    // Refused: the homepage, asked for anyway when there is no sitemap, tells
+    // a site that turns us away from one that only lacks this file.
+    if (closed() || (fallback && refusals.length && (await homepage()).refused)) break;
   }
-  if (seen.size || result.sitemapUrl) {
+  // A sitemap that answered and lists nothing is the site's answer, unless we
+  // were turned away from another one or from the files of an index.
+  if (seen.size || (result.sitemapUrl && !turnedAway)) {
     result.source = result.sitemapUrl ? "sitemap" : "none";
     result.urls = [...seen.values()];
     return result;
   }
-  if (opts.fallback === false || opts.sitemaps?.length || outOfTime()) {
+  if (!fallback || outOfTime()) {
     result.truncated ||= outOfTime();
     return result;
   }
 
+  const turnedAwayBy = (refusal: Refusal): SiteUrlRead => {
+    // Known already: nothing was asked just now, and its minute goes on as it was.
+    if (hostOf(refusal.at) === hostOf(origin) && !refusing(origin)) noteRefusal(origin, Date.now(), refusal.kind);
+    forgetRefused();
+    return { ...result, refused: refusal };
+  };
+  if (closed()) return turnedAwayBy(refusals.at(-1)!);
+
   // 3. No sitemap: the feed the homepage declares.
-  const home = await body(`${origin}/`);
-  for (const feed of home ? feedLinksIn(home, origin).slice(0, 1) : []) {
+  // Turned away by the homepage is turned away by the site, wherever its name
+  // leads: a domain that forwards to the company's other one has no other page.
+  const { body: front, refused } = await homepage();
+  if (refused) return turnedAwayBy({ ...refused, at: `${origin}/` });
+  for (const feed of front ? feedLinksIn(front, origin).slice(0, 1) : []) {
     const xml = await body(feed);
     if (xml) for (const e of feedEntries(xml)) if (sameSite(e.loc, origin)) add(e.loc, e.lastmod, true);
   }
@@ -472,7 +536,7 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
   }
 
   // 4. Nor a feed: the blog index the homepage links to, and its next pages.
-  const linked = home ? blogRootLinkedFrom(home, origin) : null;
+  const linked = front ? blogRootLinkedFrom(front, origin) : null;
   const start = linked ?? `${origin}/blog/`;
   let page: string | null = start;
   for (let n = 0; page && n <= BLOG_PAGES_PAST_FIRST && !outOfTime(); n++) {
@@ -481,6 +545,13 @@ export async function readSiteUrls(domain: string, opts: ReadSiteUrlsOptions = {
     if (n === 0) result.blogRootUrl = start;
     for (const u of postLinksOnIndex(html, start)) add(u, null, false);
     page = nextPageOf(html, page);
+  }
+  if (!seen.size && closed()) return turnedAwayBy(refusals.at(-1)!);
+  // No list of pages, going by files that may have been read before the crawl
+  // met a ban. The homepage says whether the site still answers.
+  if (!seen.size && inDoubt() && !outOfTime()) {
+    const { refused: now } = await (opts.get ?? plainGet)(`${origin}/`, timeoutMs).catch(() => ({ refused: undefined }));
+    if (now) return turnedAwayBy({ ...now, at: `${origin}/` });
   }
   if (seen.size) result.source = "blog_index";
   result.urls = [...seen.values()];

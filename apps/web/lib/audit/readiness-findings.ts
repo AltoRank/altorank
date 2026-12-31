@@ -20,8 +20,13 @@ export function sortFindings<F extends Pick<ReadinessFinding, "passed" | "inconc
   };
 }
 
+/** The score as a sentence starts with it: "Score 78/100", or that there is none. */
+export function scoreText(score: number | null): string {
+  return score === null ? "No score (not enough could be read)" : `Score ${score}/100`;
+}
+
 /** What an agent has to say about the checks nobody could decide. Empty when there are none. */
 export function unreadNote(unread: readonly unknown[]): string {
   if (!unread.length) return "";
-  return ` ${unread.length} check(s) could not be read, because the site refused or did not answer in time. Report those as unknown, not as failures.`;
+  return ` ${unread.length} check(s) could not be read, because the site refused, returned an error or did not answer in time. Report those as unknown, not as failures.`;
 }
