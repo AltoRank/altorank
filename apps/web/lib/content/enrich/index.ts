@@ -120,6 +120,8 @@ export interface EnrichContext {
   service?: { name: string; url: string } | null;
   /** The trust decision (lib/content/trust.ts): a reviewer line and a disclaimer for a sensitive topic. */
   trust?: ArticleTrust | null;
+  /** No video whose title names an illness (lib/content/health-claims.ts). */
+  noIllnessInVideo?: boolean;
   /** Storage, settings and spend. Omit in tests: every network step then skips. */
   supabase?: SupabaseClient | null;
   /**
@@ -287,6 +289,7 @@ export async function enrichArticle(html: string, ctx: EnrichContext): Promise<E
         search: ctx.videoSearch,
         channel: settings.youtubeChannel,
         language: ctx.language,
+        noIllness: ctx.noIllnessInVideo,
       }),
     { added: false },
   );

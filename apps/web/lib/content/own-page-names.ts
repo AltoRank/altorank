@@ -18,11 +18,14 @@ export interface OwnPage {
 }
 
 export const fold = (s: string) => foldMarks(foldCase(s));
-const tokens = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+export const tokens = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-/** The words of a text that can name something: folded, three letters or more, no function word, no number. */
+/** Whether a folded word can name something: three letters or more, no function word, no number. */
+export const isNamingWord = (w: string) => w.length > 2 && !/^\d+$/.test(w) && !FUNCTION_WORDS.has(w);
+
+/** The words of a text that can name something, folded. */
 export function namingWords(text: string): string[] {
-  return [...new Set(tokens(text).filter((w) => w.length > 2 && !/^\d+$/.test(w) && !FUNCTION_WORDS.has(w)))];
+  return [...new Set(tokens(text).filter(isNamingWord))];
 }
 
 /** Endings a short word takes in the plural. */
@@ -116,8 +119,8 @@ function addressOf(url: string): { segments: string[]; query: string[] } {
     };
     return {
       segments: u.pathname.split("/").filter((s) => s && !INDEX_FILE.test(s)).map((s) => decode(s).replace(FILE_ENDING, "")),
-      // `?category=teas` is a page of its own; a campaign tag or a sort order is not.
-      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order)/i.test(k)).flatMap(([k, v]) => {
+      // `?category=teas` is a page of its own; a campaign tag, a sort order or a language is not.
+      query: [...u.searchParams].filter(([k]) => !/^(?:utm_|gclid|fbclid|ref$|sort|order|currency|lang|locale)/i.test(k)).flatMap(([k, v]) => {
         const named = productTerms(v);
         return named.length || !GROUP_KEY.test(k) ? named : tokens(v).filter((w) => !LISTING_WORDS.has(w));
       }),
@@ -181,7 +184,13 @@ export function shopPageKey(url: string, domain: string | null | undefined): str
   return `${normaliseSiteUrl(address, domain)}${address.includes("?") ? `?${addressOf(address).query.join("+")}` : ""}`;
 }
 
-/** What an address calls its page, without the words for a listing: its last part, and the group its query asks for. */
+/** What an address calls its page: its last part, and the group its query asks for. */
+export function addressTexts(url: string): string[] {
+  const { segments, query } = addressOf(url);
+  return [segments.at(-1) ?? "", query.join(" ")];
+}
+
+/** The same, without the words for a listing: there are none in the query, and its group may be two letters. */
 export function addressNames(url: string): string[][] {
   const { segments, query } = addressOf(url);
   return [productTerms(segments.at(-1) ?? ""), query].filter((name) => name.length);

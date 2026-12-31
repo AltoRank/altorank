@@ -63,9 +63,10 @@ text sends it back to review. What can write an approval:
   The button checks for an active plan and refuses a bare, unsourced figure.
 - **A rule a named member of the account set** (`auto_approve`, migration 079): the
   publish cron runs stricter checks than the Approve button - active plan,
-  somewhere to publish, no unsourced figure, no named reviewer still to sign
-  off, no failing audit item, SEO score at or above the floor - after a hold
-  window (default 24h) during which the drafted email carries a Hold link.
+  somewhere to publish, no unsourced figure, no health claim without a source,
+  no named reviewer still to sign off, no failing audit item, SEO score at or
+  above the floor - after a hold window (default 24h) during which the drafted
+  email carries a Hold link.
   `approved_by` is whoever turned the rule on; `approval_kind` says `auto`.
   Held drafts carry the reason on their own row. See
   `lib/publishing/auto-approve.ts`.

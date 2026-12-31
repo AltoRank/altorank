@@ -6,8 +6,8 @@
 // own. This module is the second writer of an approval, next to
 // app/actions/publish.ts's approveArticle. It runs the button's checks (an
 // active plan, no unsourced figure) and more, because nobody has read the
-// draft: somewhere to publish, no named reviewer still to sign off, no failing
-// audit item, and a score floor the workspace chose. A draft that fails any of
+// draft: somewhere to publish, no named reviewer still to sign off, no health
+// claim without a source, no failing audit item, and a score floor the workspace chose. A draft that fails any of
 // them is not approved and says why on its own row
 // (`auto_approve_hold_reason`), so a held draft is never a silent one.
 //
@@ -27,6 +27,7 @@ import { tiptapToHtml } from "@/lib/cms/html";
 import { auditArticle } from "@/lib/seo/article-audit";
 import { removeTitleHeading } from "@/lib/content/on-page";
 import { storedTrust } from "@/lib/content/trust";
+import type { HealthReview } from "@/lib/content/health-claims";
 import { stripTags, decode } from "@/lib/content/enrich/html";
 import type { ArticleResearch } from "@/lib/seo/research";
 import { getQuota } from "@/lib/billing/quota";
@@ -74,6 +75,8 @@ export type AutoApproveCandidate = {
    * it names one. The line is a proposal: that person has to have read it.
    */
   reviewerToConfirm?: string | null;
+  /** Why what the body says about health needs a person's eyes (lib/content/health-claims.ts), or null. */
+  healthBlocker?: string | null;
 };
 
 export type AutoApproveDecision =
@@ -89,6 +92,18 @@ export function reviewerNamedIn(html: string, research: unknown): string | null 
   const name = storedTrust(research)?.reviewer?.name;
   if (!name || !html) return null;
   return decode(stripTags(html)).replace(/\s+/g, " ").includes(name.replace(/\s+/g, " ")) ? name : null;
+}
+
+/**
+ * Why a draft's health claims need a person: it was not read for them, or it
+ * still says something about an illness, or how to use something, with no
+ * source. Null when neither is so.
+ */
+export function healthBlockerOf(review: HealthReview | null | undefined): string | null {
+  if (!review) return null;
+  if (!review.read) return "touches on health and was not checked for claims without a source; read it and approve it yourself";
+  const n = review.left.length;
+  return n ? `has ${n} line${n === 1 ? "" : "s"} about an illness, or how to use something on or in the body, without a source; check ${n === 1 ? "it" : "them"} and approve it yourself` : null;
 }
 
 /**
@@ -147,6 +162,7 @@ export function decideAutoApproval(
       reason: `names ${a.reviewerToConfirm} as its reviewer; approve it yourself once they have reviewed it, or remove the line`,
     };
   }
+  if (a.healthBlocker) return { approve: false, reason: a.healthBlocker };
   if (a.auditFailures.length) return { approve: false, reason: `audit: ${a.auditFailures.join("; ")}` };
 
   const seo = a.seo_score ?? 0;
@@ -299,6 +315,7 @@ export async function runAutoApprovals(supabase: SupabaseClient, now: Date): Pro
             hasDestination,
             ruleOwnerIsMember,
             reviewerToConfirm: reviewerNamedIn(html, article.research),
+            healthBlocker: healthBlockerOf(article.research?.healthReview),
           },
           now,
         );

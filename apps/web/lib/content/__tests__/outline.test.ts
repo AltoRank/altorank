@@ -82,6 +82,8 @@ describe("planOutline", () => {
     expect(rules).toContain("no other <h2>");
     expect(rules).toContain("https://s.example");
     expect(outlinePrompt(INPUT, { faq: true, summaryLabel: "Key takeaways", faqLabel: "Frequently asked questions", sources: [] })).toContain('use exactly "Key takeaways"');
+    // A heading cannot carry the source an illness needs.
+    expect(outlinePrompt(INPUT, { faq: true, summaryLabel: null, faqLabel: null, sources: [] })).toContain("names an illness or a symptom the search phrase does not name");
   });
 });
 

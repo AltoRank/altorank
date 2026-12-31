@@ -5,6 +5,7 @@ import {
   classifyByCode,
   classOf,
   heldBackSource,
+  maySourceHealth,
   namesBusiness,
   rivalsOf,
   readButUnclassified,
@@ -87,6 +88,26 @@ describe("classOf", () => {
     expect(classOf("https://rival-clinic.example/a", r)).toBe("named_rival");
     expect(classOf("https://cdc.gov/a", r)).toBe("information");
     expect(classOf("https://unknown.example/a", r)).toBe("unclassified");
+  });
+});
+
+describe("maySourceHealth", () => {
+  const r = review({ classes: [{ host: "herb-shop.example", class: "supplier_retailer", by: "model" }, { host: "journal.example", class: "information", by: "model" }] });
+
+  it("takes no site that sells the thing, whoever it is", () => {
+    for (const url of ["https://acme-clinic.example/a", "https://rival-clinic.example/a", "https://herb-shop.example/blog/lavender"]) expect(maySourceHealth(url, r), url).toBe(false);
+  });
+  it("nor one nobody classified whose address is a shop's", () => {
+    for (const path of ["dp/B00X", "gp/product/B00X", "ip/lavender-oil/123", "p/lavender-oil/-/A-1", "pr/lavender-oil/123", "item/1005001234.html", "itm/123", "listing/123/lavender-oil", "product/lavender", "collections/oils", "blogs/news/lavender-for-sleep"]) expect(maySourceHealth(`https://market.example/${path}`, r), path).toBe(false);
+  });
+  it("takes a health body it has no class for, and one of a known class whatever its address", () => {
+    for (const url of ["https://www.nhs.uk/conditions/eczema/", "https://www.ema.europa.eu/en/medicines/herbal/lavender", "https://journal.example/collections/sleep", "https://health.example/blogs/", "https://health.example/pr/flu-season", "https://library.example/item/7q53"]) expect(maySourceHealth(url, r), url).toBe(true);
+  });
+  it("takes a register of medicines or a journal whose addresses are like a shop's, unless somebody says it sells the thing", () => {
+    const urls = ["https://www.medicines.org.uk/emc/product/5916/smpc", "https://www.gelbe-liste.de/produkte/Baldrian_123", "https://www.vidal.fr/medicaments/gammes/baldrian-1.html", "https://jamanetwork.com/collections/5920/sleep"];
+    for (const url of urls) expect(maySourceHealth(url, r), url).toBe(true);
+    expect(maySourceHealth(urls[0], review({ classes: [{ host: "medicines.org.uk", class: "supplier_retailer", by: "model" }] }))).toBe(false);
+    expect(maySourceHealth("https://notmedicines.org.uk/product/5916", r)).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sensitiveTopicOf, chooseReviewer, buildTrust, applyTrustBlock, datelineHtml } from "../trust";
+import { sensitiveTopicOf, chooseReviewer, buildTrust, applyTrustBlock, datelineHtml, asksAboutIllness } from "../trust";
 import { buildSiteFacts, type SitePageRow } from "../site-facts";
 import { extractSitePage, peopleOn } from "@/lib/audit/site-extract";
 import { buildSystemPrompt } from "@/lib/ai/prompts";
@@ -99,6 +99,9 @@ describe("the reviewer comes only from people the site's own pages name", () => 
     const facts = buildSiteFacts([row(`${O}/team`, TEAM_PAGE)], DOMAIN);
     expect(chooseReviewer(facts.people, "health")?.name).toBe("Sam Lee");
     expect(chooseReviewer(facts.people, "legal")).toBeNull();
+    // What someone buys or sells for the shop is no training in it.
+    const team = ["Essential Oils Buyer", "Vitamins Category Manager", "Food Supplements Sales Manager"].map((role) => ({ name: role, role, source: `${O}/team` }));
+    expect(chooseReviewer(team, "health")).toBeNull();
   });
 
   it("names the reviewer in the review notes and asks for their sign-off", () => {
@@ -261,5 +264,59 @@ describe("review round 2026-09-28: the reviewer's role must mean the field", () 
     expect(chooseReviewer(people, "legal")).toBeNull();
     expect(chooseReviewer(people, "financial")).toBeNull();
     expect(chooseReviewer([...people, { name: "Kim Poe", role: "Family Lawyer", source: `${O}/team` }], "legal")?.name).toBe("Kim Poe");
+  });
+});
+
+// A shop's first article was about something people put on their skin, and was
+// not read as a health topic: the lists knew professions and symptoms only,
+// and only in the languages the locale contract describes.
+describe("what people take or put on their body is a health topic", () => {
+  it("in every language with a list, Portuguese included", () => {
+    const cases: Array<[string, string]> = [
+      ["en", "list of essential oils and what they do"],
+      ["it", "oli essenziali: elenco e proprietà"],
+      ["es", "aceites esenciales para principiantes"],
+      ["fr", "huiles essentielles : la liste"],
+      ["de", "ätherische Öle Liste"],
+      ["tr", "uçucu yağlar listesi"],
+      ["pt", "lista de óleos essenciais"],
+      ["pt", "suplementos alimentares: como escolher"],
+    ];
+    for (const [language, keyword] of cases) expect(sensitiveTopicOf({ keyword, language }).topic?.kind, `${language}: ${keyword}`).toBe("health");
+  });
+
+  it("and so is a topic that names an illness", () => {
+    for (const [language, keyword] of [
+      ["en", "chamomile tea for insomnia"], ["en", "supplements for headaches"], ["en", "cbd oil for beginners"], ["it", "tisana contro l'insonnia"],
+      ["es", "remedios caseros para la tos"], ["fr", "tisane contre la migraine"], ["de", "Hausmittel gegen Husten"], ["tr", "uykusuzluk için çay"], ["pt", "chá para a enxaqueca"],
+      ["en", "fennel tea for baby colic"], ["en", "nappy rash cream"], ["de", "Hausmittel gegen chronische Verstopfung"], ["fr", "régime contre l'endométriose"],
+    ]) expect(sensitiveTopicOf({ keyword, language }).topic?.kind, `${language}: ${keyword}`).toBe("health");
+  });
+
+  it("but not a word that only looks like one", () => {
+    for (const [language, keyword] of [
+      ["en", "a side job that supplements your income"], ["en", "coworking space near the cbd"], ["en", "natural remedies for ants"], ["en", "vitamins vs painkillers: which startup idea"], ["de", "Supplemente zur Zeitung"], ["en", "meeting headaches for remote teams"],
+      ["it", "integratori di sistemi: come sceglierli"], ["es", "remedios caseros contra las hormigas"], ["fr", "remèdes naturels contre les fourmis"],
+      ["de", "Abfluss verstopft Hausmittel"], ["de", "Abfluss Verstopfung Hausmittel"], ["pt", "suplementos de jornal"],
+      ["tr", "asma tavan fiyatları"], ["tr", "asma kilit"], ["en", "Parkinson's law"], ["it", "legge di Parkinson"],
+    ]) expect(sensitiveTopicOf({ keyword, language }).topic, keyword).toBeNull();
+  });
+
+  it("asks a shop of remedies no question about an illness, and a practice any", () => {
+    const shop = { keyword: "óleos essenciais lista", language: "pt" };
+    expect(asksAboutIllness("Que óleo é bom para a insónia?", shop)).toBe(true);
+    expect(asksAboutIllness("Como se guardam os óleos?", shop)).toBe(false);
+    expect(asksAboutIllness("Does green tea help with migraines?", { keyword: "green tea", profile: { description: "Teas and dietary supplements." }, language: "en" })).toBe(true);
+    expect(asksAboutIllness("What helps with sciatica?", { keyword: "what does a physio do", profile: CLINIC, language: "en" })).toBe(false);
+    // French for taste is no gout.
+    expect(asksAboutIllness("Quel goût a le thé blanc ?", { keyword: "compléments alimentaires", language: "fr" })).toBe(false);
+  });
+
+  it("says what was read for Portuguese and what was not", () => {
+    const health = buildTrust({ keyword: "óleos essenciais", language: "pt", people: [] });
+    expect(health.basis).toMatch(/For Portuguese there is a word list for health only/);
+    const other = buildTrust({ keyword: "móveis de cozinha", language: "pt", people: [] });
+    expect(other.sensitive).toBeNull();
+    expect(other.notes[0]).toMatch(/^Whether this is a legal, financial or safety topic was not checked for Portuguese/);
   });
 });

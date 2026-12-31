@@ -243,7 +243,7 @@ describe("an article outlined before its body", () => {
 
   it("writes with no outline at all when not asked for one", async () => {
     await generateArticle({ supabase: client(), workspaceId: "ws1", keyword: "acme booking cost", callerEmail: null, relatedKeywords: [] });
-    expect(log).toEqual(["writer:none"]);
+    expect(log).toEqual(["writer:none", "ask:content/health-claims"]);
   });
 
   it("stores the outline and the article when the research carries a NUL, without it", async () => {

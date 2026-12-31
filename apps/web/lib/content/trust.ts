@@ -14,7 +14,9 @@
 //
 //   sensitiveTopicOf   is this article health, legal, financial or safety,
 //                      read from the keyword, the title and the business
-//                      profile, with the locale contract's word lists
+//                      profile, with the locale contract's word lists and,
+//                      for health, what people take or put on their body
+//                      (lib/i18n/health-words.ts)
 //   chooseReviewer     the person on the site's own about or team page whose
 //                      stated role fits the topic - never anyone else
 //   buildTrust         the decision, the reviewer, the disclaimer, and what a
@@ -40,6 +42,7 @@ import {
   SUPPORTED_LANGUAGE_LIST,
   type SensitiveKind,
 } from "@/lib/i18n/locale";
+import { DIAGNOSES, HEALTH_WORDS, healthTerms } from "@/lib/i18n/health-words";
 import { escapeHtml } from "@/lib/content/enrich/html";
 
 export type { SensitiveKind };
@@ -71,6 +74,7 @@ const KIND_NAME: Record<SensitiveKind, string> = {
 };
 
 const TERMS = new Map<string, string>();
+const wholeWords = (alternatives: readonly string[]) => `(?<![\\p{L}\\p{N}])(?:${alternatives.join("|")})(?![\\p{L}\\p{N}])`;
 
 /**
  * The kind's words in the given languages (every supported one by default),
@@ -83,8 +87,10 @@ function termsFor(kind: SensitiveKind, codes?: readonly string[]): RegExp {
   let source = TERMS.get(key);
   if (!source) {
     const locales = supportedLocales().filter((l) => !codes || codes.includes(l.code));
-    const alternatives = [...new Set(locales.flatMap((l) => l.sensitiveTerms[kind]))];
-    source = `(?<![\\p{L}\\p{N}])(?:${alternatives.join("|")})(?![\\p{L}\\p{N}])`;
+    source = wholeWords([...new Set([
+      ...(kind === "health" ? healthTerms(["remedies", "field"], codes) : []),
+      ...locales.flatMap((l) => l.sensitiveTerms[kind]),
+    ])]);
     TERMS.set(key, source);
   }
   return new RegExp(source, "gu");
@@ -95,10 +101,11 @@ function termsFor(kind: SensitiveKind, codes?: readonly string[]): RegExp {
  * sense, folded, across the supported languages: "diagnose a traffic drop",
  * "symptoms of a penalty", "technical debt", "legal pages", "time savings",
  * "investing in content", "SEO poisoning", "site sağlığı", "yatırım
- * getirisi", "puntos de dolor". One of these alone does not make a topic
- * sensitive: it needs a word of the same kind that is not on this list, in
- * the topic or in the business profile. Stems that matched a different word
- * outright were narrowed in the lists instead: Italian "impost-" read
+ * getirisi", "puntos de dolor", "it supplements your income", an office in
+ * the CBD, a "Hausmittel" for a blocked drain. One of these alone does not
+ * make a topic sensitive: it needs a word of the same kind that is not on
+ * this list, in the topic or in the business profile. Stems that matched a
+ * different word outright were narrowed in the lists instead: Italian "impost-" read
  * "impostazioni" (settings), Spanish "medic-" read "medición" (measurement),
  * German "steuer-" read "Steuerung" (control).
  *
@@ -108,7 +115,7 @@ function termsFor(kind: SensitiveKind, codes?: readonly string[]): RegExp {
  */
 const WEAK: Record<SensitiveKind, RegExp> = {
   health:
-    /^(?:diagnos\p{L}*|teshis\p{L}*|symptom\p{L}*|sintom\p{L}*|belirti\p{L}*|clinics?|clinical|clinica|cliniche|clinicas|clinique\p{L}*|klinik\p{L}*|saglik\p{L}*|gesundheit\p{L}*|dolor\p{L}*|douleur\p{L}*|schmerz\p{L}*|soins|sanitari\p{L}*)$/u,
+    /^(?:diagnos\p{L}*|teshis\p{L}*|symptom\p{L}*|sintom\p{L}*|belirti\p{L}*|clinics?|clinical|clinica|cliniche|clinicas|clinique\p{L}*|klinik\p{L}*|saglik\p{L}*|gesundheit\p{L}*|dolor\p{L}*|douleur\p{L}*|schmerz\p{L}*|soins|sanitari\p{L}*|supplements|supplemente?|suplementos|integratori|cbd|hausmittel\p{L}*|natural remed\p{L}*|rimed\p{L}* natural\p{L}*|remedios? \p{L}+|remedes? (?:naturels?|de grand-mere))$/u,
   legal: /^(?:legal\p{L}*|juridique\p{L}*|gericht\p{L}*|juicio\p{L}*|diritto|heritage)$/u,
   financial:
     /^(?:debts?|dette\p{L}*|deuda\p{L}*|invest\p{L}*|yatirim\p{L}*|savings|risparmi\p{L}*|ahorro\p{L}*|epargne|sparen|birikim\p{L}*|crypto\p{L}*|krypto\p{L}*|kripto\p{L}*|credit\p{L}*|accounting|contador\p{L}*|fiscal\p{L}*|placement\p{L}*|assurance\p{L}*|retraite\p{L}*|pensione|pensioni)$/u,
@@ -155,6 +162,44 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
+/** What a business says of itself: the fields a person confirms in the wizard. */
+function profileText(profile: unknown): string {
+  const p = (profile && typeof profile === "object" ? profile : {}) as Record<string, unknown>;
+  return [p.name, p.description, ...strings(p.offerings), ...strings(p.audiences)]
+    .filter((x): x is string => typeof x === "string")
+    .join(" \n ");
+}
+
+const DIAGNOSIS = new RegExp(`^(?:${DIAGNOSES.join("|")})$`, "u");
+const REMEDY = new RegExp(`^(?:${healthTerms(["remedies"]).join("|")})$`, "u");
+
+/**
+ * The illnesses that make a topic a health one: named by a word that says
+ * nothing else ("chamomile for insomnia"), or next to something people take
+ * for it ("supplements for headaches"). Read in the topic only: a profile
+ * may name one of many things the business is asked about.
+ */
+function illnessesIn(topic: string, codes?: readonly string[]): string[] {
+  const text = fold(topic);
+  const found = (list: readonly string[]) => [...new Set([...text.matchAll(new RegExp(wholeWords(list), "gu"))].map((m) => m[0]))];
+  const named = found(healthTerms(["illnesses"], codes));
+  return found(healthTerms(["remedies"], codes)).length ? named : named.filter((w) => DIAGNOSIS.test(w));
+}
+
+/**
+ * Whether a question asks about an illness on a topic that is, or a business
+ * that sells, something people take for one: "is lavender oil good for
+ * anxiety?". A practice sells no remedy, and is asked about illnesses all day.
+ */
+export function asksAboutIllness(question: string, about: { keyword: string; title?: string | null; profile?: unknown; language?: string | null }): boolean {
+  const { code } = resolveLocale(about.language);
+  const listed = code in HEALTH_WORDS;
+  const names = (text: string, list: readonly string[]) => new RegExp(wholeWords(list), "u").test(fold(text));
+  return names([about.keyword, about.title ?? "", profileText(about.profile)].join(" \n "), healthTerms(["remedies"], listed ? [code, "en"] : undefined)) &&
+    // In its own language alone: French "goût" is a taste, not gout.
+    names(question, healthTerms(["illnesses"], listed ? [code] : undefined));
+}
+
 const quoteList = (words: string[]) => words.slice(0, 4).map((w) => `"${w}"`).join(", ");
 
 /**
@@ -174,7 +219,8 @@ const quoteList = (words: string[]) => words.slice(0, 4).map((w) => `"${w}"`).jo
  * only in it is not recognised.
  *
  *   - The topic decides with one word that means the field and nothing
- *     else ("physiotherapy", "divorce lawyer", "mortgage").
+ *     else ("physiotherapy", "divorce lawyer", "mortgage"), or with an
+ *     illness (`illnessesIn`).
  *   - A word ordinary writing also uses in another sense (WEAK: "diagnose",
  *     "debt", "legal", "savings") decides only when the topic or the profile
  *     also has one that is not.
@@ -191,10 +237,7 @@ export function sensitiveTopicOf(input: {
 }): { topic: SensitiveTopic | null; basis: string } {
   const locale = resolveLocale(input.language);
   const codes = locale.supported ? [...new Set([locale.code, "en"])] : undefined;
-  const p = (input.profile && typeof input.profile === "object" ? input.profile : {}) as Record<string, unknown>;
-  const business = [p.name, p.description, ...strings(p.offerings), ...strings(p.audiences)]
-    .filter((x): x is string => typeof x === "string")
-    .join(" \n ");
+  const business = profileText(input.profile);
   const topicText = [input.keyword, input.title ?? ""].join(" \n ");
 
   const lists = locale.supported
@@ -206,9 +249,18 @@ export function sensitiveTopicOf(input: {
     `Read the keyword${input.title ? ", the title" : ""} and the business profile (name, description, offerings, audiences) ` +
     `against ${lists}; a word that ordinary writing also uses in another sense ("diagnose", "debt", "legal") counts only ` +
     `next to one that does not.` +
-    (locale.supported ? "" : ` ${locale.name} has no word list, so a topic written only in ${locale.name} is not recognised.`);
+    (locale.supported
+      ? ""
+      : locale.code in HEALTH_WORDS
+        ? ` For ${locale.name} there is a word list for health only, so a legal, financial or safety topic written only in ${locale.name} is not recognised.`
+        : ` ${locale.name} has no word list, so a topic written only in ${locale.name} is not recognised.`);
 
   const inTopic = matchKinds(topicText, codes);
+  const illnesses = illnessesIn(topicText, codes);
+  if (illnesses.length) {
+    const { all = [], strong = [] } = inTopic.get("health") ?? {};
+    inTopic.set("health", { all: [...new Set([...all, ...illnesses])], strong: [...new Set([...strong, ...illnesses])] });
+  }
   const inBusiness = matchKinds(business, codes);
   const fromTopic = strongest(
     inTopic,
@@ -252,7 +304,8 @@ export function chooseReviewer(
     // Assistant" or "Accounting Clerk" does not review a legal or a tax
     // article (WEAK). Every language's list: a role is written in the site's.
     const words = matchKinds(fold(p.role).replace(WORKPLACE, " ")).get(kind);
-    if (words?.strong.length) return { name: p.name, role: p.role, source: p.source };
+    // Nor does what a shop sells: an "Essential Oils Buyer" knows their price.
+    if (words?.strong.some((w) => !REMEDY.test(w))) return { name: p.name, role: p.role, source: p.source };
   }
   return null;
 }
@@ -276,7 +329,7 @@ export function buildTrust(input: {
       notes: locale.supported
         ? []
         : [
-            `Whether this is a health, legal, financial or safety topic was not checked for ${locale.name}: the word lists ` +
+            `Whether this is a ${locale.code in HEALTH_WORDS ? "" : "health, "}legal, financial or safety topic was not checked for ${locale.name}: the word lists ` +
               `exist for ${SUPPORTED_LANGUAGE_LIST} only. If it is one, add a qualified reviewer and a disclaimer before publishing.`,
           ],
     };

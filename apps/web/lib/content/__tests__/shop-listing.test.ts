@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withoutSiteName } from "../own-page-names";
-import { listedProducts, pageIsFor, readPage, shopLinks } from "../shop-listing";
+import { listedProducts, pageIsFor, readPage, readShelf, shopLinks } from "../shop-listing";
 
 const D = "loja-verde.example";
 const S = `https://${D}`;
@@ -43,9 +43,91 @@ describe("shopLinks", () => {
     expect(listedProducts(broken, `${S}/shop`, D)).toEqual([{ url: `${S}/shop/p/cedar`, words: ["shop", "cedar"] }]);
   });
 
+  it("reads a link's address, not a script's", () => {
+    const html = `<a class="card" :href="'/collections/' + card.id" data-href="/shop/later">Teas</a><a class="card"href="/shop/teas">Teas</a>`;
+    expect(shopLinks(html, `${S}/shop`, D).map((l) => l.url)).toEqual([`${S}/shop/teas`]);
+  });
+
   it("does not take a theme's own element for the page's header", () => {
     const html = `<header-menu><a href="/shop">Shop</a></header-menu><main>${card("cha-verde", "Chá verde")}</main>`;
     expect(listedProducts(html, `${S}/shop`, D)).toHaveLength(1);
+  });
+});
+
+describe("readShelf", () => {
+  const shelf = (main: string, path = "/catalogo/chas", h1 = "Chás") => readShelf(shell(h1, h1, main), `${S}${path}`, D);
+  const priced = (main: string) => shelf(main).priced.map((key) => key.split("/").at(-1));
+
+  it("is priced for each product with an amount beside it", () => {
+    const amounts = ["12,90 €", "€8", "<b>249</b> <i>TL</i>", "Rs. 499", "R 129.00", "S/ 45", "kr. 129", "1,200円", "129,-"];
+    expect(priced(amounts.map((a, i) => `${card(`cha-${"abcdefghi"[i]}`, "Chá")}<p>${a}</p>`).join(""))).toHaveLength(amounts.length);
+    expect(priced(card("cha-verde", "Chá verde") + card("cha-preto", "Chá preto"))).toEqual([]);
+    expect(priced(`${card("cha-verde", "Chá verde")}<p>1.-3. May</p>`)).toEqual([]);
+    expect(priced(`${card("cha-verde", "Chá verde")}<p>129.–</p>`)).toHaveLength(1);
+    // A list with numbers.
+    expect(priced(["Facturación", "Nóminas", "Inventario"].map((f, i) => `${i + 1}.- ${card(f, f)}`).join("") + "4.- Presupuestos")).toEqual([]);
+  });
+
+  it("does not take a software maker's prices, or its figures, for its features'", () => {
+    const features = ["analytics", "alerts", "reports", "logs"];
+    expect(priced(`${features.map((f) => card(f, f)).join("")}<p>$0 $29 $99</p>`)).toEqual(["logs"]);
+    expect(priced(features.map((f) => `${card(f, f)}<p>$1.2M saved, $300k recovered</p>`).join(""))).toEqual([]);
+  });
+
+  it("knows a product's own page by its price, or by how it is marked up", () => {
+    const more = `${card("cha-preto", "Chá preto")}<p>€8</p>`;
+    expect(shelf(`<p>€12</p>${more}`, "/produto/cha-verde").isProduct).toBe(true);
+    // The price is another product's, and the one above the heading is of the delivery.
+    expect(shelf(more, "/produto/cha-verde").isProduct).toBe(false);
+    expect(readShelf(`<p>Free delivery over €50</p><h1>Teas</h1>${more}`, `${S}/produto/chas`, D).isProduct).toBe(false);
+    expect(readShelf(`<script type="application/ld+json">{"@type": "Product"}</script><h1>Chá</h1>`, `${S}/produto/cha-verde`, D).isProduct).toBe(true);
+  });
+
+  it("counts how often it says that it has none", () => {
+    for (const none of [
+      "No products were found matching your selection.", "Sorry, there are no products in this collection.", "We can’t find products matching the selection.", "0 products",
+      "Non è stato trovato nessun prodotto che corrisponde alla tua selezione.", "Non ci sono prodotti in questa categoria", "No se han encontrado productos que se correspondan con tu selección.", "No hay productos disponibles todavía",
+      "Aucun produit ne correspond à votre sélection.", "Il n'y a pas de produits dans cette catégorie", "Es wurden keine Produkte gefunden, die deiner Auswahl entsprechen.",
+      "Nenhum produto foi encontrado que coincida com a sua selecção.", "Não existem produtos nesta categoria", "Geen producten gevonden die aan je zoekcriteria voldoen.", "Seçiminizle eşleşen ürün bulunamadı.",
+      "This collection is empty.", "Questa categoria è al momento vuota", "Esta colección está vacía", "Cette collection est vide", "Diese Kategorie ist leider leer.", "Esta categoria está vazia", "Deze collectie is leeg", "Bu kategoride ürün bulunmamaktadır.",
+      "No results found", "There are no matching products in this collection.", "No products have been added yet", "There are no products to list in this category.", "This collection is currently empty", "Nessun risultato trovato", "Keine Ergebnisse gefunden",
+    ]) expect(shelf(`<p>${none}</p>`).none, none).toBe(1);
+    for (const some of [
+      "10 products", "1.200 products", "Aucun produit chimique", "No products tested on animals", "All our products", "Your basket is empty",
+      // Of the products there are.
+      "No products in this range contain palm oil.", "Aucun produit de cette gamme ne contient d'huile de palme.", "Nessun prodotto di questa linea contiene olio di palma.", "Ningún producto de esta línea contiene parafina.",
+      "Keine Produkte aus Palmöl in dieser Linie.", "Nenhum produto desta linha contém parafina.", "Non ci sono prodotti chimici nei nostri saponi",
+      "Nessun prodotto chimico presente nella formula.",
+      // A range of things that are empty, or in Dutch of leather.
+      "Browse our range of empty capsules for filling at home.", "Shop by category Empty bottles and jars", "Découvrez notre collection de vide-poches en cuir.", "La collection vide-poches", "Bekijk onze collectie riemen van echt leer.", "Deze collectie is echt leer.", "Onze collectie leer",
+    ]) expect(shelf(`<p>${some}</p>`).none, some).toBe(0);
+  });
+
+  it("does not count what a filter has none of, nor what is not shown", () => {
+    expect(shelf(`<label>Out of stock <span class="visually-hidden">Out of stock (0 products)</span></label><label>On offer <span>0 products</span></label>`).none).toBe(0);
+    expect(shelf(`<div class="none" hidden><p>No products match your filters.</p></div><p style="color:red; display: none">No products found</p>`).none).toBe(0);
+    expect(shelf(`<p class="was hidden">No products found</p><p>No products found`).none).toBe(2);
+    expect(shelf(`<ul hidden><li hidden>No products found</li><li>No products found</li></ul>`).none).toBe(0);
+    // A page that is shown once its script has run is still the page.
+    expect(shelf(`<section style="display:none"><p hidden>No products found</p><p>No products found</p>${"chá ".repeat(6_000)}</section>`).none).toBe(1);
+  });
+
+  it("reads a page once, whatever in it is never closed", () => {
+    const started = Date.now();
+    for (const piece of ["<h1 ", "<b ", "<p hidden ", "<p hidden>", "<p style='display:none'>", "<script "]) readShelf(piece.repeat(60_000), `${S}/catalogo`, D);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("knows that it goes on, by a link in its menus or a button that loads more", () => {
+    expect(shelf(`<nav><a href="?page=2">2</a></nav>`).more).toBe(true);
+    expect(shelf(`<a href="/catalogo/chas/page/2/">Next</a>`).more).toBe(true);
+    expect(shelf(`<button data-next-url="/catalogo/chas?page=2">Show more</button>`).more).toBe(true);
+    expect(shelf(`<a href="/catalogo/chas?view=list">List</a><button data-url="/catalogo">All</button>`).more).toBe(false);
+  });
+
+  it("calls a page as readPage does", () => {
+    const html = `<aside><h1>O seu carrinho</h1></aside><main><h1><span class="visually-hidden">Coleção: </span>Chás</h1></main>`;
+    expect(readShelf(html, `${S}/catalogo/chas`, D)).toMatchObject({ title: null, h1: "Chás" });
   });
 });
 

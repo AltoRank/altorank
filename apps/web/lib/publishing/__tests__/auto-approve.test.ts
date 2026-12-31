@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decideAutoApproval, reviewerNamedIn, type AutoApproveCandidate, type AutoApproveRule } from "../auto-approve";
+import { decideAutoApproval, healthBlockerOf, reviewerNamedIn, type AutoApproveCandidate, type AutoApproveRule } from "../auto-approve";
 
 const NOW = new Date("2026-09-08T10:00:00Z");
 
@@ -116,6 +116,21 @@ describe("decideAutoApproval", () => {
       reason: expect.stringContaining("no longer a member"),
     });
     expect(decideAutoApproval({ ...rule, auto_approve_set_by: null }, clean, NOW).approve).toBe(false);
+  });
+});
+
+describe("a draft that touches on health (lib/content/health-claims.ts)", () => {
+  const held = (review: Parameters<typeof healthBlockerOf>[0]) => decideAutoApproval(rule, { ...clean, healthBlocker: healthBlockerOf(review) }, NOW);
+
+  it("is held when nobody read it for claims, or one is still in it without a source", () => {
+    expect(held({ read: false, removed: [], left: [] })).toMatchObject({ approve: false, reason: expect.stringContaining("was not checked for claims without a source") });
+    expect(held({ read: true, removed: [], left: [{ sentence: "It relieves a cough.", why: "illness" }] }))
+      .toMatchObject({ approve: false, reason: expect.stringContaining("has 1 line about an illness, or how to use something on or in the body, without a source") });
+  });
+
+  it("is not held once they were taken out, nor when it says nothing about health", () => {
+    expect(held({ read: true, removed: [{ sentence: "It relieves a cough.", why: "illness" }], left: [] })).toEqual({ approve: true });
+    expect(held(undefined)).toEqual({ approve: true });
   });
 });
 

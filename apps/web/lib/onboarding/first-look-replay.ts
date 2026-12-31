@@ -18,6 +18,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SuggestedTopic } from "@/lib/keyword-research/first-look-topics";
 import type { SerpData } from "@/lib/seo/brief-data";
 import type { FirstLookPlanResult, FirstLookRead } from "./first-look-plan";
+import type { OnSale, ShopStock } from "./shop-stock";
 
 export const FIRST_LOOK_REPLAY_VERSION = 1;
 
@@ -30,7 +31,7 @@ export interface FirstLookReplayRow {
   location_code: number;
   outcome: string;
   rung: string | null;
-  asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[] };
+  asked: { suggested: SuggestedTopic[]; secondAsk: SuggestedTopic[]; onSale?: Record<string, OnSale> };
   pages: FirstLookRead[];
 }
 
@@ -92,17 +93,25 @@ export function serpOfRead(read: Pick<FirstLookRead, "results">): SerpData {
   };
 }
 
+/** What a shop had, by search, as the planner's `shop` option hands it back. */
+export const stockOf = (onSale: Record<string, OnSale> | undefined): ShopStock => ({
+  has: async (topics) => new Map(topics.map(({ query }) => [query, onSale?.[query] ?? { state: "unknown" }])),
+});
+
 /**
- * The planner's `ask` and `serp` options answered from a stored run: the
- * topics as each ask returned them, and the pages by search. A search the
- * run never read throws, as a provider that did not answer would.
+ * The planner's `ask`, `serp` and `shop` options answered from a stored run:
+ * the topics as each ask returned them, the pages by search, and what the
+ * shop had. A search the run never read throws, as a provider that did not
+ * answer would.
  */
 export function replayOf(stored: Pick<FirstLookReplayRow, "asked" | "pages">): {
   ask: (operation: string) => Promise<string | null>;
   serp: (term: string) => Promise<SerpData>;
+  shop: () => Promise<ShopStock>;
 } {
   const pages = new Map(stored.pages.map((p) => [p.query, p]));
   return {
+    shop: async () => stockOf(stored.asked.onSale),
     ask: async (operation) => {
       const topics = operation.endsWith("second-ask") ? stored.asked.secondAsk : stored.asked.suggested;
       return topics.length ? JSON.stringify({ topics }) : null;

@@ -34,6 +34,7 @@
 // `high_risk` in the fact check.
 
 import { stripTags } from "@/lib/audit/html-utils";
+import { shopPageKind } from "@/lib/content/own-page-names";
 import { DOMAIN_PATTERN } from "@/lib/domain/shape";
 import type { SourceFigure } from "./source-figures";
 
@@ -97,6 +98,14 @@ export interface SourceReview {
 export const BLOCKED_CLASSES: ReadonlySet<SourceClass> = new Set<SourceClass>(["same_service", "named_rival"]);
 /** Sites a figure may be quoted from. Everything else is held back. */
 export const FIGURE_CLASSES: ReadonlySet<SourceClass> = new Set<SourceClass>(["information", "own"]);
+
+/** Sites that sell what an article is about. */
+const SELLER_CLASSES: ReadonlySet<SourceClass> = new Set<SourceClass>(["own", "same_service", "named_rival", "supplier_retailer"]);
+/** A marketplace's address for one thing on sale, with no word in it that says so, and a post on a shop's blog. */
+const ITEM_ADDRESS = /\/(?:dp|gp|ip|itm|listing|p)\/|\/pr\/[^/]+\/\d|\/item\/\d{6}|^https?:\/\/[^/]+\/blogs\/[^/]+\/./i;
+/** Registers of medicines, and journals, whose addresses are like a shop's: `/product/5916`, `/collections/sleep`. */
+const REFERENCE_HOST =
+  /(?:^|\.)(?:medicines\.org\.uk|drugs\.com|gelbe-liste\.de|rote-liste\.de|compendium\.ch|vidal\.fr|vademecum\.es|aemps\.es|infarmed\.pt|torrinomedica\.it|farmacotherapeutischkompas\.nl|fass\.se|jamanetwork\.com|thelancet\.com|bmj\.com|nature\.com|cochranelibrary\.com)$/;
 
 /** The classes the model may answer with. `own` and `named_rival` are code's alone. */
 export const MODEL_CLASSES = ["same_service", "information", "supplier_retailer", "other"] as const;
@@ -250,6 +259,18 @@ export function classOf(url: string, review: SourceReview | null | undefined): S
     review?.classes.find((c) => within(host, c.host) || within(c.host, host));
   if (known && known.class !== "unclassified") return known.class;
   return byCode?.class ?? "unclassified";
+}
+
+/**
+ * Whether a page may be the source of a claim about an effect on health: not
+ * one of a site that sells the thing, whoever it is. A site the writer found
+ * by itself has no class, and is taken for a shop when its address is one of a
+ * shop's pages.
+ */
+export function maySourceHealth(url: string, review: SourceReview | null | undefined): boolean {
+  const is = classOf(url, review);
+  if (is !== "unclassified" || REFERENCE_HOST.test(bareHost(url))) return !SELLER_CLASSES.has(is);
+  return shopPageKind(url) === null && !ITEM_ADDRESS.test(url);
 }
 
 /**

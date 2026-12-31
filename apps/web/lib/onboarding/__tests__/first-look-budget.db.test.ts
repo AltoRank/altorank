@@ -29,6 +29,7 @@ vi.mock("@/lib/voice/train", async () => {
   return { trainVoiceProfile: async () => { const c = await claimSpend("voice", 0.02); await c.settle(0.011); } };
 });
 vi.mock("../site-assessment", () => ({ assessExistingPages: async () => ({ status: "done", detail: "Read 3 pages.", summary: null }) }));
+vi.mock("../shop-stock", () => ({ readShopStock: async () => null }));
 vi.mock("@/lib/linking/detect", () => ({ detectLinks: async () => ({ found: 0, added: 0 }) }));
 vi.mock("@/lib/content/generate", () => ({ generateArticle: async () => { throw new Error("the draft is dispatched, not written, in this test"); } }));
 // The model: the buyer test's answers and the first look's suggestion, billed as measured.

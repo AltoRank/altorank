@@ -332,7 +332,7 @@ export async function verifyOutboundLinks(
   );
 
   const removed = new Set(checks.filter((c) => c.removed).map((c) => c.url));
-  const cleaned = removed.size ? unwrap(html, siteDomain, removed) : html;
+  const cleaned = unwrapLinks(html, siteDomain, removed);
   // Stable order for storage and display: as they appear in the article.
   const order = new Map(urls.map((u, i) => [u, i]));
   checks.sort((a, b) => (order.get(a.url) ?? 0) - (order.get(b.url) ?? 0));
@@ -340,7 +340,8 @@ export async function verifyOutboundLinks(
 }
 
 /** Replace each anchor whose (decoded) href is in `urls` with its inner text. */
-function unwrap(html: string, siteDomain: string | null | undefined, urls: Set<string>): string {
+export function unwrapLinks(html: string, siteDomain: string | null | undefined, urls: ReadonlySet<string>): string {
+  if (!urls.size) return html;
   return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (full, attrs: string, inner: string) => {
     const [ref] = extractLinks(`<a${attrs}>x</a>`, siteDomain);
     return ref && urls.has(ref.href) ? inner : full;
