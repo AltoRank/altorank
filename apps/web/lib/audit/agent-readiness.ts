@@ -34,7 +34,7 @@ import { noteRefusal, refusalOf, refusing, REFUSED_STATUSES } from "./host-circu
 import { evaluateRobots, parseRobotsTxt } from "../robots/rfc9309";
 import { findTags, jsonLdBlocks, metaMap, stripScripts, titleOf } from "../public-tools/html";
 import { AI_CRAWLERS, crawlerVerdict } from "./ai-crawlers";
-import { ENTITY_TYPES } from "./entity-types";
+import { ENTITY_TYPES, SOMEONE_ELSE } from "./entity-types";
 import { isHtmlPage } from "./html-utils";
 
 export type ReadinessSeverity = "high" | "medium" | "low";
@@ -67,8 +67,8 @@ export interface ReadinessFinding {
 export interface ReadinessResult {
   domain: string;
   findings: ReadinessFinding[];
-  /** 0-100, weighted by `CHECK_IMPACT`, over the checks we could decide. 0 with an error means the site wasn't analysable. */
-  score: number;
+  /** 0-100, weighted by `CHECK_IMPACT`, over the checks we could decide. Null when they do not support a number (`scoreFindings`), and with an error. */
+  score: number | null;
   error?: string;
   /**
    * The run hit its deadline and `findings` holds only the checks that
@@ -94,7 +94,7 @@ export interface FetchedResource {
   status: number;
   headers: Record<string, string>;
   body: string;
-  /** The host had just refused us, so this was never requested: `status` repeats that refusal. */
+  /** We had just been refused, so this was never requested: `status` repeats that refusal. */
   notRequested?: boolean;
 }
 
@@ -188,23 +188,32 @@ export async function fetchResource(
     // the readiness check has four resources to fetch and every one of them
     // would keep a sliding-window ban alive.
     if (refusing(url)) return { status: 403, headers: {}, body: "", notRequested: true };
-    const asReader = () => fetch(url, { signal: controller.signal, headers: { "User-Agent": FALLBACK_UA, Accept: "*/*" }, redirect: "follow" });
+    const ask = (address: string, agent: string) =>
+      fetch(address, { signal: controller.signal, headers: { "User-Agent": agent, Accept: "*/*" }, redirect: "follow" });
     // A connection dropped instead of answered is the same bot rule as a 403
     // (isDroppedConnection): the one more try below, made here.
-    let res = await fetch(url, {
-      signal: controller.signal,
-      headers: { "User-Agent": USER_AGENT, Accept: "*/*" },
-      redirect: "follow",
-    }).catch((err: unknown) => {
-      if (isDroppedConnection(err)) return asReader();
+    let res = await ask(url, USER_AGENT).catch((err: unknown) => {
+      if (isDroppedConnection(err)) return ask(url, FALLBACK_UA);
       throw err;
     });
-    // One more try the way the wizard's reader asks - once. Refused again: the
-    // host's rule, and the run goes quiet on it.
+    // One more try the way the wizard's reader asks - once. Refused again: a
+    // bot check, a rate limit or a refused homepage is the host's rule, and the
+    // run goes quiet on it. A plain 403 for one file is only about that file as
+    // long as the homepage answers: storage such as S3 gives it for files that
+    // do not exist, and closing the host on it left the crawl of such a site
+    // with one page.
     if (REFUSED_STATUSES.has(res.status)) {
-      const again = await asReader();
-      if (again.ok) res = again;
-      else noteRefusal(url, Date.now(), refusalOf(res) === "challenge" ? "challenge" : refusalOf(again));
+      // Read before anything else is asked: a request that then takes the rest
+      // of the time must not turn this refusal into "did not answer".
+      const refusal = new Response(await res.text(), { status: res.status, headers: res.headers });
+      const again = await ask(url, FALLBACK_UA).catch(() => refusal);
+      const homepage = new URL("/", url).href;
+      res = again.ok ? again : refusal;
+      if (!again.ok) {
+        const settled = new URL(url).href === homepage || refusalOf(refusal, again) !== "refused";
+        const home = settled ? refusal : await ask(homepage, USER_AGENT).catch(() => refusal);
+        if (REFUSED_STATUSES.has(home.status)) noteRefusal(url, Date.now(), refusalOf(refusal, again, home));
+      }
     }
     const body = (await res.text()).slice(0, MAX_BODY_BYTES);
     const headers: Record<string, string> = {};
@@ -227,6 +236,7 @@ export async function fetchResource(
     return { status: 0, headers: {}, body: "" };
   } finally {
     clearTimeout(timeout);
+    controller.abort(); // lets go of an answer nobody read
   }
 };
 
@@ -252,8 +262,8 @@ export function blockedCrawlers(
 
 // ── JSON-LD ───────────────────────────────────────────────────────────────────
 
-/** Every @type in the page's JSON-LD blocks, however deeply nested (lesson 1). */
-export function collectJsonLdTypes(html: string): string[] {
+/** Every @type in the page's JSON-LD blocks, however deeply nested (lesson 1), except under the properties in `skip`. */
+export function collectJsonLdTypes(html: string, skip?: ReadonlySet<string>): string[] {
   const found: string[] = [];
   const walk = (node: unknown): void => {
     if (Array.isArray(node)) {
@@ -265,8 +275,8 @@ export function collectJsonLdTypes(html: string): string[] {
     const t = record["@type"];
     if (Array.isArray(t)) found.push(...t.map(String));
     else if (t) found.push(String(t));
-    for (const value of Object.values(record)) {
-      if (typeof value === "object" && value !== null) walk(value);
+    for (const [property, value] of Object.entries(record)) {
+      if (typeof value === "object" && value !== null && !skip?.has(property)) walk(value);
     }
   };
 
@@ -280,14 +290,28 @@ export function collectJsonLdTypes(html: string): string[] {
   return found;
 }
 
+/** The types in the page's JSON-LD that say which business the site belongs to. */
+export function siteEntityTypes(html: string): string[] {
+  return [...new Set(collectJsonLdTypes(html, SOMEONE_ELSE))].filter((t) => ENTITY_TYPES.has(t));
+}
+
 // ── the run ───────────────────────────────────────────────────────────────────
 
-/** Impact-weighted 0-100 (see `CHECK_IMPACT`) over the findings we could decide. */
-export function scoreFindings(findings: ReadinessFinding[]): number {
-  const worth = (fs: ReadinessFinding[]) => fs.reduce((s, f) => s + CHECK_IMPACT[f.check], 0);
+/**
+ * Impact-weighted 0-100 (see `CHECK_IMPACT`) over the findings we could decide.
+ *
+ * Null when they do not support a number: nobody knows whether AI crawlers may
+ * read the site, or most of the points are undecided. A server that refused us
+ * every file but the homepage scored 100/100 on four checks of nine.
+ */
+export function scoreFindings(findings: ReadinessFinding[]): number | null {
+  const worth = (checks: ReadinessCheckId[]) => checks.reduce((sum, check) => sum + CHECK_IMPACT[check], 0);
   const known = findings.filter((f) => !f.inconclusive);
-  const total = worth(known);
-  return total === 0 ? 0 : Math.round((100 * worth(known.filter((f) => f.passed))) / total);
+  const checks = known.map((f) => f.check);
+  const total = worth(checks);
+  const all = worth(Object.keys(CHECK_IMPACT) as ReadinessCheckId[]);
+  if (!checks.includes("ai_crawlers_allowed") || 2 * total < all) return null;
+  return Math.round((100 * worth(known.filter((f) => f.passed).map((f) => f.check))) / total);
 }
 
 const answered = (r: FetchedResource) => r.status >= 200 && r.status < 300;
@@ -344,15 +368,28 @@ async function runChecks(
 
   const home = await fetcher(`${base}/`);
   if (home.status === 0) {
-    return { domain, findings, score: 0, error: "unreachable over https" };
+    return { domain, findings, score: null, error: "unreachable over https" };
+  }
+  if (home.notRequested) {
+    return { domain, findings, score: null, error: "the server had just refused us, so the homepage was not requested again" };
   }
   if (home.status >= 400) {
-    return { domain, findings, score: 0, error: `homepage returned ${home.status}` };
+    return { domain, findings, score: null, error: `homepage returned ${home.status}` };
   }
+
+  // One refused file and the others are not asked for: on a host that counts
+  // requests, each one more keeps the ban going (host-circuit.ts).
+  let refused = false;
+  const file = async (path: string): Promise<FetchedResource> => {
+    if (refused) return { status: 403, headers: {}, body: "", notRequested: true };
+    const r = await fetcher(`${base}${path}`);
+    refused = REFUSED_STATUSES.has(r.status);
+    return r;
+  };
 
   // 1. robots.txt reachable (lesson 3: refused !== absent). A web page is not
   // one: a site that answers every address with its homepage has no robots.txt.
-  const robots = await fetcher(`${base}/robots.txt`);
+  const robots = await file("/robots.txt");
   const robotsOk = answered(robots) && robots.body.trim() !== "" && !isHtmlPage(robots.body);
   const robotsUnread = unreadable("/robots.txt", robots);
   // The checks below that read the file read this, so an error page or a
@@ -387,7 +424,7 @@ async function runChecks(
   let sitemapUnread: string | null = null;
   let sitemapDetail = `declared in robots.txt (${declared})`;
   if (!sitemapOk) {
-    const probe = await fetcher(`${base}/sitemap.xml`);
+    const probe = await file("/sitemap.xml");
     sitemapOk = answered(probe) && !isHtmlPage(probe.body);
     if (!sitemapOk) {
       sitemapUnread =
@@ -415,14 +452,17 @@ async function runChecks(
       ? `JSON-LD present: ${uniqueTypes.slice(0, 5).join(", ")}`
       : "no JSON-LD on the homepage",
   });
-  const hasEntity = uniqueTypes.some((t) => ENTITY_TYPES.has(t));
+  const hasEntity = siteEntityTypes(home.body).length > 0;
+  const elsewhere = uniqueTypes.filter((t) => ENTITY_TYPES.has(t));
   findings.push({
     check: "entity_schema",
     passed: hasEntity,
     severity: "high",
     detail: hasEntity
       ? "Organization-type schema present"
-      : "no Organization schema on the homepage",
+      : elsewhere.length
+        ? `no Organization schema for the site itself, only inside other markup (${elsewhere.slice(0, 5).join(", ")})`
+        : "no Organization schema on the homepage",
   });
 
   // 6. machine-readable copy of the content
@@ -431,7 +471,7 @@ async function runChecks(
   // returns 200 text/html after the redirect and would pass, which is how
   // cloudflare.com and agenziabrand.it were recorded as having an llms.txt they
   // do not have. Require a non-HTML body that is not just a redirect landing.
-  const llms = await fetcher(`${base}/llms.txt`);
+  const llms = await file("/llms.txt");
   const llmsType = (llms.headers["content-type"] ?? "").toLowerCase();
   const llmsBody = llms.body.trimStart();
   const llmsOk = answered(llms) && !llmsType.includes("html") && !llmsBody.startsWith("<") && llmsBody.length > 20;

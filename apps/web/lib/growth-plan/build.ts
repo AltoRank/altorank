@@ -28,7 +28,7 @@ import { fetchOrganicCompetitors, type OrganicCompetitor } from "@/lib/seo/compe
 import { buildReadinessReport, type ReadinessArtifact } from "@/lib/audit/readiness-report";
 import { analyseDomain } from "@/lib/audit/domain-analysis";
 import type { ReadinessFinding } from "@/lib/audit/agent-readiness";
-import { sortFindings } from "@/lib/audit/readiness-findings";
+import { scoreText, sortFindings } from "@/lib/audit/readiness-findings";
 
 export interface ClosestWin {
   keyword: string;
@@ -72,7 +72,8 @@ export interface GrowthPlan {
   competitors: { domain: string; sharedKeywords: number }[];
   gaps: GapTerm[];
   readiness: {
-    score: number;
+    /** Null when not enough could be read for a number, or with an error. */
+    score: number | null;
     failing: { check: string; detail: string }[];
     /** Checks the site did not let us decide: neither failing nor passing. Absent from plans stored before 2026-12-28. */
     unread?: { check: string; detail: string }[];
@@ -313,7 +314,7 @@ export async function buildGrowthPlan(
   layers.push({
     id: "readiness",
     ok: !report.error,
-    detail: report.error ?? `score ${report.result.score}/100`,
+    detail: report.error ?? scoreText(report.result.score),
   });
 
   return {

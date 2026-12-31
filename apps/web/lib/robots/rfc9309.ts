@@ -17,8 +17,9 @@
 // What this implements:
 //
 //   - Groups: consecutive `User-agent` lines share the rules that follow, and
-//     only a rule ends the run: a Crawl-delay or Sitemap line between two
-//     User-agent lines does not split them (§2.2.4, and Google's docs).
+//     only a rule ends the run, a misspelled one included: a Crawl-delay or
+//     Sitemap line between two User-agent lines does not split them (§2.2.4,
+//     and Google's docs).
 //     A group applies when one of its agents EQUALS the crawler's product
 //     token, case-insensitively ("GPTBot/1.0" in the file names GPTBot).
 //     Every matching group is merged (§2.2.1); with none, the `*` groups
@@ -62,6 +63,10 @@ export interface ParsedRobots {
   unknownLines: Array<{ line: number; text: string }>;
 }
 
+/** How a field name starts that Google reads as Disallow (robots.cc, kAllowFrequentTypos). In the RFC only the first is one, and exact. */
+export const DISALLOW_SPELLINGS = ["disallow", "dissallow", "dissalow", "disalow", "diasllow", "disallaw"];
+const MEANT_AS_RULE = new RegExp(`^(?:allow|${DISALLOW_SPELLINGS.join("|")})`);
+
 const KNOWN_OTHER_FIELDS = new Set(["host", "clean-param", "request-rate", "visit-time", "noindex", "content-signal"]);
 
 export function parseRobotsTxt(body: string): ParsedRobots {
@@ -100,8 +105,10 @@ export function parseRobotsTxt(body: string): ParsedRobots {
       if (value) sitemaps.push(value);
       return;
     }
+    // "Disalow: /admin" too: the crawlers above it did not ask for the rules of
+    // the next group.
+    if (MEANT_AS_RULE.test(field)) open = false;
     if (field === "allow" || field === "disallow") {
-      open = false;
       if (!current) {
         unknownLines.push({ line, text: `${raw.trim().slice(0, 200)} (a rule before any User-agent line is ignored)` });
         return;

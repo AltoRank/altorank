@@ -17,14 +17,34 @@ export { decode, stripTags };
 
 /** `html` without its comments, or without its scripts and styles as well. */
 function strip(html: string, scriptsToo: boolean): string {
-  const opening = /<!--|<(script|style)(?=[\s/>])/gi;
+  // "<style/>" is a whole element inside an SVG, the only place sites write it.
+  const opening = /<!--|<(script|(?:style|title)(?!(?:[^<>]*[\s"'])?\/>))(?=[\s/>])|<[a-z][^\s/>]*/gi;
   let out = "";
   let kept = 0;
+  let drawing = false;
   for (let m; (m = opening.exec(html)); ) {
-    const closing = m[1] ? new RegExp(`</${m[1]}\\s*>`, "gi") : /-->/g;
-    closing.lastIndex = m[1] ? opening.lastIndex : m.index + 2; // "<!-->" is a whole comment
-    if (!closing.exec(html)) break;
-    if (!m[1] || scriptsToo) {
+    const from = opening.lastIndex;
+    const word = m[1]?.toLowerCase();
+    const name = drawing && word === "title" ? undefined : word; // the title of a drawing holds markup
+    if (!name && m[0] !== "<!--") {
+      const { end } = readTag(html, from);
+      if (!end) break;
+      // "What the <script> tag does" opens no script in an attribute, and a
+      // ">" there ends no tag for whoever drops the tags next.
+      out += html.slice(kept, from) + html.slice(from, end - 1).replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      kept = end - 1;
+      drawing ||= m[0].toLowerCase() === "<svg";
+      opening.lastIndex = end;
+      continue;
+    }
+    const closing = name ? new RegExp(name === "title" ? "</title(?=[\\s/>])" : `</${name}\\s*>`, "gi") : /-->/g;
+    closing.lastIndex = name ? from : m.index + 2; // "<!-->" is a whole comment
+    const end = closing.exec(html);
+    if (!end) break;
+    if (name === "title") {
+      out += html.slice(kept, from) + html.slice(from, end.index).replaceAll("<", "&lt;"); // and none in a title
+      kept = end.index;
+    } else if (!name || scriptsToo) {
       out += html.slice(kept, m.index);
       kept = closing.lastIndex;
     }

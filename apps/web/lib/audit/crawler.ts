@@ -66,7 +66,7 @@ async function fetchPage(url: string, signal: AbortSignal): Promise<Response> {
   // quiet on this host.
   const again = await fetch(url, { signal, headers: FALLBACK_HEADERS, redirect: "follow" });
   if (again.ok) return again;
-  noteRefusal(url, Date.now(), refusalOf(res) === "challenge" ? "challenge" : refusalOf(again));
+  noteRefusal(url, Date.now(), refusalOf(res, again));
   return res;
 }
 

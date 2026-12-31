@@ -1,7 +1,7 @@
 // The "email me this result" body. Plain HTML, the same nine rows the page
 // shows, and the permanent link. No summary sentence the data does not back.
 
-import { scoreLabel, type PublicCheckData } from "./shape";
+import { countsText, scoreLabel, type PublicCheckData } from "./shape";
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -25,10 +25,10 @@ export function renderCheckEmail(data: PublicCheckData): string {
         `</td></tr>`,
     )
     .join("");
-  const score = data.score === null ? "Not measured" : `${data.score}/100, ${scoreLabel(data.score)}`;
+  const score = data.score === null ? scoreLabel(null) : `${data.score}/100, ${scoreLabel(data.score)}`;
   return (
     `<p>Score for <strong>${esc(data.domain)}</strong>: ${esc(score)}. ` +
-    `${data.passed} of ${data.known} completed checks pass${data.known < data.total ? `; ${data.total - data.known} could not be decided` : ""}.</p>` +
+    `${countsText(data)}.</p>` +
     `<table style="border-collapse:collapse;font-size:14px">${rows}</table>` +
     `<p>The result stays at <a href="${esc(data.share_url)}">${esc(data.share_url)}</a>. ` +
     `Re-run it there after you change the site.</p>`

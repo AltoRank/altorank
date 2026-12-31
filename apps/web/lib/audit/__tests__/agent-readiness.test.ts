@@ -4,8 +4,11 @@ import {
   collectJsonLdTypes,
   runAgentReadiness,
   scoreFindings,
+  siteEntityTypes,
+  CHECK_IMPACT,
   type FetchedResource,
   type ReadinessCheckId,
+  type ReadinessFinding,
   type ResourceFetcher,
 } from "../agent-readiness";
 import { AI_CRAWLERS } from "../ai-crawlers";
@@ -29,6 +32,36 @@ const GOOD_HOME =
   `<meta name="description" content="Acme account" />` +
   ldJson({ "@context": "https://schema.org", "@type": "Organization", name: "Acme" }) +
   `</head><body><h1>Acme</h1></body></html>`;
+
+/** All nine findings, passed unless named: false failed, null could not be decided, "absent" never ran. */
+function findings(named: Partial<Record<ReadinessCheckId, false | null | "absent">> = {}): ReadinessFinding[] {
+  return (Object.keys(CHECK_IMPACT) as ReadinessCheckId[])
+    .filter((check) => named[check] !== "absent")
+    .map((check) => ({ check, passed: !(check in named), severity: "low", detail: "", ...(named[check] === null ? { inconclusive: true } : {}) }));
+}
+
+describe("scoreFindings", () => {
+  it("scores the checks it could decide", () => {
+    expect(scoreFindings(findings())).toBe(100);
+    expect(scoreFindings(findings({ sitemap: null, machine_readable: null }))).toBe(100);
+    expect(scoreFindings(findings({ sitemap: null, single_h1: false }))).toBe(85); // 17 of 20 points
+  });
+
+  // A site that answered 403 for robots.txt got 100/100, "Readable", with the
+  // question the check exists for unanswered.
+  it("has no number while nobody knows whether AI crawlers may read the site", () => {
+    expect(scoreFindings(findings({ ai_crawlers_allowed: null }))).toBeNull();
+    expect(scoreFindings(findings({ ai_crawlers_allowed: null, title_meta: false }))).toBeNull();
+    expect(scoreFindings(findings({ ai_crawlers_allowed: "absent" }))).toBeNull();
+    expect(scoreFindings([])).toBeNull();
+  });
+
+  it("has no number for the first checks of a run that was cut short", () => {
+    const cut = { structured_data: "absent", entity_schema: "absent", machine_readable: "absent", title_meta: "absent", single_h1: "absent", content_signals: "absent" } as const;
+    expect(scoreFindings(findings({ ...cut, sitemap: "absent" }))).toBeNull(); // 8 of 23 points
+    expect(scoreFindings(findings({ ...cut, structured_data: null, entity_schema: false }))).toBe(85); // 13 of 23
+  });
+});
 
 // ── collectJsonLdTypes ────────────────────────────────────────────────────────
 
@@ -142,6 +175,21 @@ describe("blockedCrawlers", () => {
   });
 });
 
+// ── whose site it is ──────────────────────────────────────────────────────────
+
+describe("siteEntityTypes", () => {
+  it.each<[string, unknown, string[]]>([
+    ["the school a consultant went to", { "@type": "Person", alumniOf: { "@type": "CollegeOrUniversity" } }, []],
+    ["the band at an event and the place it plays", { "@type": "Event", performer: [{ "@type": "MusicGroup" }], location: { "@type": "NightClub" } }, []],
+    ["the brand of a product", { "@type": "Product", brand: { "@type": "Organization" }, review: { author: { "@type": "Organization" } } }, []],
+    ["the restaurants in a guide", { "@type": "ItemList", itemListElement: [{ "@type": "ListItem", item: { "@type": "Restaurant" } }] }, []],
+    ["the publisher of a site", { "@type": "WebSite", publisher: { "@type": "Organization" } }, ["Organization"]],
+    ["the employer of a consultant", { "@type": "Person", alumniOf: { "@type": "School" }, worksFor: { "@type": "LegalService" } }, ["LegalService"]],
+    ["the seller of a product", { "@type": "Product", brand: { "@type": "Organization" }, offers: { "@type": "Offer", seller: { "@type": "OnlineStore" } } }, ["OnlineStore"]],
+    ["a school's own site", { "@graph": [{ "@type": "School", alumni: { "@type": "Person" } }, { "@type": "WebPage" }] }, ["School"]],
+  ])("%s", (_, block, expected) => expect(siteEntityTypes(ldJson(block))).toEqual(expected));
+});
+
 // ── the full run ──────────────────────────────────────────────────────────────
 
 describe("runAgentReadiness", () => {
@@ -185,13 +233,9 @@ describe("runAgentReadiness", () => {
     // The survey ordering this file is anchored to (+2.20 crawl access,
     // +0.80 structured data, +0.05 llms.txt). A future edit that quietly
     // promotes llms.txt back to parity with schema should fail here.
-    const only = (check: ReadinessCheckId) =>
-      scoreFindings([
-        { check, passed: true, severity: "low", detail: "" },
-        { check: "sitemap", passed: false, severity: "low", detail: "" },
-      ]);
-    expect(only("ai_crawlers_allowed")).toBeGreaterThan(only("structured_data"));
-    expect(only("structured_data")).toBeGreaterThan(only("machine_readable"));
+    const without = (check: ReadinessCheckId) => scoreFindings(findings({ [check]: false })) ?? NaN;
+    expect(without("ai_crawlers_allowed")).toBeLessThan(without("structured_data"));
+    expect(without("structured_data")).toBeLessThan(without("machine_readable"));
   });
 
   it("reports a refused robots.txt as inconclusive, not absent (5xx !== 404)", async () => {
@@ -300,7 +344,7 @@ describe("runAgentReadiness", () => {
   it("returns an error result for an unreachable domain", async () => {
     const result = await runAgentReadiness("gone.example", fakeFetcher({}));
     expect(result.error).toBe("unreachable over https");
-    expect(result.score).toBe(0);
+    expect(result.score).toBeNull();
     expect(result.findings).toHaveLength(0);
   });
 

@@ -35,7 +35,7 @@ export function renderGrowthPlanEmail(plan: GrowthPlan, signupUrl: string): stri
   const artifacts = plan.readiness.artifacts;
   const readiness = plan.readiness.error
     ? p(esc(plan.readiness.error))
-    : p([`Score <strong>${plan.readiness.score}/100</strong>.`, ...verdict].filter(Boolean).join(" ")) +
+    : p([plan.readiness.score === null ? "No score: we could not read enough of the site." : `Score <strong>${plan.readiness.score}/100</strong>.`, ...verdict].filter(Boolean).join(" ")) +
       artifacts
         .map((a) =>
           a.body

@@ -188,6 +188,12 @@ describe("existing schema", () => {
     expect(result.existingTypes).toEqual(["BreadcrumbList"]);
   });
 
+  it("still proposes Organization when the only one named is somebody else's", () => {
+    const result = proposeSchema(page(ldJson({ "@type": "Person", alumniOf: { "@type": "CollegeOrUniversity" } })), URL_);
+    expect(result.proposals.find((p) => p.type === "Organization")).toBeDefined();
+    expect(result.notes).toContain("CollegeOrUniversity found only inside other markup; proposing an Organization node for the site itself");
+  });
+
   it("sees through @graph nesting when deciding what already exists", () => {
     const html = page(ldJson({ "@graph": [{ "@type": "WebSite" }, { "@type": "Organization" }] }));
     expect(proposeSchema(html, URL_).proposals.find((p) => p.type === "Organization")).toBeUndefined();
