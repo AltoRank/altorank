@@ -34,11 +34,15 @@ export type RateCard = {
   firstLook: number;
 };
 
-/** Verified 2026-09-02 against live calls and provider_spend. */
+/**
+ * Verified 2026-09-02 against live calls and provider_spend; the two results
+ * pages again on 2026-12-27. DataForSEO doubled the first ten results on
+ * 2026-12-21, when it put the check for a made-up page in the price.
+ */
 export const DEFAULT_RATES: RateCard = {
-  serpQueued: 0.0006,
+  serpQueued: 0.0012,
   backlinksSync: 0.05,
-  dfsPerArticle: 0.002 + 0.09,
+  dfsPerArticle: 0.004 + 0.09,
   modelPerArticle: 0.16,
   geoProbe: 0.0012,
   firstLook: 0.12,
@@ -147,6 +151,15 @@ function isGeoOperation(operation: string): boolean {
   return operation.startsWith("/ai_optimization/") || operation.startsWith("/serp/google/ai_mode/");
 }
 
+/**
+ * A read of a queued task, which is free. It used to be recorded at the price
+ * its answer repeats, the one the post had already recorded, so an older row
+ * counts its task a second time (found 2026-12-28).
+ */
+export function isTaskRead(operation: string): boolean {
+  return operation.includes("/task_get/");
+}
+
 /** provider_spend.job, as the schedule files it. A job not named here is not a scheduled one. */
 const JOB_OF: Record<string, JobKey> = {
   "cron.generate": "generate",
@@ -212,6 +225,8 @@ export interface PricedGroup {
   usd: number;
   /** provider_spend.job (migration 116), when the rows say. */
   job?: string | null;
+  /** Made in the last 30 days, the Operations page's window. Unset when the caller does not split by date. */
+  recent?: boolean;
 }
 
 /**
@@ -239,11 +254,28 @@ export function measuredRates(
   return measuredRatesFromGroups(groups, articles.size, base);
 }
 
+/** What one call costs on average, or null under three priced calls. */
+function averagePrice(groups: readonly PricedGroup[]): number | null {
+  let n = 0;
+  let usd = 0;
+  for (const g of groups) {
+    n += g.priced;
+    usd += g.usd;
+  }
+  return n >= 3 ? usd / n : null;
+}
+
 /**
  * The same from sums (lib/admin/spend-summary.ts), so the card is measured on
  * every recorded call rather than on the rows one read returned.
+ *
+ * A unit price goes by the last 30 days when they hold enough calls, and by
+ * every recorded call otherwise. A provider changes a price overnight, and an
+ * average since the first call takes months to follow.
+ *
  * `modelArticles` is the number of distinct articles priced model calls that
- * write an article (writesArticle) were bought for.
+ * write an article (writesArticle) were bought for. It counts every recorded
+ * call, so the model cost per article is measured on all of them too.
  */
 export function measuredRatesFromGroups(
   groups: readonly PricedGroup[],
@@ -251,20 +283,26 @@ export function measuredRatesFromGroups(
   base: RateCard = DEFAULT_RATES,
 ): { rates: RateCard; measured: Array<keyof RateCard> } {
   const avg = (pred: (g: PricedGroup) => boolean): number | null => {
-    let n = 0;
-    let usd = 0;
-    for (const g of groups) {
-      if (!pred(g)) continue;
-      n += g.priced;
-      usd += g.usd;
-    }
-    return n >= 3 ? usd / n : null;
+    const calls = groups.filter(pred);
+    return averagePrice(calls.filter((g) => g.recent)) ?? averagePrice(calls);
   };
   const rates: RateCard = { ...base };
   const measured: Array<keyof RateCard> = [];
   const set = (k: keyof RateCard, v: number | null) => { if (v !== null) { rates[k] = v; measured.push(k); } };
 
-  set("serpQueued", avg((o) => o.operation.startsWith("/serp/google/organic/task_get/")));
+  // cron/serp posts up to a hundred keywords in one paid call and
+  // cron/serp-collect reads them back one by one, so one keyword's price is
+  // what the posts cost over the results read.
+  const queuedPrice = (calls: readonly PricedGroup[]): number | null => {
+    let posted = 0;
+    let read = 0;
+    for (const g of calls) {
+      if (g.operation === "/serp/google/organic/task_post") posted += g.usd;
+      if (g.operation.startsWith("/serp/google/organic/task_get/")) read += g.priced;
+    }
+    return posted > 0 && read >= 3 ? posted / read : null;
+  };
+  set("serpQueued", queuedPrice(groups.filter((g) => g.recent)) ?? queuedPrice(groups));
   set("backlinksSync", avg((o) => o.operation.startsWith("/backlinks/backlinks")));
   // The posts only: a sample is billed at task_post, and its free task_get
   // would halve the average.

@@ -4,6 +4,7 @@ import {
   forecastAll,
   jobForSpend,
   measuredRates,
+  measuredRatesFromGroups,
   DEFAULT_RATES,
   TRACK_CAP,
 } from "../forecast";
@@ -24,7 +25,8 @@ describe("forecastWorkspace", () => {
 
   it("tracks at the standard-queue rate, daily, capped like the cron", () => {
     const f = forecastWorkspace({ ...base, trackedKeywords: 1000 });
-    expect(f.monthly.serp).toBeCloseTo(TRACK_CAP * 0.0006 * 30.4, 6);
+    // $0.0012 a keyword since 2026-12-21, the check for a made-up page included.
+    expect(f.monthly.serp).toBeCloseTo(TRACK_CAP * 0.0012 * 30.4, 6);
   });
 
   it("uses the cron's default of two drafts a week when the limit is unset", () => {
@@ -111,12 +113,51 @@ describe("jobForSpend", () => {
 
 describe("measuredRates", () => {
   it("swaps in a unit only after three observations", () => {
-    const two = [1, 2].map(() => ({ provider: "dataforseo", operation: "/serp/google/organic/task_get/regular/{id}", costUsd: 0.0009 }));
+    const two = [1, 2].map(() => ({ provider: "dataforseo", operation: "/backlinks/backlinks/live", costUsd: 0.03 }));
     expect(measuredRates(two).measured).toEqual([]);
     const three = [...two, two[0]];
     const r = measuredRates(three);
+    expect(r.measured).toEqual(["backlinksSync"]);
+    expect(r.rates.backlinksSync).toBeCloseTo(0.03, 9);
+  });
+
+  // One post carries up to a hundred keywords and has one price; each keyword
+  // is then read back on its own, for free.
+  it("prices a queued keyword at what the posts cost over the results read", () => {
+    const post = { provider: "dataforseo", operation: "/serp/google/organic/task_post", costUsd: 0.0036 };
+    const read = { provider: "dataforseo", operation: "/serp/google/organic/task_get/regular/{id}", costUsd: 0 };
+    expect(measuredRates([post, read, read]).measured).toEqual([]);
+    const r = measuredRates([post, read, read, read]);
     expect(r.measured).toEqual(["serpQueued"]);
-    expect(r.rates.serpQueued).toBeCloseTo(0.0009, 9);
+    expect(r.rates.serpQueued).toBeCloseTo(0.0012, 9);
+    // Reads whose post is not in the rows say nothing about the price.
+    expect(measuredRates([read, read, read]).measured).toEqual([]);
+  });
+
+  // DataForSEO doubled a results page on 2026-12-21. Averaged since the first
+  // recorded call, the new price would have taken months to show.
+  describe("after a provider changes its price", () => {
+    // One night's keywords, posted together and read back one by one.
+    const queued = (recent: boolean, keywords: number, each: number) => [
+      { provider: "dataforseo", operation: "/serp/google/organic/task_post", hasArticle: false, recent, priced: 1, usd: keywords * each },
+      { provider: "dataforseo", operation: "/serp/google/organic/task_get/regular/{id}", hasArticle: false, recent, priced: keywords, usd: 0 },
+    ];
+
+    it("goes by the last 30 days, however many calls came before", () => {
+      const { rates, measured } = measuredRatesFromGroups([...queued(false, 5000, 0.0006), ...queued(true, 3, 0.0012)], 0);
+      expect(measured).toEqual(["serpQueued"]);
+      expect(rates.serpQueued).toBeCloseTo(0.0012, 9);
+    });
+
+    it("goes by every recorded call while the last 30 days hold fewer than three", () => {
+      const { rates } = measuredRatesFromGroups([...queued(false, 8, 0.0006), ...queued(true, 2, 0.0012)], 0);
+      expect(rates.serpQueued).toBeCloseTo((8 * 0.0006 + 2 * 0.0012) / 10, 9);
+    });
+
+    it("keeps the model cost per article on every recorded call, as its articles are counted", () => {
+      const model = (recent: boolean, usd: number) => ({ provider: "anthropic", operation: "claude-sonnet-5", hasArticle: true, recent, priced: 3, usd });
+      expect(measuredRatesFromGroups([model(false, 0.9), model(true, 0.3)], 4).rates.modelPerArticle).toBeCloseTo(1.2 / 4, 9);
+    });
   });
 
   it("derives the model cost per article from distinct articles, not rows", () => {

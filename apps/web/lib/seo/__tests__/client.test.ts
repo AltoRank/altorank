@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 const { recordSpendByDefault } = vi.hoisted(() => ({ recordSpendByDefault: vi.fn() }));
 vi.mock("@/lib/billing/default-spend", () => ({ recordSpendByDefault }));
 
-import { post, hasDataForSEOCredentials, DataForSEOError } from "../client";
+import { get, post, hasDataForSEOCredentials, DataForSEOError } from "../client";
 
 // The shape below is copied from a real 40201 response observed on 2026-08-30
 // when the DataForSEO account was suspended: the envelope says
@@ -160,10 +160,10 @@ describe("spend recording", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ status_code: 20000, cost: 0.0006, tasks: [{ id: "t", status_code: 20100, status_message: "Task Created.", result: null }] }),
+      json: async () => ({ status_code: 20000, cost: 0.0012, tasks: [{ id: "t", status_code: 20100, status_message: "Task Created.", result: null }] }),
     })) as unknown as typeof fetch);
     process.env.DATAFORSEO_API_KEY = "x";
-    await expect(post("/serp/google/organic/task_post", [{}])).resolves.toMatchObject({ cost: 0.0006 });
+    await expect(post("/serp/google/organic/task_post", [{}])).resolves.toMatchObject({ cost: 0.0012 });
   });
 
   it("records through the armed reporter when one is set", async () => {
@@ -191,6 +191,24 @@ describe("spend recording", () => {
         costUsd: 0.002,
       }),
     );
+  });
+});
+
+// Reading a queued task is free, but the answer's `cost` is what the task cost
+// when it was posted (checked 2026-12-28: the balance does not move). Recorded
+// as the read's own price, every queued task was in provider_spend twice.
+describe("a queued task's price", () => {
+  it("is recorded once, when the task is posted, and the read as free", async () => {
+    recordSpendByDefault.mockClear();
+    const answer = (code: number) => new Response(JSON.stringify({ status_code: 20000, status_message: "Ok.", cost: 0.0012, tasks: [{ status_code: code, cost: 0.0012, result: [] }] }));
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => answer(init?.method === "POST" ? 20100 : 20000)));
+    await post("/serp/google/organic/task_post", [{ keyword: "scheduler" }]);
+    await get("/serp/google/organic/task_get/regular/09022023-2413-0066-0000-1f6a6e02b1bb");
+    await vi.waitFor(() => expect(recordSpendByDefault).toHaveBeenCalledTimes(2));
+    expect(recordSpendByDefault.mock.calls.map(([row]) => [row.operation, row.costUsd])).toEqual([
+      ["/serp/google/organic/task_post", 0.0012],
+      ["/serp/google/organic/task_get/regular/{id}", 0],
+    ]);
   });
 });
 

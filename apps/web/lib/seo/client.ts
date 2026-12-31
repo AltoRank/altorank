@@ -343,6 +343,8 @@ export async function get<T = unknown>(
   });
 
   const parsed = await handleResponse<T>(res);
-  report(endpoint, parsed.cost ?? null);
+  // Every read is free. A queued task's answer repeats what the task cost when
+  // it was posted, and `post` has recorded that already.
+  report(endpoint, 0);
   return withPageAddresses(endpoint, parsed);
 }

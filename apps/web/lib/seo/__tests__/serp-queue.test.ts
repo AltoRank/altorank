@@ -10,6 +10,7 @@ import {
   positionFor,
   postRankingTasks,
   collectRankingTasks,
+  checkRankings,
 } from "../serp";
 
 beforeEach(() => {
@@ -81,6 +82,28 @@ describe("postRankingTasks", () => {
       { keywordId: "b", term: "b" },
     ]);
     expect(r).toEqual({ posted: 1, failed: 1 });
+  });
+});
+
+// Google answers many automated searches with a made-up results page, and a
+// site that ranks is not on it. DataForSEO checks for that by default since
+// 2026-12-21; both calls ask for it by name, so what gets recorded does not
+// depend on that default.
+describe("asking for Google's real results page", () => {
+  it("does on every queued task, in every batch", async () => {
+    post.mockImplementation(async (_e: string, body: unknown[]) => ({ tasks: body.map(() => ({ status_code: 20100 })) }));
+    await postRankingTasks("ws-1", Array.from({ length: 150 }, (_, i) => ({ keywordId: `kw-${i}`, term: `term ${i}` })));
+    const sent = post.mock.calls.flatMap((call) => call[1] as Array<Record<string, unknown>>);
+    expect(sent).toHaveLength(150);
+    expect(sent.filter((task) => task.resolve_poisoned_results !== true)).toEqual([]);
+  });
+
+  it("does on every keyword of the live check", async () => {
+    post.mockResolvedValue({ tasks: [] });
+    await checkRankings(["scheduler", "booking page"], "cal.com");
+    expect(post.mock.calls[0][0]).toBe("/serp/google/organic/live/regular");
+    const sent = post.mock.calls[0][1] as Array<Record<string, unknown>>;
+    expect(sent.map((task) => task.resolve_poisoned_results)).toEqual([true, true]);
   });
 });
 

@@ -27,6 +27,19 @@ export type RankingResult = {
 };
 
 /**
+ * Ask for the results page Google shows people.
+ *
+ * Google answers many automated searches with a made-up page: it looks normal,
+ * but unrelated sites stand where the results were, so a site that ranks would
+ * be recorded as not ranking. With this option DataForSEO checks the page and
+ * puts the real results back, for the price of one more page.
+ *
+ * It has been their default since 2026-12-21. It is sent all the same, so that
+ * what rank tracking records does not depend on a default they can change.
+ */
+const REAL_RESULTS_PAGE = { resolve_poisoned_results: true } as const;
+
+/**
  * Check where `domain` ranks for each keyword using
  * DataForSEO's SERP organic live/regular endpoint.
  */
@@ -50,6 +63,7 @@ export async function checkRankings(
     keyword,
     location_code: locationCode,
     language_code: languageCode,
+    ...REAL_RESULTS_PAGE,
   }));
 
   const response = await post<SerpTaskResult>(
@@ -76,11 +90,12 @@ export async function checkRankings(
 // The queued path, for the nightly cron
 // ---------------------------------------------------------------------------
 //
-// The same SERP costs $0.002 live (about six seconds), $0.0012 priority
-// (about a minute) and $0.0006 on the standard queue (about five minutes).
-// The cron runs at three in the morning; nothing is waiting on it. It had been
-// paying the live rate for every keyword since it was written - at the
-// 200-keyword cap, $0.40 a night per workspace where $0.12 would do.
+// The same SERP costs $0.004 live (about six seconds), $0.0024 priority
+// (about a minute) and $0.0012 on the standard queue (about five minutes):
+// DataForSEO's prices since 2026-12-21, the check for a made-up page included.
+// The cron runs at three in the morning; nothing is waiting on it. It used to
+// pay the live rate for every keyword - at the 200-keyword cap and today's
+// prices, $0.80 a night per workspace where $0.24 will do.
 //
 // So the cron posts tasks and a second cron collects them. checkRankings()
 // above stays as it is for the interactive path, where a person has pressed
@@ -146,6 +161,7 @@ export async function postRankingTasks(
       language_code: languageCode,
       // 1 is the standard queue. 2 doubles the price for a minute's speed.
       priority: 1,
+      ...REAL_RESULTS_PAGE,
       tag: encodeRankTag(workspaceId, t.keywordId),
     }));
     const res = await post<unknown>("/serp/google/organic/task_post", batch);

@@ -15,7 +15,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllPages } from "@/lib/supabase/read-all";
-import { writesArticle } from "@/lib/billing/forecast";
+import { isTaskRead, writesArticle } from "@/lib/billing/forecast";
 
 /** Every row sharing these values, summed. */
 export interface SpendGroup {
@@ -33,6 +33,7 @@ export interface SpendGroup {
   calls: number;
   /** Calls that reported a price. A call with none is not a free call. */
   priced: number;
+  /** What they cost. Nothing for the read of a queued task (isTaskRead). */
   usd: number;
 }
 
@@ -79,7 +80,7 @@ export function summarizeSpendRows(rows: readonly SpendRow[], since: Date): Spen
     into.calls += 1;
     if (r.cost_usd !== null && r.cost_usd !== undefined) {
       into.priced += 1;
-      into.usd += Number(r.cost_usd);
+      if (!isTaskRead(r.operation)) into.usd += Number(r.cost_usd);
       if (r.article_id && writesArticle({ provider: r.provider, operation: r.operation, job: r.job ?? null })) modelArticles.add(r.article_id);
     }
     groups.set(key, into);
@@ -106,7 +107,7 @@ export function parseSpendSummary(raw: unknown): SpendSummary {
       recent: g.recent === true,
       calls: Number(g.calls ?? 0),
       priced: Number(g.priced ?? 0),
-      usd: Number(g.usd ?? 0),
+      usd: isTaskRead(String(g.operation)) ? 0 : Number(g.usd ?? 0),
     })),
   };
 }

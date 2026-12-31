@@ -9,10 +9,17 @@ describe("results page estimate", () => {
   });
 
   it("adds the asynchronous AI Overview and each People Also Ask click", () => {
-    // Billed $0.0027 on average across ten rich pages (2026-10-15); the
-    // estimate stays above the worst case: $0.002 page + $0.002 overview + $0.00015 click.
+    // The estimate covers the worst case: $0.004 page (since 2026-12-21, the
+    // check for a made-up page included) + $0.002 overview + $0.00015 click.
     const rich = estimateDataForSEOUsd(SERP, [{ keyword: "x", load_async_ai_overview: true, people_also_ask_click_depth: 1 }]);
     expect(rich).toBeCloseTo(0.00615, 6);
-    expect(rich).toBeGreaterThanOrEqual(0.002 + 0.002 + 0.00015);
+    expect(rich).toBeGreaterThanOrEqual(0.004 + 0.002 + 0.00015);
+  });
+
+  it("covers a rank check that asks for the real page, queued and live", () => {
+    // Billed $0.0012 and $0.004 a keyword on 2026-12-27.
+    const task = { keyword: "x", resolve_poisoned_results: true };
+    expect(estimateDataForSEOUsd("/serp/google/organic/task_post", [task, task])).toBeGreaterThanOrEqual(2 * 0.0012);
+    expect(estimateDataForSEOUsd("/serp/google/organic/live/regular", [task])).toBeGreaterThanOrEqual(0.004);
   });
 });
