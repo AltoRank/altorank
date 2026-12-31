@@ -21,8 +21,8 @@ import { fetchPageSpeed } from "@/lib/audit/pagespeed";
  *    checks the status.
  *
  * 2. No maxDuration. Vercel's default is 10 seconds; the work below needs far
- *    more. Declared at 60, which is the Hobby ceiling. (Note the crons here
- *    declare 300, which Hobby silently clamps to 60 — same trap.)
+ *    more. Declared at 60, the ceiling of its Hobby plan. In a container, where
+ *    the hosted app runs, nothing reads this.
  *
  * 3. The crawl asked for 100 pages at 500ms, which is a 50-second floor before
  *    PageSpeed runs at all, so even with a raised limit it could not fit. The

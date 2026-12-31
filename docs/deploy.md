@@ -5,16 +5,18 @@ hand, and where the sharp edges are. Everything here is checked against the
 code in this repository; where the repository and a hosting dashboard
 disagree, the repository wins and the dashboard is wrong.
 
-The Cloudflare question ("can all of it run there?") has its own page:
+**The hosted app runs on Cloudflare since 2026-12-30, and a merge to `main` does
+not deploy it.** Somebody runs `node cloudflare/deploy.mjs`. How that works, and why
+the app runs in a container and not inside a Worker, is in
 [deploy-cloudflare.md](deploy-cloudflare.md).
 
 ## The shape of it
 
 | Piece | What it is | Where it runs | How it gets there |
 |---|---|---|---|
-| `apps/web` | Next.js 16 dashboard and engine | Vercel (`fra1`) | automatically, on every push to `main` |
+| `apps/web` | Next.js 16 dashboard and engine | one container on Cloudflare (`app.altorank.co`), or Vercel | Cloudflare: **by hand**, `node cloudflare/deploy.mjs`. Vercel: automatically, on every push to `main` |
 | Database, auth, storage | Supabase (Postgres 17 + GoTrue + Storage) | a hosted Supabase project, or `supabase start` locally | migrations applied **by hand** |
-| Scheduled jobs | fourteen `/api/cron/*` routes | Vercel Cron, plus GitHub Actions for the extra generate and publish runs | `apps/web/vercel.json` on deploy; the workflows need a repository secret |
+| Scheduled jobs | fourteen `/api/cron/*` routes | Cloudflare Cron Triggers or Vercel Cron, plus GitHub Actions for the extra generate and publish runs | `cloudflare/wrangler.jsonc` or `apps/web/vercel.json` on deploy; the workflows need a repository secret |
 
 There is also a `docker/` setup that runs `apps/web` and a cron sidecar as two
 containers against a Supabase you provide. It is the self-host path if you do
@@ -158,7 +160,7 @@ build args, not runtime env.
 | `ALTORANK_ALLOW_PRIVATE_FETCH` | audits refuse private and local addresses. Set `1` to audit sites on your own network |
 | `TRIAL_GATE_DISABLED`, `TRIAL_GATE_BYPASS_EMAILS`, `PRETRIAL_FULL_ARTICLE` | billing only: the card-trial step before the dashboard, addresses that skip it, and whether an owner can read their first draft in full before the trial |
 | `DOGFOOD_EMAIL` | only read by `scripts/dogfood.ts`; irrelevant to a deployment |
-| the two `NEXT_PUBLIC_POSTHOG_*` variables (project token, host) | no product analytics; `npm run dev` logs one console warning. Read at build time; `docker/compose.yml` does not pass them, so the Docker image never sends analytics |
+| the two `NEXT_PUBLIC_POSTHOG_*` variables (project token, host) | no product analytics; `npm run dev` logs one console warning. Read at build time; `docker/compose.yml` does not pass them, so an image built with it never sends analytics. `cloudflare/deploy.mjs` does |
 
 **CSP_ENFORCE.** Unset, the policy below is sent as `Content-Security-Policy-Report-Only`: violations show in the browser console and nothing is blocked. Set `CSP_ENFORCE=1` once sign-in, the editor, checkout and the OAuth consent screen are clean, and redeploy.
 
@@ -173,11 +175,15 @@ directive).
 
 ## `apps/web` on Vercel
 
+The hosted app ran here until 2026-12-30. What follows is for an install of your
+own on Vercel; the environment variables, the crons and Stripe are the same
+everywhere.
+
 ### Deploy
 
-The Vercel project is connected to this repository. **Every push to `main`
-builds and deploys production.** There is nothing to run; a green CI run on the
-PR is the only gate.
+Connect a Vercel project to your repository. **Every push to `main` then builds
+and deploys production.** There is nothing to run; a green CI run on the PR is
+the only gate.
 
 Project settings that have to match the repository:
 
@@ -223,35 +229,38 @@ nowhere else.
 | `/api/cron/trial-guarantee` | `30 9 * * *` | moves the first charge of a trial that was not written for |
 | `/api/cron/ops-digest` | `0 11 * * *` | daily operations digest to `ADMIN_EMAILS` |
 
-**The Vercel account is on Hobby.** Hobby's documented rule is one run per day
+**`vercel.json` is written for the Hobby plan.** Hobby's documented rule is one run per day
 per cron and hour-level precision (a `0 7 * * *` fires somewhere between 07:00
 and 07:59). A schedule that would fire more than once a day does not get
 silently throttled: **the deployment fails**, with *"Hobby accounts are limited
 to daily cron jobs"*, and no build is created. That is why `vercel.json` has
-nothing more frequent than daily, and why the self-host `docker/crontab` (and
-the Cloudflare triggers) run `publish` every 15 minutes, `analyze` every 10 and
-`generate` four times a day while the hosted product gets them once a day from
-Vercel: the container has no such rule.
+nothing more frequent than daily. The hosted app kept these times when it moved
+(`cloudflare/wrangler.jsonc`), so that the move did not change what runs when.
+The self-host `docker/crontab` (and `apps/web/wrangler.jsonc`) run `publish` every
+15 minutes, `analyze` every 10 and `generate` four times a day: a container has no
+such rule.
 
-`docker/crontab`, `apps/web/wrangler.jsonc` and `apps/web/cloudflare/worker.mjs`
+`cloudflare/`, `docker/crontab`, `apps/web/wrangler.jsonc` and `apps/web/cloudflare/worker.mjs`
 schedule the same fourteen jobs; `apps/web/lib/__tests__/cron-schedules.test.ts`
 fails when any of them misses a route under `app/api/cron/`, and when a job
 other than those three runs on a different schedule from `vercel.json`.
 
-Cloudflare Cron Triggers have no once-a-day rule; if the Hobby limitation is
-the reason to move, [deploy-cloudflare.md](deploy-cloudflare.md#crons-the-hobby-problem-goes-away)
-maps the schedules onto them.
+Cloudflare Cron Triggers have no once-a-day rule. If that is your reason to move,
+raise `publish`, `analyze` and `generate` in `cloudflare/wrangler.jsonc` and
+`cloudflare/worker.mjs` together, to the times in `docker/crontab`;
+`cron-schedules.test.ts` holds them to `vercel.json` today, for the hosted app.
 
 ### The GitHub Actions cron fallback
 
-Two workflows add the runs Hobby will not schedule. They hit the same URLs
-with the same secret as Vercel, so there is one code path and two schedulers.
+Two workflows add the runs that are not in `vercel.json`, for Vercel and for the
+hosted app alike. They hit the same URLs with the same secret, so there is one
+code path and two schedulers.
 
 - `.github/workflows/generate-cron.yml` calls `/api/cron/generate` three more
   times a day (01, 13, 19 UTC). Each run writes at most two drafts, so the
   extra runs are what let a site reach its weekly pace.
 - `.github/workflows/publish-cron.yml` calls `/api/cron/publish` every hour
-  except 09 UTC (Vercel's run). Without it a site whose local publish time is
+  except 09 UTC (the platform's own run). Without it a site whose local publish time is
   later than 09:00 UTC is never reached: the cadence gate is "at or after the
   publish time", and there is no later run to satisfy it.
 
@@ -261,6 +270,9 @@ exits 0 rather than failing every run. Set the `APP_URL` repository
 *variable* to your deployment's origin. Only `AltoRank/altorank` itself falls
 back to the hosted URL; in any other repository the workflows refuse to run
 without `APP_URL`, so a fork never sends its secret to someone else's server.
+GitHub leaves scheduled workflows off in a fork until you enable them in the
+*Actions* tab, and switches them off in a public repository after 60 days without
+activity.
 
 This repository is public and so are its Actions logs, so the workflows
 print only the HTTP status and counts (drafts generated, articles published,
@@ -439,6 +451,11 @@ env at all, which is exactly what CI does.
 rebuild. Then revert the commit on `main`, or the next push re-deploys the
 bad one.
 
+**`apps/web` (Cloudflare).** Check out the last good commit and run
+`node cloudflare/deploy.mjs` again. Visitors stay on the version that is live
+until the other one answers. Don't use `wrangler rollback`: a version holds the
+settings as well, so an older one brings back the settings of its time.
+
 **Database.** There are no down migrations. Rolling back a schema change means
 restoring the backup you took before applying it, or writing a new forward
 migration that undoes it. Application rollbacks that cross a migration are the
@@ -451,20 +468,26 @@ code, then a later migration that tightens*.
 The honest list. Each item is a thing a person does, and each has bitten at
 least once.
 
-1. **Database migrations.** Not run by CI, not run by the deploy. A merged
+1. **Deploying the hosted app.** A merge to `main` changes nothing on
+   `app.altorank.co` until somebody runs `node cloudflare/deploy.mjs`. Where a
+   migration has to go in before or after its code, "its code" means the deploy,
+   not the merge.
+2. **Database migrations.** Not run by CI, not run by the deploy. A merged
    PR with a migration is not live until someone runs `supabase db push`
    against production.
-2. **Environment variables on Vercel.** A new variable added to the code is a
-   new variable to set in the dashboard; `NEXT_PUBLIC_*` additions also need
-   a redeploy.
-3. **Arming the GitHub Actions crons.** `CRON_SECRET` as a repository secret,
+3. **Environment variables.** A new variable added to the code is a new variable
+   to set where the app runs: `npx wrangler secret put NAME --name altorank-app` on
+   Cloudflare, the dashboard on Vercel. `NEXT_PUBLIC_*` additions also need a new
+   build, and on Cloudflare an `ARG` in `docker/Dockerfile`.
+4. **Arming the GitHub Actions crons.** `CRON_SECRET` as a repository secret,
    and `APP_URL` as a repository variable outside `AltoRank/altorank`.
-   Without them a Vercel deployment generates and publishes once a day.
-4. **Stripe webhook registration** (`/api/webhooks/stripe`) and the price ids. See [Stripe](#stripe) above for the events and the price setting nothing here can set.
-5. **Google OAuth client** and its redirect URI.
-6. **Supabase Auth URL configuration** (Site URL, redirect allow-list) and a
+   Without them the app generates and publishes once a day.
+5. **Stripe webhook registration** (`/api/webhooks/stripe`) and the price ids. See [Stripe](#stripe) above for the events and the price setting nothing here can set.
+6. **Google OAuth client** and its redirect URI.
+7. **Supabase Auth URL configuration** (Site URL, redirect allow-list) and a
    verified Resend sender domain.
-7. **Keeping `docker/crontab`, `vercel.json`, `apps/web/wrangler.jsonc` and
+8. **Keeping `docker/crontab`, `vercel.json`, `cloudflare/wrangler.jsonc`,
+   `cloudflare/worker.mjs`, `apps/web/wrangler.jsonc` and
    `apps/web/cloudflare/worker.mjs` in step.** They schedule the same fourteen
    jobs, and `cron-schedules.test.ts` fails when one misses a route. The three
    schedules Hobby forbids (`publish`, `analyze`, `generate`) differ on
@@ -479,6 +502,7 @@ least once.
 [ ] Auth: Site URL + /callback in the redirect allow-list
 [ ] Resend: sender domain verified; RESEND_API_KEY + RESEND_FROM_EMAIL
 [ ] Vercel project: root apps/web, Node 22, region fra1, every env var set for Production
+    (Cloudflare instead: the steps in deploy-cloudflare.md)
 [ ] ENCRYPTION_KEY and CRON_SECRET generated with `openssl rand -hex 32` and stored somewhere you can recover them
 [ ] ADMIN_EMAILS set to your own address
 [ ] First push to main → deployment READY → /signin renders

@@ -29,6 +29,7 @@
 
 import { recordEvent } from "./record";
 import { withSpendJob } from "@/lib/billing/spend-scope";
+import { untilDone } from "@/lib/until-done";
 import { describe } from "./event";
 
 /** Fields a cron body might use for its own error/skip counts. */
@@ -110,7 +111,7 @@ export type CronHandler = (request: Request) => Promise<Response>;
  * source silently splits a year of history in two.
  */
 export function observedCron(source: string, handler: CronHandler): CronHandler {
-  return async (request: Request): Promise<Response> => {
+  const run = async (request: Request): Promise<Response> => {
     const startedAt = Date.now();
     let response: Response;
     try {
@@ -173,4 +174,5 @@ export function observedCron(source: string, handler: CronHandler): CronHandler 
 
     return response;
   };
+  return (request) => untilDone(run(request));
 }

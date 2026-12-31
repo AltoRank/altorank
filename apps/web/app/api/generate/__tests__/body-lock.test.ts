@@ -34,6 +34,7 @@ function client() {
   };
 }
 
+vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<object>()), after: () => {} }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => client() }));
 vi.mock("@/lib/billing/body-lock", () => ({ sessionTrialGate: async () => gate }));
 vi.mock("@/lib/queries/quota", () => ({

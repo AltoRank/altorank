@@ -36,11 +36,15 @@ ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_STRIPE_EMBEDDED_CHECKOUT
+ARG NEXT_PUBLIC_POSTHOG_HOST
+ARG NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
 ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
     NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY \
     NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY \
     NEXT_PUBLIC_STRIPE_EMBEDDED_CHECKOUT=$NEXT_PUBLIC_STRIPE_EMBEDDED_CHECKOUT \
+    NEXT_PUBLIC_POSTHOG_HOST=$NEXT_PUBLIC_POSTHOG_HOST \
+    NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=$NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN \
     NEXT_TELEMETRY_DISABLED=1
 
 RUN npm run build --workspace=altorank-web
@@ -51,7 +55,10 @@ WORKDIR /app
 # HOSTNAME: the standalone server listens on $HOSTNAME, and Docker sets that to
 # the container id, so without this it bound to the bridge address only and
 # the healthcheck's localhost request was refused on every install.
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+# KEEP_ALIVE_TIMEOUT: whatever stands in front reuses a connection for some
+# seconds. The server's own 5 are too close to that: a request that arrives as
+# it closes one is lost.
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 KEEP_ALIVE_TIMEOUT=65000
 
 # Never run the server as root.
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001

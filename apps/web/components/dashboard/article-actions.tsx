@@ -77,8 +77,7 @@ export function ArticleActions({
    *
    * The stream is held open on purpose: generation runs inside this request,
    * so the modal stays up with progress until the draft exists. Closing the
-   * tab mid-write abandons the run, which is honest - there is no worker to
-   * hand it to - and the cron path exists for unattended generation.
+   * tab only ends the progress: the server finishes the draft and saves it.
    */
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

@@ -1,14 +1,14 @@
 # Scheduled jobs for the self-hosted deployment.
 #
-# These are the same twelve jobs that apps/web/vercel.json registers for the
-# hosted deployment. The job list is kept in lockstep, and
+# These are the same fourteen jobs that apps/web/vercel.json registers and that
+# cloudflare/ runs for the hosted deployment. The job list is kept in lockstep, and
 # apps/web/lib/__tests__/cron-schedules.test.ts fails when this file,
-# vercel.json, apps/web/wrangler.jsonc, apps/web/cloudflare/worker.mjs and the
-# routes under apps/web/app/api/cron/ disagree about which jobs exist.
+# vercel.json, /cloudflare, apps/web/wrangler.jsonc, apps/web/cloudflare/worker.mjs
+# and the routes under apps/web/app/api/cron/ disagree about which jobs exist.
 #
-# Three schedules are more frequent here than on Vercel, on purpose: the hosted
-# account's plan allows each cron at most once a day, and the container has no
-# such rule.
+# Three schedules are more frequent here than there, on purpose: vercel.json is
+# written for a plan that allows each cron at most once a day, and a container has
+# no such rule.
 #   publish   every 15 minutes, so a site's local publish time is reached
 #             whatever its timezone (the cadence gate is "at or after").
 #   analyze   every 10 minutes, so a new workspace is analysed soon after signup.

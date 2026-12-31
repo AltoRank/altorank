@@ -1,0 +1,50 @@
+# Builds the image of docker/Dockerfile and starts it the way the Worker does.
+#
+# A deploy (cloudflare/deploy.mjs) and docker/compose.yml build this image, and
+# nothing else here does: the `build` job of ci.yml compiles the app outside of
+# it. So this runs when something changed that only the image uses.
+#
+# No secrets: the values are placeholders and nothing is pushed anywhere.
+name: Image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - docker/**
+      - cloudflare/**
+      - .dockerignore
+      - package-lock.json
+      - .github/workflows/image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          docker build -f docker/Dockerfile -t altorank \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder \
+            --build-arg NEXT_PUBLIC_APP_URL=http://localhost:3000 .
+
+      - name: Start, answer a page, and hand over what it printed once
+        run: |
+          part() { node -p 'fs.readFileSync("cloudflare/worker.mjs", "utf8").match(new RegExp(process.argv[1], "s"))[1]' "$1"; }
+          start=$(part 'const START_APP = \["sh", "-c", "(.*?)"\];')
+          read=$(part 'const NEW_LINES = `(.*?)`;')
+          docker run -d --name app -m 1g -p 3000:3000 --entrypoint sh altorank -c "$start"
+          curl -sS --retry 30 --retry-all-errors --retry-delay 1 -f -o /dev/null http://localhost:3000/signin
+          docker exec app sh -c "$read" | grep Ready
+          test -z "$(docker exec app sh -c "$read")"
+          docker stop app
+
+      - name: What it printed
+        if: failure()
+        run: docker exec app sh -c 'cat /tmp/app.out /tmp/app.err' || docker logs app

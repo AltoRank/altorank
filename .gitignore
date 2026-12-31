@@ -79,3 +79,12 @@ playwright/.cache/
 # Astro build cache
 .astro/
 apps/marketing/.astro/
+
+# ── Cloudflare ────────────────────────────────────────────────────────────
+# The keys: for the first deploy (docs/deploy-cloudflare.md) and for `wrangler dev`.
+/settings.json
+/cloudflare/settings.json
+.dev.vars*
+# Written by cloudflare/deploy.mjs for each deploy.
+cloudflare/wrangler.deploy.json
+cloudflare/.wrangler/

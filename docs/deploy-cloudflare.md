@@ -1,39 +1,197 @@
-# Can all of AltoRank run on Cloudflare?
+# AltoRank on Cloudflare
 
-Short answer: the two applications can, the data layer cannot, and the
-application that matters is not quite there yet.
+There are two ways to run `apps/web` there, and one of them carries the whole
+product.
 
-- **The marketing site** already runs on Cloudflare Pages, from its own
-  repository (`AltoRank/altorank-marketing`). Nothing to do.
-- **`apps/web`** builds for Cloudflare Workers with `@opennextjs/cloudflare`
-  and serves pages, middleware, API routes and cron dispatch from `wrangler
-  dev` today. This was tried on 2026-09-05; the evidence is below, including
-  the one line the build printed in red. On that date two things stood
-  between the experiment and a production deployment: the repository pinned a
-  Next.js version the adapter refused, and one `next.config.ts` redirect did
-  not survive the port. The first is gone: `apps/web` now pins `next@^16.4.1`,
-  inside the adapter's peer range. The redirect and a full run against a real
-  Supabase remain (see "Recommendation").
-- **Postgres, auth and file storage** stay on Supabase. Cloudflare has no
-  Postgres and no authentication service for end users. D1 is SQLite and
-  cannot run a single one of the 110 migrations; Hyperdrive pools a Postgres you
-  host somewhere else. Supabase runs either hosted or as its own Docker stack
-  on a VM. Replacing it is sized honestly below, and the size is "a rewrite of
-  the data layer", not "a weekend".
+- **One container behind a Worker** (`/cloudflare`): the same image that
+  `docker/Dockerfile` builds for self-hosting. Use this one: `app.altorank.co`
+  has run this way since 2026-12-30. It has its own section below.
+- **Inside a Worker**, with `@opennextjs/cloudflare`
+  (`apps/web/wrangler.jsonc`): an experiment of 2026-09-05. Pages, middleware
+  and API routes work, the product does not. See "Why not inside a Worker",
+  then the evidence.
 
-So "everything on Cloudflare" is compute, static hosting and scheduling on
-Cloudflare with the database next door. That is a legitimate deployment and it
-removes the one operational problem the Vercel Hobby plan has (the once-a-day
-cron rule). It is not a way to stop paying for or running Postgres.
+**Postgres, auth and file storage** stay on Supabase either way. Cloudflare has
+no Postgres and no authentication service for end users. D1 is SQLite and
+cannot run a single one of the migrations; Hyperdrive pools a Postgres you host
+somewhere else. Supabase runs either hosted or as its own Docker stack on a VM.
+Replacing it is sized honestly below, and the size is "a rewrite of the data
+layer", not "a weekend".
 
-Everything below is checked against the code at the commit that added this
-file, and against vendor documentation fetched on 2026-09-05. Where a claim
-was not exercised, it says so. Re-read against the code on 2026-10-16: the
-Next.js version, the route names, the storage buckets and the data-layer
-counts are current as of that date; the build and run results are still the
-2026-09-05 experiment's and were not repeated.
+**The marketing site** runs on Cloudflare Pages from its own repository
+(`AltoRank/altorank-marketing`). Nothing to do here.
 
-## What was actually tried
+## One container behind a Worker
+
+The app runs in one [Cloudflare Container](https://developers.cloudflare.com/containers/).
+In front of it, `cloudflare/worker.mjs` does what Vercel did around the app:
+
+- it passes on who is calling (an IPv6 visitor counts by network) and accepts
+  https only;
+- it corrects redirects that a route handler built from `request.url`. Outside
+  Vercel the standalone server sees its own address there, so every emailed
+  link and the Google consent would end at `https://0.0.0.0:3000`;
+- it keeps the hashed files under `/_next/static` in Cloudflare's cache;
+- it starts the fourteen jobs of `vercel.json`, on the same schedules;
+- it moves visitors to a new version once that version answers.
+
+### Deploy it
+
+It needs:
+
+- a Cloudflare account on the Workers Paid plan, which Containers ask for, with your
+  domain as an active zone in it;
+- Docker, running. Cloudflare runs containers on amd64, so build on such a machine: on
+  an Apple or ARM one the build is emulated and takes many times as long;
+- Node 22;
+- the database: [deploy.md](deploy.md#supabase-project-setup) up to the sign-in addresses.
+
+```
+npx wrangler login     # or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the shell; the token
+                       # needs the template "Edit Cloudflare Workers" and Account > Containers > Edit
+export NEXT_PUBLIC_SUPABASE_URL=… NEXT_PUBLIC_SUPABASE_ANON_KEY=… NEXT_PUBLIC_APP_URL=https://app.altorank.co
+node cloudflare/deploy.mjs --secrets-file settings.json     # the first time
+node cloudflare/deploy.mjs                                  # from then on
+```
+
+It builds from the checkout it is in and refuses uncommitted changes. For the hosted
+app that is an up-to-date `main`.
+
+1. The `NEXT_PUBLIC_*` values are compiled into the image, so they have to be
+   in the shell for every deploy. Four more switch something on, and the app never
+   says that they are missing (the deploy does):
+   `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` with `NEXT_PUBLIC_POSTHOG_HOST` for analytics,
+   which the hosted app uses, and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` with
+   `NEXT_PUBLIC_STRIPE_EMBEDDED_CHECKOUT=true` for a card form on the app's own page
+   in place of Stripe's.
+2. `settings.json` holds the settings of the table in
+   [deploy.md](deploy.md#environment-variables), as `{ "NAME": "value" }`. Every
+   variable and secret of the Worker is handed to the app. Git and the image build
+   ignore a file of that name in the root of the checkout; delete it afterwards.
+   Later changes: `npx wrangler secret put NAME --name altorank-app`.
+   A deploy stops when one that `secrets.required` lists in
+   `cloudflare/wrangler.jsonc` is missing: without the Stripe key the app starts
+   all the same, and asks nobody to pay.
+3. It attaches the domain in `cloudflare/wrangler.jsonc` and turns the jobs on.
+   **Cloudflare refuses the domain while a CNAME for that name exists**
+   (`code: 100117`). The new version and the jobs are live by then, only the
+   domain is missing. Write the old record down, it is the way back, then delete
+   it and deploy again right after. Until the domain is attached the name leads
+   nowhere, and resolvers remember that for up to half an hour, so see the same build
+   answer first: `node cloudflare/deploy.mjs --try --secrets-file settings.json`, then
+   open `/signin` on the address it prints. An A or AAAA record does not stop the
+   deploy: Wrangler replaces it, and asks first only in a terminal. Write that one
+   down before.
+4. Set `CRON_SECRET` (a repository secret) and `APP_URL` (a repository variable) for
+   the two GitHub workflows that add the hourly publish runs and three more generate
+   runs ([deploy.md](deploy.md#the-github-actions-cron-fallback)). In a fork, first enable the two in the Actions tab; in a public repository GitHub
+   switches them off again after 60 days without activity. Without them the app
+   publishes once a day at 09:00 UTC, and articles that are queued without a date never
+   go out on a site whose publish time is later than that.
+5. If the app ran on Vercel, switch its Cron Jobs off there and disconnect the
+   repository. Vercel calls its own deployment, whatever the domain points to, and
+   every job would run twice on the same database.
+
+To see a version before anybody else does, add `--try`: it deploys a second app,
+`altorank-app-try`, on a workers.dev address, without the domain and the jobs, and
+without the settings unless you hand them over. With them it works on the same
+database. Its container costs money too. Delete the app afterwards with
+`npx wrangler delete --name altorank-app-try` and answer yes when it asks about the
+container. A script is not asked: there, find it with `npx wrangler containers list`
+and end it with `npx wrangler containers delete <id>`.
+
+For an install of your own, change `cloudflare/wrangler.jsonc`:
+
+- your domain in `routes` and in `VERCEL_PROJECT_PRODUCTION_URL` (Next.js takes the
+  address of social preview images from it);
+- `secrets.required`: take out what you do not use, `SHOPIFY_API_KEY` and
+  `SHOPIFY_API_SECRET` in any case. They belong to AltoRank's own app in the Shopify
+  App Store. Don't make values up: any Stripe key turns billing on;
+- for a database outside Europe, `JURISDICTION`, and the `locationHint` in
+  `cloudflare/worker.mjs`.
+
+### The log
+
+`npx wrangler tail altorank-app` shows it live, and *Workers & Pages → altorank-app →
+Observability* keeps it for seven days: every request, one line per job with its answer
+(`cron /api/cron/publish -> 200 …`, an error when the job failed), and `app: …` for what
+the app prints. Cloudflare stored nothing that this container printed (seen on 2026-12-30),
+probably because it runs in the EU jurisdiction; no documentation says so. So the app
+writes to files in the container, and the Worker copies what is new every minute, without
+mail addresses. Lines from the last minute before a container ends can be missing.
+
+### What a deploy does
+
+Every version of the Worker has its own Durable Object, and each of those owns
+at most one container. A deploy or a changed secret is a new version. Its
+container starts beside the old one, and visitors stay with the old one until
+the new one answers. Within a minute after that the old one is told to stop:
+Next.js takes no new connections, finishes open requests and `after()` jobs, and
+exits. After 15 minutes it is ended. After a changed secret Cloudflare cuts open
+requests sooner, after five minutes; jobs and drafts still finish.
+
+The script waits until visitors get the new version, and fails when they do not within
+five minutes. They still get the old one then, but only until its container ends, and
+nothing after that: deploy the last good commit again. Nobody waits like this after a
+changed secret, and a second deploy of the same commit cannot be told from the first.
+Look for `container: version … answers` in the log then.
+
+To go back, deploy the last good commit again. Don't use `wrangler rollback` or the
+Rollback button in the dashboard: it also brings back the settings of that time,
+without a key that was added since.
+
+Tried on 2026-12-30 with `wrangler dev` and the production build of the app:
+
+| | Visits | Failed | Longest wait |
+|---|---|---|---|
+| two changes of version under traffic | 596 | 0 | 4.5 s |
+| the container killed under traffic, twice | 185 | 0 | 17.9 s |
+
+On Cloudflare itself, the same day, 617 visits during two more changes of version:
+none failed, and the longest took 0.6 s.
+
+### Size and cost
+
+`CONTAINER_SIZE` in `cloudflare/wrangler.jsonc`: 1 vCPU, 1 GiB of memory, 4 GB of
+disk. Memory and disk are paid for as long as the container runs, the processor
+only while it works. At the list prices of 2026-12-30, running all month: $5 for
+Workers Paid, about $6.35 for memory and $0.70 for disk, plus processor time. The
+named size `basic` costs the same and has a quarter of the processor; with that,
+a crawl of 120 pages kept everybody else waiting for up to six seconds at a time.
+
+`JURISDICTION: "eu"` keeps the container in the EU, near a database that is there.
+
+### One process serves everybody
+
+On Vercel a request could count on an instance of its own. Here it cannot:
+
+- What a request leaves running stays. A Supabase client made with the default
+  options starts a timer that nobody stops; `createServiceClient()` turns it off
+  (`lib/supabase/__tests__/service-client.test.ts`).
+- `maxDuration` does nothing. Long jobs need a deadline of their own.
+- The app calls itself for drafts and first looks. `SELF_INVOKE_URL` keeps those
+  calls inside the container (`lib/content/fan-out.ts`).
+- Limits counted in memory (`lib/tools/rate-limit.ts`) are exact, as there is one
+  counter.
+
+### Why not inside a Worker
+
+1. A Worker may go on for 30 seconds after its answer. A first look runs in
+   `after()` and takes minutes, so it would be cut every time.
+2. `lib/public-tools/safe-fetch.ts` and `lib/cms/site-fetch.ts` refuse private
+   addresses at the moment of connecting, in the `lookup` option of `node:https`.
+   Workers ignore that option, so the check would silently be gone.
+3. A Worker has 128 MB of memory.
+
+Everything from here on is about that experiment, and about the data layer. It
+was checked against the code at the commit that added this file, and against
+vendor documentation fetched on 2026-09-05. Where a claim was not exercised, it
+says so. Re-read against the code on 2026-10-16: the Next.js version, the route
+names, the storage buckets and the data-layer counts are current as of that date;
+the build and run results are still the 2026-09-05 experiment's and were not
+repeated.
+
+## Inside a Worker: what was actually tried
 
 Versions: Next.js 16.2.4 (what `apps/web/package.json` pinned then; `^16.4.1` today),
 `@opennextjs/cloudflare` 1.20.6 (published 2026-09-02, latest), wrangler
@@ -183,9 +341,9 @@ of the 103-second wall time per draft measured in
 
 ### `after()`
 
-Three call sites (`app/actions/exchange.ts`, `app/actions/google-properties.ts`,
-`app/api/audit/route.ts`). The adapter lists `after()` as supported; it maps
-onto `ctx.waitUntil`. Untested here.
+The first look, audits, and emails after an answer run in it. The adapter lists
+`after()` as supported; it maps onto `ctx.waitUntil`, which ends 30 seconds after the
+answer. Untested here.
 
 ### Request duration versus the generation path
 
@@ -209,7 +367,8 @@ fetches; expect them to be slower, not broken. Not measured.
 
 ### `sharp` and image processing
 
-There is no `sharp` in the dependency tree. Image work is: `lib/storage/images.ts`
+The app does not use `sharp` itself; Next.js brings it along for its image optimizer.
+Image work is: `lib/storage/images.ts`
 downloads bytes with `fetch` and uploads them to Supabase Storage (works
 anywhere `fetch` works); `@react-pdf/renderer` renders the monthly report to a
 `Buffer` (`lib/reports/generate.ts`). `@react-pdf` bundled, with the two
@@ -261,7 +420,8 @@ whose publish time falls later in the day would never auto-publish), `analyze`
 every 10 minutes, and `generate` four times a day (each run writes at most two
 drafts).
 
-The mapping, as committed in `wrangler.jsonc` and `cloudflare/worker.mjs`:
+The mapping, as committed in `apps/web/wrangler.jsonc` and
+`apps/web/cloudflare/worker.mjs` (the hosted app's own is in `/cloudflare`):
 
 ```jsonc
 "triggers": {
@@ -277,7 +437,9 @@ The mapping, as committed in `wrangler.jsonc` and `cloudflare/worker.mjs`:
     "30 7 * * *",         // /api/cron/refresh
     "0 8 * * *",          // /api/cron/geo
     "0 10 * * *",         // /api/cron/site-pages
-    "0 11 * * *"          // /api/cron/ops-digest
+    "0 11 * * *",         // /api/cron/ops-digest
+    "30 8 * * *",         // /api/cron/shopify-billing
+    "30 9 * * *"          // /api/cron/trial-guarantee
   ]
 }
 ```
@@ -292,8 +454,9 @@ with the routes under `app/api/cron/`.
 Limits: 5 Cron Triggers per account on Workers Free, 250 on Paid. Fourteen
 triggers therefore need the Paid plan, which the 10 ms CPU limit on Free
 requires anyway. The two GitHub workflows (`generate-cron.yml`,
-`publish-cron.yml`) are not needed on Cloudflare: the triggers above already
-run both jobs as often. If you arm them anyway, set the `APP_URL` repository
+`publish-cron.yml`) are not needed beside these triggers, which already run both
+jobs as often. They are needed beside `cloudflare/wrangler.jsonc`, which keeps the
+daily times of `vercel.json`. If you arm them, set the `APP_URL` repository
 variable; outside `AltoRank/altorank` they refuse to run without it.
 
 ### Environment variables
@@ -428,18 +591,15 @@ hosted, Docker and any future deployment). Not recommended.
 
 1. **Marketing on Pages** stays; it deploys from its own repository (see the
    last section).
-2. **`apps/web` on Workers is viable and is the way to escape the Hobby cron
-   rule without paying Vercel Pro.** Prerequisites before anyone deploys it:
-   a fix for the `/` redirect; one full run against a real
-   Supabase in `wrangler dev` covering sign-in, a generated draft, a publish
-   and the PDF report. The config to do that is in the repository and is
-   inert on Vercel.
+2. **`apps/web` in one container behind a Worker** (first section). Inside a
+   Worker it loses its long jobs and its protection against private addresses,
+   so the config for that stays an experiment.
 3. **Supabase stays external**, hosted or self-hosted. Do not move the data
    layer to D1.
 
 ### Cost, per month, order of magnitude
 
-| | Vercel Hobby (today) | Vercel Pro | Cloudflare Workers Paid |
+| | Vercel Hobby | Vercel Pro | Cloudflare Workers Paid |
 |---|---|---|---|
 | Base | $0, personal and non-commercial use only under Vercel's Hobby terms | $20 per seat, includes $20 of usage credit | $5 per account |
 | Included | 100 GB transfer, 1M function invocations | 1 TB transfer, usage-billed functions (active CPU + provisioned memory) | 10M requests and 30M CPU-ms, then $0.30 per million requests and $0.02 per million CPU-ms; no egress charge |
@@ -449,11 +609,11 @@ hosted, Docker and any future deployment). Not recommended.
 | Database | Supabase Free $0 (pauses after a week idle) or Pro $25 | same | same |
 
 Realistic totals: Hobby + Supabase Free is $0 with a once-a-day product;
-Workers Paid + Pages Free + Supabase Pro is about $30; Vercel Pro + Supabase
-Pro is about $45 plus function usage. A self-hosted Supabase VM replaces the
+Workers Paid + Pages Free + Supabase Pro is about $30, and with the container about
+$37 plus processor time; Vercel Pro + Supabase Pro is about $45 plus function usage. A self-hosted Supabase VM replaces the
 $25 with the VM's price and your time.
 
-## Migration checklist for `apps/web` to Workers
+## Checklist for the experiment inside a Worker
 
 ```
 [x] apps/web on Next.js >= 16.3.3 (npm install refuses the adapter below that; done, ^16.4.1)
@@ -473,7 +633,7 @@ $25 with the VM's price and your time.
 [ ] remove the Vercel project or leave it as a fallback, not both live on one domain
 ```
 
-### What is in the repository for this
+### What is in the repository for the experiment
 
 - `apps/web/open-next.config.ts`: `defineCloudflareConfig()`, nothing else.
 - `apps/web/wrangler.jsonc`: `nodejs_compat`, compatibility date

@@ -18,12 +18,10 @@ import { observedCron } from "@/lib/observability/cron";
  * reporting nothing.
  *
  * This declares the same 300 as analyze, generate, refresh, geo and site-pages.
- * Be clear about what that buys today: the project is on the Vercel **Hobby**
- * plan (verified 2026-09-06 against the deployment serving the crons), which
- * caps a function at 60s and ignores this value. It states the requirement so
- * the job gets its budget the moment the plan changes, and so the gap between
- * what the job needs and what it gets is written down rather than guessed at.
- * The real fix is a resume marker, not a bigger number - see the wiring map.
+ * Be clear about what that buys: only Vercel reads it, and its **Hobby** plan
+ * caps a function at 60s (verified 2026-09-06). In a container, where the hosted
+ * app runs, nothing ends the job. The real fix is a resume marker, not a bigger
+ * number - see the wiring map.
  */
 export const maxDuration = 300;
 

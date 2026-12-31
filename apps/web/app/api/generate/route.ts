@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { generateArticle } from "@/lib/content/generate";
 import { sessionTrialGate } from "@/lib/billing/body-lock";
@@ -98,12 +98,25 @@ export async function POST(request: NextRequest) {
 
   // --- Stream ---------------------------------------------------------------
   const encoder = new TextEncoder();
+  // A server that is told to stop waits for its open connections, and for what
+  // is registered here. Without this, a draft whose reader has left is cut off.
+  let finished = () => {};
+  after(new Promise<void>((resolve) => (finished = resolve)));
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: unknown) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+      // Whoever closes the tab has left, not the article: it is paid for, and
+      // the run saves it. On a long-running server the stream is closed under
+      // the run then, and writing to it throws in the middle of the draft.
+      const ifOpen = (write: () => void) => {
+        try {
+          write();
+        } catch {
+          // Nobody is reading any more.
+        }
       };
+      const send = (payload: unknown) =>
+        ifOpen(() => controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)));
 
       try {
         send({ type: "researching" });
@@ -152,13 +165,15 @@ export async function POST(request: NextRequest) {
           claimsToReview: result.factCheck.counts.total,
         });
 
-        controller.close();
+        ifOpen(() => controller.close());
       } catch (err) {
         send({
           type: "error",
           error: err instanceof Error ? err.message : "Unknown generation error",
         });
-        controller.close();
+        ifOpen(() => controller.close());
+      } finally {
+        finished();
       }
     },
   });

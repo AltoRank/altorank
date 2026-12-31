@@ -29,6 +29,9 @@ passes that check by being absent from it.
 
 ## Conventions
 
+- "Deployed" means live on the app's own address. For `app.altorank.co` a merge to
+  `main` does not do that: since 2026-12-30 somebody runs `node cloudflare/deploy.mjs`.
+  Where a note below says that Vercel builds `main`, read that.
 - `DATABASE_URL` is the direct Postgres connection string of the target project
   (the `postgres` role, port 5432 or the session pooler). Never paste it into a
   file in this repository.

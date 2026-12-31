@@ -72,7 +72,7 @@ export interface SelfInvokeDeps {
 }
 
 export type SelfInvocation =
-  | { baseUrl: string; secret: string; fetchImpl: typeof fetch }
+  | { baseUrl: string; localUrl?: string; secret: string; fetchImpl: typeof fetch }
   | { skipped: "no-secret" | "no-base-url" };
 
 /**
@@ -83,13 +83,24 @@ export type SelfInvocation =
  * When it is missing the callers degrade rather than throw - the fan-out to
  * the cron's pace, the onboarding worker to running inline - so a self-hosted
  * install that has not set it still onboards.
+ *
+ * SELF_INVOKE_URL is for an app that is one server: the address it has for
+ * itself (http://127.0.0.1:3000 in the container). A draft holds its request
+ * open for minutes, and over the public address a cut connection would report
+ * it as failed while it is still being written.
  */
 export function selfInvocation(deps: SelfInvokeDeps = {}): SelfInvocation {
   const secret = deps.secret ?? process.env.CRON_SECRET ?? null;
   const baseUrl = deps.baseUrl ?? process.env.NEXT_PUBLIC_APP_URL ?? null;
   if (!secret) return { skipped: "no-secret" };
   if (!baseUrl) return { skipped: "no-base-url" };
-  return { baseUrl: baseUrl.replace(/\/$/, ""), secret, fetchImpl: deps.fetchImpl ?? fetch };
+  const localUrl = deps.baseUrl ? undefined : process.env.SELF_INVOKE_URL?.trim().replace(/\/$/, "");
+  return {
+    baseUrl: baseUrl.replace(/\/$/, ""),
+    ...(localUrl ? { localUrl } : {}),
+    secret,
+    fetchImpl: deps.fetchImpl ?? fetch,
+  };
 }
 
 export function canSelfInvoke(deps: SelfInvokeDeps = {}): boolean {
@@ -97,12 +108,26 @@ export function canSelfInvoke(deps: SelfInvokeDeps = {}): boolean {
 }
 
 /** POST `body` to one of our own routes, authenticated as the cron is. */
-export function selfInvoke(path: string, body: unknown, how: Exclude<SelfInvocation, { skipped: string }>): Promise<Response> {
-  return how.fetchImpl(`${how.baseUrl}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-cron-secret": how.secret },
-    body: JSON.stringify(body),
-  });
+export async function selfInvoke(
+  path: string,
+  body: unknown,
+  how: Exclude<SelfInvocation, { skipped: string }>,
+): Promise<Response> {
+  const call = (origin: string) =>
+    how.fetchImpl(`${origin}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-cron-secret": how.secret },
+      body: JSON.stringify(body),
+    });
+  if (!how.localUrl) return call(how.baseUrl);
+  try {
+    return await call(how.localUrl);
+  } catch (err) {
+    // A server that was told to stop finishes its work but takes no new
+    // connection. The public address leads to the one that replaced it.
+    if ((err as { cause?: { code?: string } }).cause?.code !== "ECONNREFUSED") throw err;
+    return call(how.baseUrl);
+  }
 }
 
 /**

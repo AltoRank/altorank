@@ -36,10 +36,11 @@ const NOT_FORWARDED: Record<string, string> = {
   SHOPIFY_APP_GID: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
   SHOPIFY_APP_HANDLE: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
   SHOPIFY_PLAN_TIERS: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
-  VERCEL_PROJECT_PRODUCTION_URL: "set by Vercel itself; next.config.ts uses it to recognise the hosted build",
+  VERCEL_PROJECT_PRODUCTION_URL: "set by Vercel itself, and by cloudflare/wrangler.jsonc; next.config.ts uses it to recognise the hosted build",
+  SELF_INVOKE_URL: "set by cloudflare/wrangler.jsonc, where the public address leads out of the container and back",
   VERCEL_GIT_COMMIT_SHA: "set by Vercel itself; app/shopify/route.ts busts the embedded script's cache with it, and falls back to \"dev\"",
 };
-/** PostHog is read at build time and the Docker image is built without analytics. */
+/** PostHog is read at build time, and only the hosted image is built with it (cloudflare/deploy.mjs). */
 const NOT_FORWARDED_PREFIX = "NEXT_PUBLIC_POSTHOG_";
 
 const isExempt = (name: string) => name in NOT_FORWARDED || name.startsWith(NOT_FORWARDED_PREFIX);
@@ -137,6 +138,26 @@ describe("self-host env", () => {
     const start = readme.indexOf("Required before a self-hosted install works end to end");
     expect(start).toBeGreaterThan(-1);
     expect(readme.slice(start, readme.indexOf("\n\n", readme.indexOf("\n- ", start) + 1))).toContain("NEXT_PUBLIC_APP_URL");
+  });
+
+  /**
+   * A line for test coverage reports, at any depth, also hid the route
+   * app/api/agent/v1/gsc/coverage, and the image would have gone without it.
+   */
+  it("the image build gets to see every source file", () => {
+    const hides = readFileSync(path.join(REPO_DIR, ".dockerignore"), "utf8")
+      .split("\n")
+      .filter((line) => line && !/^[#!]/.test(line))
+      .map((line) => line.replace(/[.+]/g, "\\$&").replace(/\*\*\/|\*/g, (star) => (star === "*" ? "[^/]*" : "(?:.*/)?")))
+      .map((pattern) => new RegExp(`^${pattern}(?:/.*)?$`));
+    const sources = ["app", "components", "lib", "public"].flatMap((folder) =>
+      (readdirSync(path.join(WEB_DIR, folder), { recursive: true }) as string[]).map((file) => `apps/web/${folder}/${file}`),
+    );
+    expect(sources.length).toBeGreaterThan(1000);
+    expect(sources.filter((file) => hides.some((hidden) => hidden.test(file)))).toEqual([]);
+    // The rule itself still works.
+    expect(hides.some((hidden) => hidden.test("apps/web/node_modules/react/index.js"))).toBe(true);
+    expect(hides.some((hidden) => hidden.test("apps/web/.env.local"))).toBe(true);
   });
 
   it("the exemptions are all still read somewhere", () => {

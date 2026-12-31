@@ -1,7 +1,8 @@
 # Hourly runs of the publisher.
 #
-# Why this is not in vercel.json: the Vercel account is on Hobby, which rejects
-# any cron expression that fires more than once a day. Vercel runs
+# Why this is not in vercel.json: that file is written for Vercel's Hobby plan,
+# which rejects any cron expression that fires more than once a day, and the hosted
+# app kept those times on Cloudflare (cloudflare/wrangler.jsonc). The platform runs
 # /api/cron/publish once at 09:00 UTC; a site whose publish time is later than
 # that in its own timezone (12:00 in Rome, say) would otherwise never be
 # reached, because the cadence gate is "at or after publish_time" and there is
@@ -17,7 +18,7 @@ name: Publish scheduled articles
 
 on:
   schedule:
-    # Every hour except 09 UTC, which Vercel already covers.
+    # Every hour except 09 UTC, which the platform already covers.
     - cron: "0 0-8,10-23 * * *"
   workflow_dispatch:
 
@@ -43,7 +44,7 @@ jobs:
           if [ -z "${CRON_SECRET}" ]; then
             echo "CRON_SECRET is not set for this repository."
             echo "Add it under Settings > Secrets and variables > Actions to arm this schedule."
-            echo "Until then Vercel's 09:00 UTC run is the only one."
+            echo "Until then the platform's 09:00 UTC run is the only one."
             exit 0
           fi
 

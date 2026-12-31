@@ -1,0 +1,98 @@
+// The hosted app on Cloudflare: docker/Dockerfile in one container, worker.mjs
+// in front. Deploy with `node cloudflare/deploy.mjs`, which adds the values
+// that are compiled into the image; see docs/deploy-cloudflare.md.
+//
+// apps/web/wrangler.jsonc is something else: an experiment that runs the app
+// inside a Worker, without a container.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "altorank-app",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // A second address would be a second place to be signed in. To try a version
+  // away from the live app: `node cloudflare/deploy.mjs --try`.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "app.altorank.co", "custom_domain": true }],
+  "containers": [
+    {
+      "name": "altorank-app",
+      "class_name": "AppContainer",
+      // worker.mjs starts and stops the containers, so a new version comes up
+      // beside the old one. With the other policy Cloudflare stops the only
+      // container first and visitors wait until its jobs are finished.
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "../docker/Dockerfile", "build_context": ".." } },
+      "observability": { "enabled": true }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "APP", "class_name": "AppContainer" }],
+    // After a deploy Cloudflare restarts an object that still runs the code from
+    // before, by default after five minutes, and that cuts its open requests
+    // (seen on 2026-12-30). A replaced container has 15 minutes for them
+    // (DRAIN_MS in worker.mjs).
+    "code_update_strategy": { "mode": "deferred", "max_delay": 1200 }
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AppContainer"] }],
+  // The version's id names its Durable Object.
+  "version_metadata": { "binding": "VERSION" },
+  // Every variable and secret of the Worker is handed to the app. Secrets:
+  // `npx wrangler secret put NAME --config cloudflare/wrangler.jsonc`.
+  // A deploy stops when one of these is missing. The app would start without
+  // them all the same, and without the Stripe key it asks nobody to pay.
+  "secrets": {
+    "required": [
+      "ANTHROPIC_API_KEY",
+      "CRON_SECRET",
+      "DATAFORSEO_LOGIN",
+      "DATAFORSEO_PASSWORD",
+      "ENCRYPTION_KEY",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "RESEND_API_KEY",
+      "SHOPIFY_API_KEY",
+      "SHOPIFY_API_SECRET",
+      "STRIPE_PRICE_GROWTH",
+      "STRIPE_PRICE_SOLO",
+      "STRIPE_PRICE_STARTER",
+      "STRIPE_SECRET_KEY",
+      "STRIPE_WEBHOOK_SECRET",
+      "SUPABASE_SERVICE_ROLE_KEY"
+    ]
+  },
+  "vars": {
+    // Containers run in the EU, near the database.
+    "JURISDICTION": "eu",
+    // Memory and disk are paid for by the hour, the processor only while it
+    // works, so a whole vCPU costs no more than a quarter. With a quarter, one
+    // site crawl holds everybody's pages up for seconds.
+    "CONTAINER_SIZE": { "vcpu": 1, "memoryMib": 1024, "diskMb": 4000 },
+    // The app calls itself without leaving the container (lib/content/fan-out.ts).
+    "SELF_INVOKE_URL": "http://127.0.0.1:3000",
+    // Next.js reads this name for the address of social preview images.
+    "VERCEL_PROJECT_PRODUCTION_URL": "app.altorank.co"
+  },
+  // Every job in apps/web/vercel.json, on the same schedule. worker.mjs maps
+  // each expression to its route, so no two jobs may share one. Checked by
+  // apps/web/lib/__tests__/cron-schedules.test.ts.
+  "triggers": {
+    "crons": [
+      "0 9 * * *",
+      "0 2 * * *",
+      "0 4 * * *",
+      "0 3 * * *",
+      "20 3 * * *",
+      "0 5 * * *",
+      "0 7 * * *",
+      "0 6 1 * *",
+      "0 8 * * *",
+      "30 7 * * *",
+      "0 10 * * *",
+      "0 11 * * *",
+      "30 8 * * *",
+      "30 9 * * *"
+    ]
+  },
+  "observability": { "enabled": true }
+}

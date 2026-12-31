@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { fanOutDrafts, MAX_FAN_OUT } from "../fan-out";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { fanOutDrafts, MAX_FAN_OUT, selfInvocation, selfInvoke } from "../fan-out";
 import {
   MAX_ARTICLES_PER_RUN,
   OBSERVED_SECONDS_PER_ARTICLE,
@@ -69,5 +69,45 @@ describe("fanOutDrafts", () => {
     expect(OBSERVED_SECONDS_PER_ARTICLE).toBeLessThan(RUN_BUDGET_SECONDS);
     expect(OBSERVED_SECONDS_PER_ARTICLE * MAX_ARTICLES_PER_RUN).toBeGreaterThan(RUN_BUDGET_SECONDS);
     expect(roomForAnother(OBSERVED_SECONDS_PER_ARTICLE * 1000, OBSERVED_SECONDS_PER_ARTICLE * 1000)).toBe(false);
+  });
+});
+
+describe("an app that is one server calls itself without leaving it", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const call = (fetchImpl: unknown) => {
+    const how = selfInvocation({ secret: "s3cret", fetchImpl: fetchImpl as typeof fetch });
+    if ("skipped" in how) throw new Error(how.skipped);
+    return selfInvoke("/api/internal/draft", { a: 1 }, how);
+  };
+  const failure = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: { code } });
+
+  it("uses SELF_INVOKE_URL when it is set, and the public address when it is not", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com/");
+    const f = vi.fn().mockResolvedValue(new Response("{}"));
+    await call(f);
+    vi.stubEnv("SELF_INVOKE_URL", "http://127.0.0.1:3000/");
+    await call(f);
+    expect(f.mock.calls.map((c) => c[0])).toEqual([
+      "https://app.example.com/api/internal/draft",
+      "http://127.0.0.1:3000/api/internal/draft",
+    ]);
+  });
+
+  it("goes to the public address once it takes no connections any more", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
+    vi.stubEnv("SELF_INVOKE_URL", "http://127.0.0.1:3000");
+    const f = vi.fn().mockRejectedValueOnce(failure("ECONNREFUSED")).mockResolvedValue(new Response("{}"));
+    expect((await call(f)).status).toBe(200);
+    expect(f.mock.calls[1][0]).toBe("https://app.example.com/api/internal/draft");
+    expect(f.mock.calls[1][1]).toEqual(f.mock.calls[0][1]);
+  });
+
+  it("does not send a draft twice when the connection broke after it was sent", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
+    vi.stubEnv("SELF_INVOKE_URL", "http://127.0.0.1:3000");
+    const f = vi.fn().mockRejectedValue(failure("ECONNRESET"));
+    await expect(call(f)).rejects.toThrow("fetch failed");
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });

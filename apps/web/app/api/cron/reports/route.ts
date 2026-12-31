@@ -17,9 +17,9 @@ import { observedCron } from "@/lib/observability/cron";
  * saying where, so the sites at the end of it never get a report at all. The
  * row upserts on (workspace_id, period), so a re-run is safe.
  *
- * The declared 300 matches the other long jobs, but on the Vercel **Hobby**
- * plan this project is on (verified 2026-09-06) the cap is 60s and this value
- * is ignored. It records the requirement; it does not currently grant it.
+ * The declared 300 matches the other long jobs. Only Vercel reads it, and its
+ * **Hobby** plan caps it at 60s (verified 2026-09-06). In a container, where the
+ * hosted app runs, nothing ends the job.
  */
 export const maxDuration = 300;
 

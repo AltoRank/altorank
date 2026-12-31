@@ -1,0 +1,21 @@
+# What the image build does not get to see. Without this a checkout's own
+# node_modules (another platform's binaries) and .env files are copied in.
+.git
+**/node_modules
+**/.next
+**/.next-*
+**/.open-next
+**/.wrangler
+**/.env
+**/.env.*
+!**/.env.example
+**/.dev.vars*
+settings.json
+cloudflare/settings.json
+# Written anew by each deploy: with it, no image could reuse the build before.
+cloudflare/wrangler.deploy.json
+coverage
+apps/web/coverage
+**/playwright-report
+**/test-results
+**/*.log

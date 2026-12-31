@@ -94,7 +94,7 @@ jobs:
 
 
   # Browser tests against the real app on a local Supabase. Pull requests
-  # only: a push to main deploys, and deploys must not wait on this yet.
+  # only: what reaches main has been through here already.
   e2e:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
