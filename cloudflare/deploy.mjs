@@ -15,7 +15,7 @@
 //
 // The NEXT_PUBLIC_* values are compiled into the image, and a Wrangler
 // configuration cannot read them from the environment. This writes a copy of
-// wrangler.jsonc that has them (and the commit), and deploys that copy.
+// wrangler.jsonc that has them, the commit and the domain, and deploys that copy.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -76,6 +76,8 @@ export function withBuildValues(config, env, commit) {
   );
   const out = structuredClone(config);
   out.containers[0].images.base.build_vars = values;
+  // The mails of the alarm name it (worker.mjs), and so do social preview images.
+  if (domain) out.vars = { ...out.vars, VERCEL_PROJECT_PRODUCTION_URL: domain };
   // The Shopify script's address changes with it (app/shopify/route.ts).
   if (commit) out.vars = { ...out.vars, VERCEL_GIT_COMMIT_SHA: commit };
   return out;

@@ -7,6 +7,7 @@
 // visible in the app's own tests, and a fault in it reaches every visitor, so
 // this runs the Worker against small stand-ins for Cloudflare's objects.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -118,8 +119,13 @@ type AppObject = InstanceType<typeof AppContainer> & { alarm(): Promise<void> };
 /** Cloudflare's side: one object per name, each with its own container and storage. */
 function cloudflare(version = "v1") {
   const objects = new Map<string, { object: AppObject; container: FakeContainer; storage: FakeStorage }>();
+  let made = 0;
+  const newVersion = (id: string): { id: string; timestamp?: string } => ({
+    id,
+    timestamp: new Date(Date.UTC(2026, 11, 30, 0, made++)).toISOString(),
+  });
   const env = {
-    VERSION: { id: version },
+    VERSION: newVersion(version),
     JURISDICTION: "eu",
     CRON_SECRET: "s3cret",
     STRIPE_SECRET_KEY: "sk",
@@ -146,7 +152,7 @@ function cloudflare(version = "v1") {
     }
     return entry;
   }
-  return { env, at, deploy: (id: string) => void (env.VERSION = { id }) };
+  return { env, at, deploy: (id: string) => void (env.VERSION = newVersion(id)) };
 }
 
 const visit = (cf: ReturnType<typeof cloudflare>, url: string, init?: RequestInit) =>
@@ -165,6 +171,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -202,6 +209,12 @@ describe("what the app is told about a request", () => {
     expect(callerNetwork("::1")).toBe("0:0:0:0::");
     expect(callerNetwork("203.0.113.7")).toBe("203.0.113.7");
     expect(asApp({ "cf-connecting-ip": "2001:db8:1:2::9" }).headers.get("x-real-ip")).toBe("2001:db8:1:2::");
+  });
+
+  it("brings who is signed in, except for what everybody gets alike", () => {
+    const cookie = "session=1";
+    expect(asApp({ cookie }).headers.get("cookie")).toBe(cookie);
+    expect(asApp({ cookie }, "https://app.altorank.co/.well-known/oauth-authorization-server").headers.get("cookie")).toBeNull();
   });
 
   it("says https, keeps path and query, and does not follow redirects itself", () => {
@@ -900,7 +913,7 @@ describe("a request that is too large", () => {
   it("is refused before the app holds it in memory", async () => {
     const cf = cloudflare();
     const send = (bytes: number) =>
-      visit(cf, "https://app.altorank.co/api/mcp", { method: "POST", body: "x", headers: { "content-length": `${bytes}` } });
+      visit(cf, "https://app.altorank.co/api/webhooks/x", { method: "POST", body: "x", headers: { "content-length": `${bytes}` } });
     expect((await send(4.5 * 1024 * 1024)).status).toBe(200);
     expect((await send(4.5 * 1024 * 1024 + 1)).status).toBe(413);
     expect(cf.at("v1").container.asked).toHaveLength(1);
@@ -919,7 +932,7 @@ describe("a request that is too large", () => {
     const cf = cloudflare();
     cf.at("v1").container.behave = async (request) => new Response(`${(await request.arrayBuffer()).byteLength}`);
     const send = (n: number) =>
-      visit(cf, "https://app.altorank.co/api/mcp", { method: "POST", body: chunks(n), duplex: "half" } as RequestInit);
+      visit(cf, "https://app.altorank.co/api/webhooks/x", { method: "POST", body: chunks(n), duplex: "half" } as RequestInit);
     expect(await (await send(4)).text()).toBe(`${4 * 1024 * 1024}`);
     expect((await send(5)).status).toBe(503);
   });
@@ -929,6 +942,65 @@ describe("a request that is too large", () => {
     const body = '{"id": "evt_1",  "text": "caffè"}\n';
     await visit(cf, "https://app.altorank.co/api/webhooks/stripe", { method: "POST", body });
     expect(await cf.at("v1").container.asked[0].text()).toBe(body);
+  });
+});
+
+describe("an assistant that calls /api/mcp", () => {
+  const mcp = "https://app.altorank.co/api/mcp";
+
+  it("hears without a key what the app would say, and the app is not asked", { timeout: 60_000 }, async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.altorank.co");
+    const app = await import("@/app/api/mcp/route");
+    const { NextRequest } = await import("next/server");
+    const cf = cloudflare();
+    for (const method of ["GET", "POST", "DELETE"] as const) {
+      for (const authorization of [undefined, "", "Bearer", "Bearer  ", "Basic eDp5", "altorank_live_x"]) {
+        const headers = new Headers(authorization === undefined ? {} : { authorization });
+        const theirs = await app[method](new NextRequest(mcp, { method, headers }));
+        const ours = await visit(cf, mcp, { method, headers });
+        expect([method, authorization, ours.status, await ours.text()]).toEqual([method, authorization, 401, await theirs.text()]);
+        expect(Object.fromEntries(ours.headers)).toEqual({
+          ...Object.fromEntries(theirs.headers),
+          "strict-transport-security": "max-age=63072000",
+        });
+      }
+    }
+    expect((await visit(cf, mcp, { method: "HEAD" })).status).toBe(401);
+    expect(cf.at("v1").container.started).toHaveLength(0);
+  });
+
+  it("gets its answer from the app when it brings a key, whatever that is worth", async () => {
+    const cf = cloudflare();
+    const { container } = cf.at("v1");
+    for (const authorization of ["Bearer key", "bearer  key", "BEARER key"]) {
+      expect((await visit(cf, mcp, { method: "POST", headers: { authorization } })).status).toBe(200);
+      expect(container.asked.at(-1)!.headers.get("authorization")).toBe(authorization);
+    }
+    expect((await visit(cf, mcp, { method: "OPTIONS" })).status).toBe(200);
+    expect((await visit(cf, "https://app.altorank.co/api/agent/v1/auth/whoami")).status).toBe(200);
+    expect(container.asked).toHaveLength(5);
+  });
+
+  it("gets from Cloudflare's cache the document that says where to sign in", async () => {
+    const cf = cloudflare();
+    cf.at("v1").container.behave = (request) => Response.json({ encoding: request.headers.get("accept-encoding") });
+    for (const accepted of ["gzip", "br"]) {
+      const res = await visit(cf, "https://app.altorank.co/.well-known/oauth-protected-resource/api/mcp", {
+        headers: { "accept-encoding": accepted },
+      });
+      expect(await res.json()).toEqual({ encoding: "identity" });
+    }
+    expect(cf.at("v1").container.asked).toHaveLength(1);
+  });
+
+  it("gets nobody's session with it", async () => {
+    const cf = cloudflare();
+    // The app renews a session that has run out at any address (lib/supabase/middleware.ts).
+    cf.at("v1").container.behave = (request) =>
+      Response.json({}, { headers: request.headers.has("cookie") ? { "set-cookie": "session=new" } : {} });
+    const document = "https://app.altorank.co/.well-known/oauth-authorization-server";
+    await visit(cf, document, { headers: { cookie: "session=old" } });
+    expect((await visit(cf, document)).headers.get("set-cookie")).toBeNull();
   });
 });
 
@@ -980,6 +1052,291 @@ describe("the scheduled jobs", () => {
   });
 });
 
+describe("the alarm", { timeout: 30_000 }, () => {
+  let resend: ReturnType<typeof vi.fn<(url: string, init: RequestInit) => Promise<Response>>>;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 30, 3, 13) });
+    resend = vi.fn(async () => Response.json({ id: "1" }));
+    vi.stubGlobal("fetch", resend);
+    // The real one answers from another thread, and the clock of these tests would run on meanwhile.
+    vi.spyOn(crypto.subtle, "digest").mockImplementation(
+      async (_, data) => new Uint8Array(createHash("sha256").update(data as Uint8Array).digest()).buffer,
+    );
+  });
+
+  function app(settings: Record<string, string> = {}) {
+    const cf = cloudflare();
+    Object.assign(cf.env, {
+      VERCEL_PROJECT_PRODUCTION_URL: "app.altorank.co",
+      RESEND_API_KEY: "re_1",
+      RESEND_FROM_EMAIL: "App <app@mail.example>",
+      ADMIN_EMAILS: " one@mail.example ,two@mail.example,",
+      ...settings,
+    });
+    return { ...cf, ...cf.at("v1") };
+  }
+  /** One look and the time it may need, with the object's own check every minute. */
+  async function look(cf: ReturnType<typeof app>, minutes = 11) {
+    const run = worker.scheduled({ cron: "3-58/5 * * * *" }, cf.env);
+    for (let i = 0; i < minutes; i++) {
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      // Cloudflare repeats a check that fails.
+      if (cf.storage.alarmAt && cf.storage.alarmAt <= Date.now()) void cf.object.alarm().catch(() => {});
+    }
+    await run;
+  }
+  const mails = () => resend.mock.calls.map(([, init]) => JSON.parse(init.body as string) as { subject: string; text: string });
+  const keys = () => resend.mock.calls.map(([, init]) => (init.headers as Record<string, string>)["idempotency-key"]);
+  const notFound = () => new Response("Not found", { status: 404 });
+  /** Takes every request and never answers. Only the object's own check has a time limit of its own. */
+  const stuck = (request: Request) => (request.url.endsWith("/signin") ? hangs() : new Promise<Response>(() => {}));
+
+  it("says once that it is on, and nothing more while the app answers", async () => {
+    const cf = app();
+    for (let i = 0; i < 3; i++) await look(cf);
+    expect(mails().map((mail) => mail.subject)).toEqual(["The alarm for app.altorank.co is on"]);
+    expect(cf.container.asked.map((request) => new URL(request.url).pathname)).toEqual(Array(3).fill("/api/health"));
+  });
+
+  it("does not wake anybody for an app that hangs and is started again", async () => {
+    for (let late = 0; late < 5; late++) {
+      const cf = app();
+      await look(cf);
+      let ready = 0;
+      const start = cf.container.start.bind(cf.container);
+      // It takes a minute to be ready again, longer than any start seen so far.
+      cf.container.start = (options) => {
+        start(options);
+        ready = Date.now() + MINUTE;
+      };
+      cf.container.behave = (request) => (ready && Date.now() >= ready ? new Response("ok") : stuck(request));
+      for (let i = 0; i < late; i++) {
+        await vi.advanceTimersByTimeAsync(MINUTE);
+        void cf.object.alarm();
+      }
+      await look(cf);
+      expect(cf.container.destroyed).toEqual(["no answer"]);
+    }
+    expect(mails().filter((mail) => mail.subject.includes("does not answer"))).toEqual([]);
+  });
+
+  it("waits longer than an app that hangs can take to be back", () => {
+    const source = readFileSync(path.join(__dirname, "../../../../cloudflare/worker.mjs"), "utf8");
+    const ms = (name: string) => {
+      const [, n, unit] = source.match(new RegExp(`^const ${name} = (\\d+) \\* (SECOND|MINUTE);$`, "m")) ?? [];
+      return Number(n) * (unit === "MINUTE" ? MINUTE : 1000);
+    };
+    // While visitors ask for it, the checks are START_MS apart: one notices that it hangs, one comes
+    // just before STUCK_MS is over, the next one replaces it, and the start takes its time as well.
+    expect(ms("AGAIN_MS")).toBeGreaterThan(ms("PING_MS") + ms("STUCK_MS") + 3 * ms("START_MS"));
+  });
+
+  it("sends one mail an hour while the app does not answer", async () => {
+    const cf = app();
+    cf.container.behave = notFound;
+    await look(cf); // ends at 3:24
+    await look(cf);
+    await look(cf);
+    await look(cf); // ends at 3:57
+    await look(cf);
+    // Resend sends the first mail with a key and drops the others.
+    expect(keys()).toEqual([...Array(4).fill("down-app.altorank.co-2026-12-30T03-1"), "down-app.altorank.co-2026-12-30T04-1"]);
+    const [[url, { headers }]] = resend.mock.calls;
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(headers).toMatchObject({ authorization: "Bearer re_1", "user-agent": "altorank-app" });
+    // A mail service that never answers holds nothing up.
+    expect(resend.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(console.error).toHaveBeenCalledWith("alarm: 404 Not found");
+    expect(mails()[0]).toMatchObject({
+      from: "App <app@mail.example>",
+      to: ["one@mail.example", "two@mail.example"],
+      subject: "app.altorank.co does not answer",
+      text: expect.stringContaining("What came back: 404 Not found\n"),
+    });
+  });
+
+  it("gives up after half a minute on an app that takes a request and never answers", async () => {
+    const cf = app();
+    cf.container.behave = (request) => (request.url.endsWith("/signin") ? new Response("ok") : stuck(request));
+    await look(cf, 12);
+    expect(mails()[0].text).toContain("What came back: no answer in 30 s\n");
+  });
+
+  it("says that the app does not start, and not that it will be there in a few seconds", async () => {
+    const cf = app();
+    cf.container.behave = stuck;
+    await look(cf, 12);
+    expect(mails()[0].text).toContain("What came back: still starting after 25 s\n");
+  });
+
+  it("takes an error without a text for bad news", async () => {
+    const cf = app();
+    cf.object.fetch = () => Promise.reject(new Error());
+    await look(cf);
+    expect(mails()[0].text).toContain("What came back: Error\n");
+  });
+
+  it("says once when it is over, and is ready for the next time, in the same hour too", async () => {
+    const cf = app();
+    for (const behave of [notFound, () => new Response("ok"), () => new Response("ok"), notFound]) {
+      cf.container.behave = behave;
+      await look(cf);
+    }
+    expect(mails().map((mail) => mail.subject)).toEqual([
+      "app.altorank.co does not answer",
+      "app.altorank.co answers again",
+      "app.altorank.co does not answer",
+    ]);
+    expect(mails()[1].text).toContain("answers again, and so does its database.");
+    // Resend would drop a mail whose key it knows.
+    expect(new Set(keys()).size).toBe(3);
+  });
+
+  it("tries another key, sender or address at once, and only once", async () => {
+    const cf = app();
+    for (const change of [{}, { RESEND_API_KEY: "re_2" }, { RESEND_FROM_EMAIL: "App <new@mail.example>" }, { ADMIN_EMAILS: "three@mail.example" }]) {
+      Object.assign(cf.env, change);
+      await look(cf, 1);
+      await look(cf, 1);
+    }
+    expect(mails().map((mail) => mail.subject)).toEqual(Array(4).fill("The alarm for app.altorank.co is on"));
+    expect(new Set(keys()).size).toBe(4);
+  });
+
+  it.each([
+    ["refuses", async () => Promise.reject(new Error("internal error"))],
+    ["never answers", () => new Promise(() => {})],
+  ])("needs nothing but the Worker for bad news: its memory %s", async (_, gone) => {
+    const cf = app();
+    Object.assign(cf.at("versions").object, { versions: gone, told: gone });
+    await look(cf, 14);
+    expect(resend).not.toHaveBeenCalled();
+    cf.container.behave = notFound;
+    await look(cf, 14);
+    await look(cf, 14);
+    expect(mails().map((mail) => mail.subject)).toEqual(Array(2).fill("app.altorank.co does not answer"));
+    expect(new Set(keys()).size).toBe(1);
+  });
+
+  it("finds its memory again when Cloudflare has restarted that during the wait", async () => {
+    const cf = app();
+    const { get } = cf.env.APP;
+    let restarts = 0;
+    cf.env.APP.get = (id) => {
+      const object = get(id);
+      if (id.name !== "versions") return object;
+      // A stub from before fails from then on.
+      const mine = restarts;
+      const stub = { ...object } as typeof object;
+      for (const method of ["versions", "told", "goLive", "answered"] as const) {
+        const call = object[method].bind(object) as (...args: unknown[]) => Promise<never>;
+        stub[method] = async (...args: unknown[]) => {
+          if (mine !== restarts) throw new Error("Durable Object reset.");
+          return call(...args);
+        };
+      }
+      return stub;
+    };
+    cf.container.behave = notFound;
+    setTimeout(() => restarts++, 5 * MINUTE);
+    await look(cf);
+    cf.container.behave = () => new Response("ok");
+    await look(cf);
+    expect(mails().map((mail) => mail.subject)).toEqual(["app.altorank.co does not answer", "app.altorank.co answers again"]);
+  });
+
+  it("does not wait for the first visitor of a new version", async () => {
+    const cf = app();
+    await look(cf);
+    cf.deploy("v2");
+    for (const version of ["v1", "v2"]) cf.at(version).container.behave = notFound;
+    await look(cf);
+    expect(mails().at(-1)?.subject).toBe("app.altorank.co does not answer");
+  });
+
+  it("goes on when a late visitor makes the version before the live one again", async () => {
+    const cf = app();
+    await look(cf);
+    const before = cf.env.VERSION;
+    cf.deploy("v2");
+    await look(cf);
+    await cf.at("versions").object.goLive("v1", before.timestamp);
+    cf.at("v2").container.behave = notFound;
+    await look(cf);
+    expect(mails().at(-1)?.subject).toBe("app.altorank.co does not answer");
+  });
+
+  it("ends with its version, rather than start that again after the repair was deployed", async () => {
+    const cf = app();
+    cf.container.behave = notFound;
+    const old = { ...cf.env };
+    const run = worker.scheduled({ cron: "3-58/5 * * * *" }, old);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    cf.deploy("v2");
+    await visit(cf, "https://app.altorank.co/dashboard");
+    await vi.advanceTimersByTimeAsync(1000);
+    // The old object still runs its own code. Its container is told to stop, and does.
+    (cf.object as unknown as { env: typeof old }).env = old;
+    await cf.object.alarm();
+    cf.container.exit();
+    await cf.object.alarm();
+    await vi.advanceTimersByTimeAsync(6 * MINUTE);
+    await run;
+    // Cloudflare can start a run of the version before for a while.
+    const late = worker.scheduled({ cron: "3-58/5 * * * *" }, old);
+    await vi.advanceTimersByTimeAsync(11 * MINUTE);
+    await late;
+    expect(cf.container.started).toHaveLength(1);
+    expect(await cf.at("versions").object.versions()).toMatchObject({ live: "v2", good: "v2" });
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("can follow a commit from before the alarm and go back to it, though that one does not say when it was made", async () => {
+    const cf = app();
+    const { object } = cf.at("versions");
+    await object.goLive("v0");
+    await look(cf);
+    expect(mails().map((mail) => mail.subject)).toEqual(["The alarm for app.altorank.co is on"]);
+
+    cf.container.behave = notFound;
+    const run = worker.scheduled({ cron: "3-58/5 * * * *" }, cf.env);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    await object.goLive("v0");
+    await object.answered("v0");
+    await vi.advanceTimersByTimeAsync(6 * MINUTE);
+    await run;
+    expect(mails()).toHaveLength(1);
+    expect(await object.versions()).toMatchObject({ live: "v0", good: "v0" });
+  });
+
+  it("leaves in the log what Resend refuses, and tries again at the next look", async () => {
+    const cf = app();
+    resend.mockResolvedValueOnce(Response.json({ message: "not allowed: one@mail.example" }, { status: 403 }));
+    resend.mockRejectedValueOnce(new Error("Network connection lost."));
+    // The mail of this hour is out already, with another answer in it.
+    resend.mockResolvedValueOnce(Response.json({ name: "invalid_idempotent_request" }, { status: 409 }));
+    for (let i = 0; i < 4; i++) await look(cf);
+    expect(resend).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(console.error).mock.calls.flat()).toEqual([
+      'alarm: Resend refused the mail: 403 {"message":"not allowed: <address>"}',
+      "alarm: the mail did not leave: Network connection lost.",
+    ]);
+  });
+
+  it("has only the log, and only for bad news, without a key for Resend or somebody to write to", async () => {
+    for (const missing of ["RESEND_API_KEY", "ADMIN_EMAILS"]) {
+      const cf = app({ [missing]: "" });
+      await look(cf);
+      expect(console.error).not.toHaveBeenCalled();
+      cf.container.behave = notFound;
+      await look(cf);
+      expect(console.error).toHaveBeenLastCalledWith("alarm: no mail without RESEND_API_KEY and ADMIN_EMAILS");
+      vi.mocked(console.error).mockClear();
+    }
+    expect(resend).not.toHaveBeenCalled();
+  });
+});
+
 describe("the deploy", () => {
   const config = readConfig(readFileSync(path.join(__dirname, "../../../../cloudflare/wrangler.jsonc"), "utf8"));
   const env = {
@@ -997,7 +1354,7 @@ describe("the deploy", () => {
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon",
       NEXT_PUBLIC_APP_URL: "https://app.altorank.co",
     });
-    expect(out.vars.VERCEL_GIT_COMMIT_SHA).toBe("abc123");
+    expect(out.vars).toMatchObject({ VERCEL_GIT_COMMIT_SHA: "abc123", VERCEL_PROJECT_PRODUCTION_URL: "app.altorank.co" });
     expect(JSON.stringify(out)).not.toContain('"sk"');
   });
 
@@ -1012,7 +1369,7 @@ describe("the deploy", () => {
 
   it("stops when a secret is missing that the app needs to be paid, to work or to keep promises", () => {
     expect(config.secrets.required).toEqual(
-      expect.arrayContaining(["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SUPABASE_SERVICE_ROLE_KEY", "CRON_SECRET", "ENCRYPTION_KEY"]),
+      expect.arrayContaining(["ADMIN_EMAILS", "RESEND_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SUPABASE_SERVICE_ROLE_KEY", "CRON_SECRET", "ENCRYPTION_KEY"]),
     );
     // A name in both places would make every deploy fail.
     expect(config.secrets.required.filter((name: string) => name in config.vars)).toEqual([]);

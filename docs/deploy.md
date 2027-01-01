@@ -153,7 +153,7 @@ build args, not runtime env.
 | `STRIPE_WINBACK_COUPON` | a paid account that cancels in the app is offered nothing; cancel goes reason → confirmation as before. Set it to the id of a Stripe coupon and the cancel dialog offers it once per account, described from the coupon itself (percent or amount, once / for some months / forever) - change the offer by changing the coupon in Stripe. A coupon Stripe cannot find or no longer accepts is treated as unset. Trialing accounts are offered seven more trial days whatever this is |
 | `PRETRIAL_FULL_ARTICLE` | **On by default.** Unset, empty or `1`: before the card trial, the account's owner reads their first article in full on the setup screen, read-only, as it is written (editing, approving, publishing and the rest of the drafts stay behind the trial; members who are not the owner see its outline). Any other value, `0` included, turns that off and the screen shows only the article's title, outline and length until the trial starts. Only matters with billing on |
 | `YOUTUBE_API_KEY` | no video embeds in articles; silently skipped |
-| `ADMIN_EMAILS` | nobody is an operator: `/admin/*` and "View as" are closed to everyone, and the daily operations digest sends nothing. Comma-separated; set it to yourself if you want them |
+| `ADMIN_EMAILS` | nobody is an operator: `/admin/*` and "View as" are closed to everyone, the daily operations digest sends nothing, and on Cloudflare nobody hears that [the app does not answer](deploy-cloudflare.md#when-the-app-does-not-answer). Comma-separated; set it to yourself if you want them |
 | `ANTHROPIC_MODEL`, `ANTHROPIC_MODEL_STRUCTURED`, `ANTHROPIC_MODEL_DECISION`, `OPENAI_MODEL`, `OPENAI_IMAGE_MODEL` | defaults from `lib/ai/models.ts`. `ANTHROPIC_MODEL` pins every Claude tier at once; the other two override one tier each |
 | `PUBLIC_TOOLS_DAILY_CAP_CENTS`, `PUBLIC_TOOLS_MODEL` | the paid public tools (`/api/public/tools/<slug>`, no sign-in) spend at most this many US cents a day of your Anthropic and DataForSEO keys. Unset means **0 with billing off** (the paid tools are off on a self-host until you set a budget) and 500 with billing on |
 | `EMAIL_UNSUBSCRIBE_SECRET` | the service role key signs unsubscribe and Hold links instead |
@@ -264,7 +264,11 @@ code path and two schedulers.
   later than 09:00 UTC is never reached: the cadence gate is "at or after the
   publish time", and there is no later run to satisfy it.
 
-Both are **dormant until `CRON_SECRET` is set as a repository secret**
+A third, `.github/workflows/app-check.yml`, is no job. It asks whether the app and its
+database answer and fails when they do not ([more](deploy-cloudflare.md#when-the-app-does-not-answer)).
+It needs no secret.
+
+The first two are **dormant until `CRON_SECRET` is set as a repository secret**
 (*Settings → Secrets and variables → Actions*). Unset, the job prints that and
 exits 0 rather than failing every run. Set the `APP_URL` repository
 *variable* to your deployment's origin. Only `AltoRank/altorank` itself falls
@@ -280,10 +284,12 @@ errors). The response body names customer sites and is never echoed; to see
 it, run the job by hand (below). A non-2xx still fails the job, with the
 status code and no body.
 
-GitHub runs scheduled workflows best-effort and can be minutes late under
-load. The generator is bounded by each workspace's weekly limit, not by
-landing on the hour, and the publisher publishes at most once per local day,
-so that is fine.
+GitHub starts scheduled workflows late and leaves most of them out: of the 23
+publish runs a day, two to six started in the second half of December 2026. A
+late run does no harm. The generator is bounded by each workspace's weekly
+limit, not by landing on the hour, and the publisher publishes at most once per
+local day. A missing one can: an article then goes out hours later, or on a
+later day.
 
 ### How cron auth works
 

@@ -2,9 +2,13 @@
 //
 // The container runs the image of docker/Dockerfile unchanged. The Worker
 //   - gives the app what Vercel gave it: the caller's address, https, HSTS;
-//   - keeps the hashed files under /_next/static in Cloudflare's cache;
+//   - keeps in Cloudflare's cache what is the same for everybody: the hashed files
+//     under /_next/static, and the documents that say where an assistant signs in;
+//   - tells an assistant without a key where to sign in, so that the app is not
+//     asked, however often one comes back;
 //   - starts the scheduled jobs, one Cron Trigger per job;
-//   - moves visitors to a new version only once that version answers.
+//   - moves visitors to a new version only once that version answers;
+//   - sends a mail when the app does not answer and does not mend itself.
 //
 // Every version of this Worker has its own Durable Object, and a Durable Object
 // owns at most one container. A deploy or a changed secret is a new version, so
@@ -40,6 +44,13 @@ const CRON_ROUTES = {
   "30 9 * * *": "/api/cron/trial-guarantee",
 };
 
+/**
+ * Not a job: the alarm looks whether the app answers. In minutes without a job,
+ * because Cloudflare does not document whether it starts two schedules that are
+ * due in the same one.
+ */
+const LOOK = "3-58/5 * * * *";
+
 /** Where the app listens inside the container (PORT in docker/Dockerfile). */
 const PORT = 3000;
 /**
@@ -61,6 +72,10 @@ const PING_MS = 20 * SECOND;
 const CHECK_MS = MINUTE;
 /** One process serves everybody: no answer for this long, and it is replaced. */
 const STUCK_MS = 5 * MINUTE;
+/** Longest wait of the alarm for one answer. */
+const LOOK_MS = 30 * SECOND;
+/** No answer now and none after this long: a mail. An app that hangs is replaced and back before that. */
+const AGAIN_MS = 10 * MINUTE;
 /** Cloudflare stops a container this long after its last request. */
 const IDLE_MS = 30 * MINUTE;
 /** How long a replaced container may take to finish the jobs it has open. */
@@ -261,12 +276,12 @@ export class AppContainer extends DurableObject {
 
   /**
    * The Durable Object to use until this version answers, or null. The object
-   * named "versions" keeps two ids, the live one and the last one that answered
-   * ("good"); it never starts a container.
+   * named "versions" keeps two ids, the live one (and when it was made) and the
+   * last one that answered ("good"); it never starts a container.
    */
   async versionBefore() {
     this.noted = false;
-    const before = await named(this.env, "versions").goLive(liveVersion(this.env));
+    const before = await named(this.env, "versions").goLive(liveVersion(this.env), this.env.VERSION?.timestamp);
     return before ? named(this.env, before) : null;
   }
 
@@ -276,22 +291,28 @@ export class AppContainer extends DurableObject {
    * follows a broken version falls back on the one before that. A version that
    * is taken back falls back on the one it replaces.
    */
-  async goLive(id) {
+  async goLive(id, made) {
     const { live, good } = await this.versions();
     const last = good && good !== id ? good : live;
-    if (live !== id) await this.ctx.storage.put("versions", { live: id, good: last });
+    if (live !== id) await this.ctx.storage.put("versions", { live: id, made, good: last });
     return last === id ? null : last;
   }
 
   /** On the object named "versions": the live version `id` has answered. */
   async answered(id) {
-    const { live, good } = await this.versions();
-    if (live === id && good !== id) await this.ctx.storage.put("versions", { live, good: id });
+    const { live, made, good } = await this.versions();
+    if (live === id && good !== id) await this.ctx.storage.put("versions", { live, made, good: id });
   }
 
   /** On the object named "versions". */
   async versions() {
     return (await this.ctx.storage.get("versions")) ?? { live: null, good: null };
+  }
+
+  /** On the object named "versions": what the last mail of the alarm was (see look). */
+  async told(mail) {
+    if (mail) await this.ctx.storage.put("told", mail);
+    return this.ctx.storage.get("told");
   }
 
   /** Says once that this version answers. No visitor waits for it. */
@@ -412,8 +433,14 @@ export function callerNetwork(ip) {
   return `${groups.slice(0, 4).join(":")}::`;
 }
 
-/** A file whose name holds a hash of its content: a copy of it is never out of date. */
-const isHashed = (request, url) => request.method === "GET" && url.pathname.startsWith("/_next/static/");
+/**
+ * What everybody gets alike, so that Cloudflare's cache can keep it: files whose
+ * name holds a hash of their content, which are never out of date, and the
+ * documents that tell an assistant where to sign in. The app lets those be kept
+ * for an hour.
+ */
+const isShared = (request, url) =>
+  request.method === "GET" && (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/.well-known/oauth-"));
 
 /** The request as the app expects it: public host, and only our own word for who is calling. */
 export function forApp(request, url) {
@@ -421,7 +448,7 @@ export function forApp(request, url) {
   // Cloudflare asks for its own compressions and keeps what the visitor accepts
   // in `cf`. Pages go out as the app compressed them (see forVisitor), so the
   // app has to know. Files for the cache stay plain: every visitor gets a copy.
-  const accepted = isHashed(request, url)
+  const accepted = isShared(request, url)
     ? "identity"
     : (request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"));
   if (accepted) headers.set("accept-encoding", accepted);
@@ -435,6 +462,8 @@ export function forApp(request, url) {
     headers.set("x-real-ip", caller);
     headers.set("x-forwarded-for", caller);
   }
+  // Everybody gets the answer, and the app renews a session at any address.
+  if (isShared(request, url)) headers.delete("cookie");
   headers.set("x-forwarded-host", url.host);
   headers.set("x-forwarded-proto", isLocal(url) ? url.protocol.slice(0, -1) : "https");
   let body = request.body;
@@ -484,6 +513,38 @@ export function forVisitor(response, url) {
 
 const isLocal = (url) => url.hostname === "localhost" || url.hostname === "127.0.0.1";
 
+/** A call to /api/mcp that brings no key, read the way the app reads it (bearerFrom in lib/agent/auth.ts). */
+const hasNoKey = (request, url) =>
+  url.pathname === "/api/mcp" &&
+  ["GET", "HEAD", "POST", "DELETE"].includes(request.method) &&
+  !/^bearer \s*\S/i.test(request.headers.get("authorization") ?? "");
+
+/**
+ * What the app says to that (app/api/mcp/route.ts, a test compares the two):
+ * where to sign in. It is the same for everybody, so the app need not be asked.
+ * Not a limit per caller: many people share an address, and an assistant that
+ * is signed in can begin without its key. A 429 would not tell them where to
+ * sign in.
+ */
+const signInFirst = (url) =>
+  Response.json(
+    {
+      jsonrpc: "2.0",
+      error: {
+        code: -32001,
+        message: "Authorization required. Connect with OAuth or send an AltoRank API key as a bearer token.",
+      },
+      id: null,
+    },
+    {
+      status: 401,
+      headers: {
+        "www-authenticate": `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/api/mcp"`,
+        "cache-control": "no-store",
+      },
+    },
+  );
+
 function unavailable(request, err) {
   console.error(`container: ${request.method} ${new URL(request.url).pathname}: ${err?.message ?? err}`);
   const headers = { "retry-after": "10", "cache-control": "no-store" };
@@ -496,6 +557,142 @@ function unavailable(request, err) {
   );
 }
 
+// ── The alarm ────────────────────────────────────────────────────────────────
+
+const inTime = (promise) =>
+  Promise.race([
+    promise,
+    sleep(LOOK_MS).then(() => {
+      throw new Error(`no answer in ${LOOK_MS / SECOND} s`);
+    }),
+  ]);
+
+/** Asks as a visitor does, but from here: a Worker cannot fetch its own domain. Empty when all is well. */
+async function whatIsWrong(env) {
+  const url = new URL(`https://${env.VERCEL_PROJECT_PRODUCTION_URL}/api/health`);
+  const ask = async () => {
+    const res = await named(env, liveVersion(env)).fetch(forApp(new Request(url), url));
+    const text = await res.text();
+    return res.status === 200 ? "" : `${res.status} ${text.slice(0, 200)}`;
+  };
+  // An error without a text is bad news too.
+  return inTime(ask()).catch((err) => err.message || String(err));
+}
+
+/** Short for the key, the sender and the addresses of the mails. */
+async function mailSettings(env) {
+  const all = [env.RESEND_API_KEY, env.RESEND_FROM_EMAIL, env.ADMIN_EMAILS].join("\n");
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(all));
+  return btoa(String.fromCharCode(...new Uint8Array(hash, 0, 6)));
+}
+
+async function look(env) {
+  // A new stub for every call: one whose object was reset while this run slept fails for good.
+  const versions = () => named(env, "versions");
+  // Once a newer version is live. This run can outlast its own, and asking then would bring that one back.
+  let before;
+  const isOver = () =>
+    inTime(versions().versions()).then(
+      ({ live, made }) => {
+        // A commit from before this alarm does not say when its version was made.
+        // That one is newer if it took over during this run.
+        const isNewer = made ? made > env.VERSION?.timestamp : live !== (before ?? live);
+        before = live;
+        return live !== liveVersion(env) && isNewer;
+      },
+      () => false,
+    );
+  if (await isOver()) return;
+  let wrong = await whatIsWrong(env);
+  if (wrong) {
+    console.error(`alarm: ${wrong}`);
+    await sleep(AGAIN_MS);
+    if (await isOver()) return;
+    wrong = await whatIsWrong(env);
+    if (!wrong) return;
+  }
+  const settings = await mailSettings(env);
+  const last = await inTime(versions().told()).catch(() => null);
+  const isSame = (news) => last?.news === news && last.settings === settings;
+  let news = "down";
+  if (!wrong) {
+    // While "versions" cannot say what the last mail was, only bad news goes out.
+    if (last === null || isSame("on") || isSame("up")) return;
+    // With other settings the first mail comes again and shows that they work.
+    news = last?.news === "down" ? "up" : "on";
+  }
+  // A second outage in the same hour is news again.
+  const turn = (last?.turn ?? 0) + (isSame(news) ? 0 : 1);
+  if (await mail(env, news, turn, wrong)) {
+    await inTime(versions().told({ news, settings, turn })).catch((err) => console.error(`alarm: ${err.message}`));
+  }
+}
+
+const LETTERS = {
+  on: (host) => [
+    `The alarm for ${host} is on`,
+    `You get a mail from this address when https://${host} has not answered for ten minutes, then one every hour, and one more when it answers again.
+
+There is nothing to do now. If this mail was in the spam folder, mark it as not spam.`,
+  ],
+  down: (host, wrong) => [
+    `${host} does not answer`,
+    `It did not answer ten minutes ago, and it does not answer now. It has not come back by itself.
+
+What came back: ${wrong}
+
+1. Open https://${host}/api/health. If it shows "ok":true, it is over.
+2. Open https://www.cloudflarestatus.com and https://status.supabase.com. If Workers, Containers or Durable Objects have a fault there, or Supabase in the region of your database (Data APIs, Postgres), you can only wait.
+3. If something was deployed in the last days, deploy the last good commit again. Do not use "Rollback".
+4. If a setting or a key was changed in the last days, set the right one again. A deploy does not do that.
+5. The log says more: Cloudflare, Workers & Pages, Observability.
+
+You get this mail every hour until the app answers again, and one more then.`,
+  ],
+  up: (host) => [
+    `${host} answers again`,
+    `https://${host} answers again, and so does its database.
+
+A scheduled job that was due in the meantime may not have run. The log shows it in a line that begins with "cron".`,
+  ],
+};
+
+/**
+ * Straight to Resend, because the app cannot send it now. Resend sends one mail
+ * per idempotency key and knows a key for a day, so the same news goes out once
+ * an hour, however often the alarm looks. True once it is on its way.
+ */
+async function mail(env, news, turn, wrong) {
+  const host = env.VERCEL_PROJECT_PRODUCTION_URL;
+  const to = env.ADMIN_EMAILS?.match(/[^\s,<>]+@[^\s,<>]+/g);
+  if (!env.RESEND_API_KEY || !to) {
+    if (wrong) console.error("alarm: no mail without RESEND_API_KEY and ADMIN_EMAILS");
+    return false;
+  }
+  const [subject, text] = LETTERS[news](host, wrong);
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "content-type": "application/json",
+        "idempotency-key": `${news}-${host}-${new Date().toISOString().slice(0, 13)}-${turn}`,
+        // Resend asks for one, and a Worker sends none by itself.
+        "user-agent": "altorank-app",
+      },
+      body: JSON.stringify({ from: env.RESEND_FROM_EMAIL || "AltoRank <noreply@updates.altorank.co>", to, subject, text }),
+      signal: AbortSignal.timeout(LOOK_MS),
+    });
+    // 409: this hour's mail is out already, and said that something else came back.
+    if (res.ok || res.status === 409) return true;
+    const [why = ""] = logEntries(await res.arrayBuffer());
+    console.error(`alarm: Resend refused the mail: ${res.status} ${why.slice(0, 200)}`);
+  } catch (err) {
+    console.error(`alarm: the mail did not leave: ${err.message}`);
+  }
+  return false;
+}
+
 const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -506,13 +703,14 @@ const worker = {
     if (Number(request.headers.get("content-length")) > MAX_BODY) {
       return Response.json({ error: "The request is too large." }, { status: 413 });
     }
+    if (hasNoKey(request, url)) return forVisitor(signInFirst(url), url);
     // From the cache, an open page still finds its files after a deploy.
-    const hashed = isHashed(request, url);
+    const shared = isShared(request, url);
     try {
-      const cached = hashed && (await caches.default.match(request));
+      const cached = shared && (await caches.default.match(request));
       if (cached) return cached;
       const answer = forVisitor(await named(env, liveVersion(env)).fetch(forApp(request, url)), url);
-      if (hashed && answer.status === 200) ctx.waitUntil(caches.default.put(request, answer.clone()));
+      if (shared && answer.status === 200) ctx.waitUntil(caches.default.put(request, answer.clone()));
       return answer;
     } catch (err) {
       return unavailable(request, err);
@@ -520,6 +718,7 @@ const worker = {
   },
 
   async scheduled(controller, env) {
+    if (controller.cron === LOOK) return look(env);
     const path = CRON_ROUTES[controller.cron];
     if (!path) {
       console.error(`cron: no route for schedule "${controller.cron}"; check wrangler.jsonc against worker.mjs`);

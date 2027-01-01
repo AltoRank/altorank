@@ -1,0 +1,43 @@
+# Asks from outside whether the app answers.
+#
+# On Cloudflare the app has an alarm of its own (LOOK in cloudflare/worker.mjs),
+# which is quicker. It runs where the app runs, so it does not notice when
+# Cloudflare, the domain, its certificate or the account is the trouble. This
+# runs somewhere else. When it fails, GitHub sends a mail to the person who last
+# changed the schedule below or enabled this workflow.
+#
+# GitHub starts scheduled workflows late, and most of them not at all, so hours
+# can pass.
+
+name: Check that the app answers
+
+on:
+  schedule:
+    - cron: "43 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    # A fork sets the APP_URL repository variable to its own deployment and
+    # enables this in the Actions tab, as for the other two scheduled workflows.
+    if: vars.APP_URL || github.repository == 'AltoRank/altorank'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # An app that hangs is started again and back within the ten minutes that
+      # this tries. Not with curl's --retry, which takes every page that says 200
+      # for an answer, and asks a second time only after some of the errors.
+      - name: Ask the app, and through it the database
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://app.altorank.co' }}
+        run: |
+          for wait in 120 120 120 120 120 0; do
+            answer=$(curl --silent --show-error --max-time 30 --write-out ' %{http_code}' "${APP_URL}/api/health") || true
+            # Word for word: the page of a domain that has expired says 200 too.
+            if [ "$answer" = '{"ok":true} 200' ]; then exit 0; fi
+            echo "HTTP ${answer##* }, and not the answer of an app that is well"
+            sleep "$wait"
+          done
+          exit 1

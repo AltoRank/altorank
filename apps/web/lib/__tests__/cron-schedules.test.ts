@@ -109,7 +109,11 @@ describe("cron schedules", () => {
     expect(Object.fromEntries(routes)).toEqual(Object.fromEntries(vercelSchedules()));
     const triggers = wranglerTriggers(HOSTED_DIR);
     expect(new Set(triggers).size).toBe(triggers.length);
-    expect([...triggers].sort()).toEqual([...routes.values()].sort());
+    // One more is no job: the alarm. It keeps out of their minutes (LOOK in worker.mjs).
+    const [, look, from, to, step] = read(HOSTED_DIR, "worker.mjs").match(/^const LOOK = "((\d+)-(\d+)\/(\d+) \* \* \* \*)";$/m)!;
+    expect([...triggers].sort()).toEqual([...routes.values(), look].sort());
+    const minutes = [...routes.values()].map((schedule) => Number(schedule.split(" ")[0]));
+    expect(minutes.filter((m) => m >= Number(from) && m <= Number(to) && (m - Number(from)) % Number(step) === 0)).toEqual([]);
   });
 
   it("Docker and Cloudflare run each job on the same schedule", () => {

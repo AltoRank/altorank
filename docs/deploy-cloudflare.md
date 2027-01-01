@@ -24,16 +24,21 @@ layer", not "a weekend".
 ## One container behind a Worker
 
 The app runs in one [Cloudflare Container](https://developers.cloudflare.com/containers/).
-In front of it, `cloudflare/worker.mjs` does what Vercel did around the app:
+In front of it, `cloudflare/worker.mjs` does what Vercel did around the app, and a
+little more:
 
 - it passes on who is calling (an IPv6 visitor counts by network) and accepts
   https only;
 - it corrects redirects that a route handler built from `request.url`. Outside
   Vercel the standalone server sees its own address there, so every emailed
   link and the Google consent would end at `https://0.0.0.0:3000`;
-- it keeps the hashed files under `/_next/static` in Cloudflare's cache;
+- it keeps the hashed files under `/_next/static` in Cloudflare's cache, and for an
+  hour the documents that tell an AI assistant where to sign in;
+- it answers a call to `/api/mcp` that brings no key: sign in first. The app would say
+  the same, and is not asked, however often an assistant comes back;
 - it starts the fourteen jobs of `vercel.json`, on the same schedules;
-- it moves visitors to a new version once that version answers.
+- it moves visitors to a new version once that version answers;
+- it sends a mail when the app does not answer ([below](#when-the-app-does-not-answer)).
 
 ### Deploy it
 
@@ -84,10 +89,12 @@ app that is an up-to-date `main`.
    down before.
 4. Set `CRON_SECRET` (a repository secret) and `APP_URL` (a repository variable) for
    the two GitHub workflows that add the hourly publish runs and three more generate
-   runs ([deploy.md](deploy.md#the-github-actions-cron-fallback)). In a fork, first enable the two in the Actions tab; in a public repository GitHub
-   switches them off again after 60 days without activity. Without them the app
-   publishes once a day at 09:00 UTC, and articles that are queued without a date never
-   go out on a site whose publish time is later than that.
+   runs ([deploy.md](deploy.md#the-github-actions-cron-fallback)). In a fork, first
+   enable the two in the *Actions* tab, and the one that checks the app
+   ([below](#when-the-app-does-not-answer)); in a public repository GitHub switches them
+   off again after 60 days without activity. Without the two the app publishes once a
+   day at 09:00 UTC, and articles that are queued without a date never go out on a site
+   whose publish time is later than that.
 5. If the app ran on Vercel, switch its Cron Jobs off there and disconnect the
    repository. Vercel calls its own deployment, whatever the domain points to, and
    every job would run twice on the same database.
@@ -102,8 +109,7 @@ and end it with `npx wrangler containers delete <id>`.
 
 For an install of your own, change `cloudflare/wrangler.jsonc`:
 
-- your domain in `routes` and in `VERCEL_PROJECT_PRODUCTION_URL` (Next.js takes the
-  address of social preview images from it);
+- your domain in `routes`;
 - `secrets.required`: take out what you do not use, `SHOPIFY_API_KEY` and
   `SHOPIFY_API_SECRET` in any case. They belong to AltoRank's own app in the Shopify
   App Store. Don't make values up: any Stripe key turns billing on;
@@ -119,6 +125,37 @@ the app prints. Cloudflare stored nothing that this container printed (seen on 2
 probably because it runs in the EU jurisdiction; no documentation says so. So the app
 writes to files in the container, and the Worker copies what is new every minute, without
 mail addresses. Lines from the last minute before a container ends can be missing.
+
+### When the app does not answer
+
+Every five minutes the Worker asks for `/api/health`, which answers 200 while the app
+answers and can read its database. If it does not, the Worker asks again ten minutes
+later, because an app that hangs is started again and back before that. If it still does
+not answer, a mail goes to everybody in `ADMIN_EMAILS`: one an hour until the app
+answers, and one more then.
+
+The Worker sends these mails itself, through Resend. It needs `RESEND_API_KEY`, and
+`RESEND_FROM_EMAIL` for any account but AltoRank's own. The first mail says that the alarm
+is on. It comes within half an hour of the first deploy, and again when the key, the sender
+or an address changes. If it does not come, look in the spam folder, then in the log for a
+line that begins with `alarm:`. Without such a line, see whether `ADMIN_EMAILS` holds the
+right address and `RESEND_API_KEY` is set.
+
+It has its limits:
+
+- It can miss an app that answers only some of the time.
+- It does not notice a new version that never answers while the one before still serves
+  ([below](#what-a-deploy-does)).
+- It keeps what it has sent in a Durable Object. After a fault of those no mail may say that
+  the app answers again.
+- It runs at Cloudflare too, so it does not notice when Cloudflare, the domain, its
+  certificate or the account is the trouble. `.github/workflows/app-check.yml` asks the
+  same address from outside, a few times a day, and fails when it gets no good answer for
+  ten minutes. GitHub then sends a mail to the person who last changed the schedule in that
+  file or enabled the workflow, if they get mails for failed workflows (GitHub, *Settings →
+  Notifications → Actions*). When only that mail comes, look at the domain, the Cloudflare
+  account and `RESEND_API_KEY` first. In a fork it needs `APP_URL`, and to be enabled in
+  the *Actions* tab.
 
 ### What a deploy does
 
