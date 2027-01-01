@@ -36,7 +36,7 @@ const NOT_FORWARDED: Record<string, string> = {
   SHOPIFY_APP_GID: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
   SHOPIFY_APP_HANDLE: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
   SHOPIFY_PLAN_TIERS: "Shopify App Pricing for the hosted App Store app; as SHOPIFY_API_KEY",
-  VERCEL_PROJECT_PRODUCTION_URL: "set by Vercel itself, and by cloudflare/wrangler.jsonc; next.config.ts uses it to recognise the hosted build",
+  VERCEL_PROJECT_PRODUCTION_URL: "set by Vercel itself, and by cloudflare/deploy.mjs; next.config.ts uses it to recognise the hosted build",
   SELF_INVOKE_URL: "set by cloudflare/wrangler.jsonc, where the public address leads out of the container and back",
   VERCEL_GIT_COMMIT_SHA: "set by Vercel itself; app/shopify/route.ts busts the embedded script's cache with it, and falls back to \"dev\"",
 };

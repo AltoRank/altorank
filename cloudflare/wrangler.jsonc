@@ -40,9 +40,11 @@
   // Every variable and secret of the Worker is handed to the app. Secrets:
   // `npx wrangler secret put NAME --config cloudflare/wrangler.jsonc`.
   // A deploy stops when one of these is missing. The app would start without
-  // them all the same, and without the Stripe key it asks nobody to pay.
+  // them all the same. Without the Stripe key it asks nobody to pay, and without
+  // ADMIN_EMAILS nobody hears that it does not answer.
   "secrets": {
     "required": [
+      "ADMIN_EMAILS",
       "ANTHROPIC_API_KEY",
       "CRON_SECRET",
       "DATAFORSEO_LOGIN",
@@ -69,9 +71,7 @@
     // site crawl holds everybody's pages up for seconds.
     "CONTAINER_SIZE": { "vcpu": 1, "memoryMib": 1024, "diskMb": 4000 },
     // The app calls itself without leaving the container (lib/content/fan-out.ts).
-    "SELF_INVOKE_URL": "http://127.0.0.1:3000",
-    // Next.js reads this name for the address of social preview images.
-    "VERCEL_PROJECT_PRODUCTION_URL": "app.altorank.co"
+    "SELF_INVOKE_URL": "http://127.0.0.1:3000"
   },
   // Every job in apps/web/vercel.json, on the same schedule. worker.mjs maps
   // each expression to its route, so no two jobs may share one. Checked by
@@ -91,7 +91,9 @@
       "0 10 * * *",
       "0 11 * * *",
       "30 8 * * *",
-      "30 9 * * *"
+      "30 9 * * *",
+      // Not a job: the alarm (LOOK in worker.mjs).
+      "3-58/5 * * * *"
     ]
   },
   "observability": { "enabled": true }
