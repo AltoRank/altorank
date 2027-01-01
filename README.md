@@ -1,5 +1,7 @@
 # AltoRank: open-source, self-hosted AI SEO content writer (Outrank alternative)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-altorank-altorank-0f2d931d/badge.svg)](https://www.tensorblock.co/mcp/servers/github-altorank-altorank-0f2d931d)
+
 **An open-source alternative to Outrank and Jasper.** AltoRank researches a
 keyword, writes the article, scores it and fact-checks it: a figure that cites
 a page is looked for on that page, and one with no source is flagged for the
