@@ -1169,6 +1169,13 @@ describe("the alarm", { timeout: 30_000 }, () => {
     expect(mails()[0].text).toContain("What came back: still starting after 25 s\n");
   });
 
+  it("takes an error without a text for bad news", async () => {
+    const cf = app();
+    cf.object.fetch = () => Promise.reject(new Error());
+    await look(cf);
+    expect(mails()[0].text).toContain("What came back: Error\n");
+  });
+
   it("says once when it is over, and is ready for the next time, in the same hour too", async () => {
     const cf = app();
     for (const behave of [notFound, () => new Response("ok"), () => new Response("ok"), notFound]) {
@@ -1180,6 +1187,7 @@ describe("the alarm", { timeout: 30_000 }, () => {
       "app.altorank.co answers again",
       "app.altorank.co does not answer",
     ]);
+    expect(mails()[1].text).toContain("answers again, and so does its database.");
     // Resend would drop a mail whose key it knows.
     expect(new Set(keys()).size).toBe(3);
   });
@@ -1281,6 +1289,24 @@ describe("the alarm", { timeout: 30_000 }, () => {
     expect(cf.container.started).toHaveLength(1);
     expect(await cf.at("versions").object.versions()).toMatchObject({ live: "v2", good: "v2" });
     expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("can follow a commit from before the alarm and go back to it, though that one does not say when it was made", async () => {
+    const cf = app();
+    const { object } = cf.at("versions");
+    await object.goLive("v0");
+    await look(cf);
+    expect(mails().map((mail) => mail.subject)).toEqual(["The alarm for app.altorank.co is on"]);
+
+    cf.container.behave = notFound;
+    const run = worker.scheduled({ cron: "3-58/5 * * * *" }, cf.env);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    await object.goLive("v0");
+    await object.answered("v0");
+    await vi.advanceTimersByTimeAsync(6 * MINUTE);
+    await run;
+    expect(mails()).toHaveLength(1);
+    expect(await object.versions()).toMatchObject({ live: "v0", good: "v0" });
   });
 
   it("leaves in the log what Resend refuses, and tries again at the next look", async () => {

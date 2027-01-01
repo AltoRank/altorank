@@ -27,8 +27,8 @@ jobs:
     timeout-minutes: 20
     steps:
       # An app that hangs is started again and back within the ten minutes that
-      # this tries. Not with curl's --retry: that waits only as long as the
-      # answer asks for, and the Worker asks for ten seconds.
+      # this tries. Not with curl's --retry, which takes every page that says 200
+      # for an answer, and asks a second time only after some of the errors.
       - name: Ask the app, and through it the database
         env:
           APP_URL: ${{ vars.APP_URL || 'https://app.altorank.co' }}

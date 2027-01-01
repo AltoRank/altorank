@@ -138,7 +138,8 @@ The Worker sends these mails itself, through Resend. It needs `RESEND_API_KEY`, 
 `RESEND_FROM_EMAIL` for any account but AltoRank's own. The first mail says that the alarm
 is on. It comes within half an hour of the first deploy, and again when the key, the sender
 or an address changes. If it does not come, look in the spam folder, then in the log for a
-line that begins with `alarm:`.
+line that begins with `alarm:`. Without such a line, see whether `ADMIN_EMAILS` holds the
+right address and `RESEND_API_KEY` is set.
 
 It has its limits:
 

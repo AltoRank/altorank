@@ -575,7 +575,8 @@ async function whatIsWrong(env) {
     const text = await res.text();
     return res.status === 200 ? "" : `${res.status} ${text.slice(0, 200)}`;
   };
-  return inTime(ask()).catch((err) => err.message);
+  // An error without a text is bad news too.
+  return inTime(ask()).catch((err) => err.message || String(err));
 }
 
 /** Short for the key, the sender and the addresses of the mails. */
@@ -589,9 +590,16 @@ async function look(env) {
   // A new stub for every call: one whose object was reset while this run slept fails for good.
   const versions = () => named(env, "versions");
   // Once a newer version is live. This run can outlast its own, and asking then would bring that one back.
+  let before;
   const isOver = () =>
     inTime(versions().versions()).then(
-      ({ live, made }) => live !== liveVersion(env) && made > env.VERSION?.timestamp,
+      ({ live, made }) => {
+        // A commit from before this alarm does not say when its version was made.
+        // That one is newer if it took over during this run.
+        const isNewer = made ? made > env.VERSION?.timestamp : live !== (before ?? live);
+        before = live;
+        return live !== liveVersion(env) && isNewer;
+      },
       () => false,
     );
   if (await isOver()) return;
@@ -634,7 +642,7 @@ There is nothing to do now. If this mail was in the spam folder, mark it as not 
 What came back: ${wrong}
 
 1. Open https://${host}/api/health. If it shows "ok":true, it is over.
-2. Open https://www.cloudflarestatus.com and https://status.supabase.com. If Workers, Containers, Durable Objects or the database have a fault there, you can only wait.
+2. Open https://www.cloudflarestatus.com and https://status.supabase.com. If Workers, Containers or Durable Objects have a fault there, or Supabase in the region of your database (Data APIs, Postgres), you can only wait.
 3. If something was deployed in the last days, deploy the last good commit again. Do not use "Rollback".
 4. If a setting or a key was changed in the last days, set the right one again. A deploy does not do that.
 5. The log says more: Cloudflare, Workers & Pages, Observability.
@@ -643,7 +651,7 @@ You get this mail every hour until the app answers again, and one more then.`,
   ],
   up: (host) => [
     `${host} answers again`,
-    `https://${host} answers again, and so does its database. There is nothing to do now.
+    `https://${host} answers again, and so does its database.
 
 A scheduled job that was due in the meantime may not have run. The log shows it in a line that begins with "cron".`,
   ],
